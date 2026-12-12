@@ -17,13 +17,52 @@ lifetime rules independently of the UI.
 - Extension status, output and comment registrations are keyed by weak host
   identity and handle. A disconnected host cannot shadow a live registration.
   The window still owns the visible output editor.
-- Both VS Code hosts embed one component list. Status and webview services
-  receive explicit dependencies. Other fragments still share lexical scope.
-  The portable host tests exercise both assembled programs before transport
-  startup. Terminal sessions and panel navigation remain window-owned.
+- A save claims a document and a unique ticket. Save participants and
+  write completion must present that ticket. Releasing a claim can retire
+  an otherwise unreferenced document.
+- `terminal::TerminalTabs` owns tab membership, selection and session
+  snapshots. Click handlers use IDs so closing a neighbor cannot redirect
+  an action. The window applies focus, renders output and persists snapshots.
+- `app::panes::Pane` owns the current open generation, staged navigation
+  history and preview return target. A load for an existing tab follows its
+  ID across panes. A new open is scoped to its requesting pane.
+- `workspace::resources::Resources` belongs to one open profile. It owns
+  directory watch subscriptions, the native language server pool, the
+  workspace edit lease and a weak index of local text revisions. Windows
+  retain their own selection, focus, scroll offsets, tabs and controls.
+- `app::checkpoints::Schedule` decides when a window needs a recovery
+  snapshot. Continuous typing has a one-second deadline. Scrolling and
+  placement changes wait for 200 ms of quiet. Releasing a splitter saves
+  its final position. One snapshot satisfies simultaneous deadlines.
+- `workspace::writer::Writer` coalesces snapshots by window on a dedicated
+  database connection. A fence drains older work before a synchronous
+  exit checkpoint or removal. Failed writes retry with the newest snapshot.
+- `commands::panel::PanelCommand` translates command IDs into typed actions.
+  Layout code receives a motion, and the toolbar and dispatcher share the
+  same sort definitions.
+- `open_vsx::operations::Operations` keeps the active package operation,
+  its reply and any rollback state across catalog refreshes. Only a completion
+  with the matching ticket and operation kind can settle it.
+- `app::trust_schedule::TrustSchedule` remembers requested folders for the
+  window session and defers prompts while a dialog is open. It schedules
+  usage checks when the focused path changes and once a minute otherwise.
+  Settings determine whether the folder is trusted when the prompt is due.
+- The five-line binary calls `dotdir::run`. Run desktop unit tests against
+  the library with `cargo test --locked -p dotdir --lib --features fast-ui`.
+  Surface rendering lives under `src/ui/`. GPUI entities stay on the desktop
+  side of the storage, extension-host and LSP client crate boundaries.
+  The storage dependency check guards against adding a transitive UI import.
+- Extract another crate when its interface can run without window state.
+  Terminal presentation and document buffers still depend on GPUI. Splitting
+  these by directory alone would propagate those dependencies to consumers.
+  Session snapshots and request routing are better candidates for independent
+  tests. Keep UI side effects at the points that apply their results.
 
-- `dotdir-core` is the original filesystem engine, copied from the current
-  reference working tree. It contains copy/move/delete/search/watch/rename logic.
+- `dotdir-core` owns local copy, move, delete, rename, staged replacement and
+  filesystem watching. Desktop, storage, API and extension crates inherit one
+  path from the root workspace dependencies. Change shared behavior and
+  regression tests here. See the [original import and maintenance
+  policy](source-reference.md) for its provenance.
 - `dotdir` owns panes, directory tab identities, focus, dialogs and documents.
   Filesystem reads, search, transfer and save operations run on worker threads.
   Generation numbers reject stale directory and document-open results.
@@ -55,6 +94,9 @@ lifetime rules independently of the UI.
   saved snapshot on completion, so edits made during a save remain dirty. Closing
   or quitting checks dirty buffers. An external change detected before a save is
   rejected. The check and write are not an atomic filesystem compare-and-swap.
+  Save claims, the saved revision baseline, and edits that race a pending write
+  live in `document::SaveState`; completion reconciles the live text against the
+  written hash before releasing the document.
 - Archive formats implement `ArchiveFormat` and `ArchiveReader` from
   `dotdir-archive-api`. The host supplies a seekable source and owns the VFS,
   limits, extraction, and save transactions. Providers enumerate and stream
@@ -83,16 +125,20 @@ lifetime rules independently of the UI.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- The TypeScript extension starts the installed [native server](../extensions/marketplace/typescript/README.md).
-  Only the server links tsrs and embeds the standard declarations. Local projects can
-  instead use the Microsoft extension. Multiple providers can serve an editor.
+- A native language package declares its server, language associations and
+  settings in `contributes.languageService` or `contributes.languageServices`.
+  DotDir verifies the signed package and launches each service; only the
+  TypeScript server links tsrs and embeds the standard declarations. A package
+  can also declare companion services that attach after the primary server and
+  contribute diagnostics, completion, hover and inlay hints without competing
+  for provider selection. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
   positions to Unicode-scalar positions and associates results with revisions.
 - Each archive or remote mount gets an isolated synthetic path namespace.
   The helper multiplexes read-only filesystem requests over its LSP pipes.
   DotDir maps results back to structured locations and supplies open buffers
   ahead of stored files. Remote reads run on a cancellable worker per mount.
-  No project is extracted. The Microsoft archive adapter remains available.
+  No project is extracted.
   See [package size and server measurements](release-size.md#bundled-typescript).
 - Each tab has its own stable identity, preview flag and optional source-tab ID,
   separate from its replaceable viewer content. Opposite-pane previews follow
@@ -112,8 +158,8 @@ lifetime rules independently of the UI.
   before refreshing both panes. Completed filesystem changes are not rolled back.
 - Terminal sessions own real PTYs, Alacritty terminal grids, and parser workers.
   Rendering and keyboard input are native. Closing a terminal kills its child.
-- The archive providers and Image & Video Viewer are
-  compiled into the app. The QuickJS worker starts when a user installs a
+- Archive providers are signed marketplace workers. Image & Video Viewer
+  is compiled into the app. The QuickJS worker starts when a user installs a
   DotDir JavaScript extension in their profile and DotDir loads it. The app only
   receives serializable contributions and UI data from that worker.
 - Media viewer entities own their gallery snapshot, file watcher, and image
@@ -123,9 +169,34 @@ lifetime rules independently of the UI.
   file interface. Directory enumeration and virtual reads run in the
   background. Playback pauses when a viewer is hidden and stops when it closes.
 
+### Two windows on one project
+
+Opening a writable local text file acquires a revision for its path when
+the saved hash and codec agree. An editor publishes text, the saved hash
+and dirty state together. Other editors consume each revision once and
+restore their own selection and scroll position. A conflicting draft
+stays separate. A peer refresh replaces the receiving editor's undo stack.
+The index holds weak references, so opening the same path after the last
+view closes starts from disk or an explicit recovery draft.
+
+`lsp::shared::NativePool` keys native servers by provider, partition, project,
+trust, extension inventory and launch settings. Opening the same URI twice
+with matching language and text sends one open event. Routes translate
+wire IDs into each window's local IDs. The last view sends the close event.
+UI-bound adapter hosts and mounted workspaces retain independent connections.
+
+### Workspace moves
+
+The transfer worker records committed paths separately from proposed edits.
+A batch edit applies only after its complete file map commits. Ordered
+participants wait for each import update before preparing the next move.
+A partial move still reports the files that moved, along with any incomplete
+import updates. Cancellation keeps the profile edit lease until the worker
+has settled publication or rollback.
+
 ## Extension API v1
 
-An extension directory has an `extension.json` manifest and a JavaScript module.
+An extension directory has an `extension.yaml` manifest and a JavaScript module.
 Top-level code calls `dotdir.registerCommand(id, title, callback)` or
 `dotdir.registerPanel(id, title, callback)`. The callback receives a context
 containing the active path, opposite path and selected entry metadata, plus an
@@ -176,13 +247,31 @@ in the opposite pane. See `examples/virtual-panel` for a working provider.
 
 `dotdir.registerViewer(id, title, {renderer: "media", patterns, priority})` adds
 a declarative file viewer. Patterns match basenames without case sensitivity;
-the highest priority wins. The host validates and owns the renderer, navigation,
-file watching and playback. Viewer registrations are not commands and do not
-expose filesystem, process or media objects to JavaScript. The initial renderer
-is `media`; see `extensions/embedded/image-viewer` for the port of the old image/video
-extension. The bundled viewer registers its file types in Rust and uses the
-same gallery and playback path as a third-party media viewer contribution.
-This typed boundary can also be used by a future WASM transport.
+the highest priority wins. The desktop owns navigation, file watching and
+platform surfaces. The linked [media provider](media-viewer-development.md)
+owns raster decoding and the libmpv worker. Both embedded and third-party
+registrations use this path. JavaScript receives no file handles or native
+player objects.
+
+`dotdir.documents` exposes editor documents to a command. `active()` and
+`read(uri)` return a snapshot with text, language, revision, dirty state and
+selection. `applyEdits(uri, revision, edits)` applies UTF-16 ranged edits as one
+undo transaction after checking the opaque revision, returning the new snapshot
+or null when it is stale. `setSelection(uri, range)` moves the selection without
+focusing or showing the document. `save(uri, saveAs)` writes through the host
+save flow and resolves to the saved snapshot or null. `onDidChange(uri,
+callback)` subscribes to
+revision changes and returns a disposable; the event carries the URI, opaque
+revision, dirty state and selection but no text. `dotdir.context.keys()` reads
+the current `when`-clause context snapshot and `dotdir.context.evaluate(when)`
+evaluates a clause against it. Calls return Promises and use
+the same versioned host-service frames and desktop checks as the VS Code
+adapter. Only open documents are readable, read-only documents reject edits,
+and the host binds the guest identity. Document events are queued behind a
+running command and dropped if a subscriber falls too far behind. The VM still
+exposes no process, network or DOM APIs. `dotdir.files` provides bounded UTF-8
+workspace reads and trusted writes or mutations, restricted to the command
+workspace or available provider mounts.
 
 The semantic panel tree supports column, row, text, button and table nodes.
 The host validates depth and dimensions, then renders real GPUI controls. This is
@@ -190,8 +279,10 @@ also the intended contract for future WASM panels; `panels.wit` is a draft
 transport contract. The WASM panel loader is not implemented in this version.
 Canvas rendering and virtual table data requests need future protocol additions.
 
-The VM exposes no filesystem, process, network, Node or DOM APIs. Extension
-callbacks can return Promises. Use `await dotdir.sleep(ms)` for a bounded delay
+The VM exposes no process, network, Node or DOM APIs. `dotdir.files` is the
+only filesystem surface; it is path-scoped and requires trust for writes.
+Extension callbacks can return Promises. Use `await dotdir.sleep(ms)` for a
+bounded delay
 inside a callback. Calls run in order per extension. While one extension waits,
 others can respond. Each call has 10 seconds to finish, including waits, and
 250 ms of execution time outside waits. A pending Promise without runnable
@@ -236,7 +327,7 @@ extensions' contributed languages and activation events. The extension's
 JavaScript starts its own language server or implements providers directly.
 The host exposes workspace and document lifecycle events and forwards
 registered diagnostics, hover, completion, and definition through DotDir's
-existing LSP client. Red Hat YAML, TypeScript 7, and rust-analyzer exercise
+existing LSP client. Red Hat YAML and rust-analyzer exercise
 this path with their published JavaScript clients. Enabled Node extensions declaring `*` or
 `onStartupFinished` activate after the window opens, subject to Workspace Trust. The same host used for
 commands or language features handles eager activation, even with no open editor.
@@ -248,10 +339,10 @@ contributed marker matches. For extensions without activation markers,
 DotDir also recognizes Git roots and falls back to the file's parent directory.
 
 Native extensions can declare root markers for any LSP language ID in
-`extension.json` using `"runtime": "declarative"`, `"api_version": 1`, and
-a `workspaceRootMarkers` array. Each rule has a `languages` array and a
+`extension.yaml` using `"runtime": "declarative"`, `"api_version": 1`, and
+a `contributes.workspaceRootMarkers` array. Each rule has a `languages` array and a
 `files` array of literal file names. The closest matching ancestor wins.
-The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.json)
+The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.yaml)
 supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
 
 A window keeps each language session alive for 30 seconds after its last
@@ -261,15 +352,15 @@ session and cancels shutdown.
 ## Keyboard shortcut profiles
 
 A declarative native extension can contribute selectable keyboard profiles in
-`<config>/extensions/<extension-name>/extension.json`. Use `"runtime": "declarative"`
-and `"api_version": 1`. Each entry in `keymaps` has an `id`, a display `label`,
+`<config>/extensions/<extension-name>/extension.yaml`. Use `"runtime": "declarative"`
+and `"api_version": 1`. Each entry in `contributes.keymaps` has an `id`, a display `label`,
 and a list of `bindings`. A binding specifies a `key` and a DotDir `command` ID.
 Use `mac` for a macOS override and `context` to change the command's usual
 keyboard context. Separate keystrokes with spaces to define a chord. Restart
 or reload extensions after changing the manifest, then select the profile in
 **Preferences: Keyboard Shortcut Profile…**.
 
-The embedded [IDE Keymaps extension](../extensions/embedded/ide-keymaps/extension.json)
+The embedded [IDE Keymaps extension](../extensions/embedded/ide-keymaps/extension.yaml)
 shows the complete manifest format. Keymap contributions require no extension host.
 
 ## Filesystem extensions
@@ -291,18 +382,19 @@ access to the mount.
 
 To add a read-only DotDir provider, place a package in the native config directory's
 `extensions/` folder and choose **F11 → Extension Tools → Reload Extensions**. Give the package
-an `extension.json` manifest with an explicit Node.js runtime and a list of
+an `extension.yaml` manifest with an explicit Node.js runtime and a list of
 lowercase protocols.
 
 ```json
 {
+  "format": 1,
   "id": "example.notes",
   "name": "Example Notes",
   "version": "1.0.0",
   "api_version": 1,
   "runtime": "node",
   "main": "index.mjs",
-  "filesystems": ["example-notes"]
+  "contributes": {"filesystems": ["example-notes"]}
 }
 ```
 
@@ -362,12 +454,35 @@ Register a built-in provider with `lsp::Registration` and route matching
 documents through `LanguageServers::attach_bundled`. Supply a stable provider
 ID, an explicit Restricted Mode policy, a project and a lazy launcher. Use a
 separate session partition when initialization options differ within a project
-(as for DotDir profile JSON). The shared connection owns stdio, capability
-negotiation, document synchronization and idle shutdown.
+(as for DotDir profile JSON). The shared connection owns lifecycle policy and
+idle shutdown. `dotdir-lsp-client` parses the initialize result and
+`textDocumentSync` capability; `lsp::documents::DocumentSync` builds the open,
+change, save and close notifications from those settings. The application owns
+buffer identity, workspace trust, Rope snapshots and virtual-document mapping,
+so the same policy can serve any host.
 
-TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
-Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
-`Protocol::ExtensionHost` for their extra messages and per-document capabilities.
+The UI-independent session plumbing lives in `dotdir-lsp-client`: JSON-RPC
+envelopes, framing with the 64 MiB bound, the child process and its
+reader/writer threads, client/server capability negotiation, and a
+pending-request table with per-connection IDs, deadlines and settle-once
+semantics. Callers supply typed event constructors and custom
+incoming/outgoing hooks; launch policy, workspace identity, document state and
+UI scheduling stay with the desktop.
+
+Standard sessions follow the server's `textDocumentSync` capability: full,
+incremental or no change delivery; open and close notifications; and save
+notifications with text when the server requests it. Servers that omit the
+capability keep the client's incremental/open/save defaults. Extension-host
+sessions keep the adapter's declared options. Closing a document cancels its
+pending requests and drops late replies for closed or edited buffers, so a
+result captured at an older revision is never applied. A stopped language
+server is replaced on the next attach rather than reused; stopping a session
+performs the `shutdown`/`exit` handshake.
+
+Native language services declared by marketplace packages launch their verified
+executable from the signed manifest. JSON starts DotDir's embedded Rust language
+server in a subprocess. Both use `Protocol::Standard`. The VS Code host uses
+`Protocol::ExtensionHost` for its extra messages and per-document capabilities.
 
 ### Virtual language documents
 
@@ -388,8 +503,9 @@ any required edit cannot be mapped safely.
 
 The native TypeScript adapter accepts one TSX output per source. A trusted
 project shares a separate tsrs session for projected documents. The worker
-reprojects after the normal edit debounce or before a query, sends incremental
-changes, and invalidates pending replies whenever the projection set changes.
+reprojects after the normal edit debounce or before a query, sends changes
+using the negotiated sync kind, and invalidates pending replies whenever the
+projection set changes.
 Definitions, references, hover, signatures, diagnostics and completion edits
 use the original document coordinates. Unmapped edits and unsupported actions
 are withheld. The adapter skips files whose adjacent .tsx name is already
@@ -440,3 +556,53 @@ leave the remote outcome unknown. Refresh before retrying a failed upload.
 
 Downloads stage locally, apply origin metadata, sync, check cancellation,
 then publish against the entry observed before the conflict prompt.
+
+## Extension manifests and distribution
+
+The shared extension API describes an owner, version, executable requirements,
+dependencies and contribution groups. An importer reads data without starting
+the extension. The desktop still verifies packages and applies policy to each
+original extension ID. An adapter cannot lend its own permissions to a guest.
+
+DotDir packages use `extension.yaml` for both bundled and downloadable
+contributions. VSIX guests retain `package.json`. The desktop keeps inventory,
+policy enforcement, the supported API version and Node process supervision.
+It does not ship a fallback VS Code JavaScript host. The manifest embedded in
+the adapter test fixture is test-only. Both host modes request a verified
+snapshot of the enabled `dotdirfm.vscode-adapter` package (protocol 3).
+A clean profile can use native features without installing Node. Running a
+VSIX with a JavaScript entry point requires the adapter and compatible Node.
+
+Disabling or removing the adapter prevents new host launches without erasing
+guest packages or enablement. To recover offline, install a previously verified
+compatible signed adapter archive and enable it again. Keep the matching Node
+runtime available. Restart running hosts after rollback. Test the signed
+upgrade, offline recovery, rejection and removal with
+`python3 -B scripts/test-vscode-adapter.py` using an ephemeral key.
+
+On Apple Silicon the minified 1.0.1 program measured 307,960 bytes. A stripped
+Rust probe grew from 342,240 to 655,968 bytes when embedding that payload.
+Reproduce by compiling `fn main(){std::hint::black_box(b"");}` using
+`rustc -O -C strip=symbols`, then substituting
+`include_bytes!("/absolute/path/to/dist/adapter.mjs")` for the empty byte
+string. This isolates payload and alignment cost. It does not measure a full
+installer or attribute any host supervision code to the savings.
+
+Color theme parsing (JSON, JSONC, TextMate includes and semantic token rules)
+lives in `dotdir-vscode-theme`; the desktop maps the parsed data to GPUI
+palettes and highlight themes. Localization bundle discovery lives in
+`dotdir-vscode-protocol::localization` and is shared by the desktop and
+adapter tooling.
+
+### Importer boundary
+
+Importer protocol 1 selects a trusted reader by manifest filename. Inventory
+can identify a package without activating it. Full import must return the
+same owner and version. The host resolves paths, verifies archive identity
+and enforces policy. A nested VSIX manifest takes precedence over a loose
+manifest, including when the nested package is broken. Uninstall can still
+identify a package with mismatched archive metadata.
+
+Both readers currently ship in the application. Services that still use
+VS Code fields receive the original JSON alongside the checked identity.
+This keeps localization and activation compatible while services migrate.

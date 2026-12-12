@@ -1,0 +1,25 @@
+{
+  "name": "@dotdirfm/vscode-adapter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "node types.mjs && tsc",
+    "build": "pnpm generate && pnpm typecheck && node build.mjs",
+    "check": "pnpm generate && git diff --exit-code -- src/generated.d.ts && pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
+    "lint": "oxlint --deny-warnings src tests build.mjs types.mjs",
+    "lint:fix": "pnpm lint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "test": "node --test tests/*.test.mjs",
+    "debug": "node build.mjs --debug",
+    "generate": "cargo run --locked --quiet -p dotdir-vscode-protocol --features bindings -- && pnpm lint:fix && pnpm fmt"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "esbuild": "0.28.2",
+    "oxfmt": "^0.82.0",
+    "oxlint": "1.97.0",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "pnpm@10.26.2"
+}

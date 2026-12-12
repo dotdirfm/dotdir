@@ -1,4 +1,5 @@
 """Exercise offline and registry packaging with an ephemeral Ed25519 key."""
+import yaml
 import hashlib, json, subprocess, sys, tempfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -40,12 +41,17 @@ with tempfile.TemporaryDirectory() as tmp:
         platform = target if len(inputs) == 1 else "universal"
         archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
-            raw = z.read("extension/package.json")
-            assert len(z.read("extension/package.sig")) == 64
+            assert "extension/package.json" not in z.namelist()
+            source = Path(__file__).resolve().parents[1] / "extensions/marketplace/typescript"
+            for asset in ("README.md", "icon.png"):
+                assert z.read("extension/" + asset) == (source / asset).read_bytes()
+            portable = z.read("extension/extension.yaml")
+            assert yaml.safe_load(portable)["id"] == "dotdirfm.typescript"
+            assert len(z.read("extension/extension.sig")) == 64
             assert f'TargetPlatform="{platform}"'.encode() in z.read(
                 "extension.vsixmanifest"
             )
-            for name, digest in json.loads(raw)["dotdirNative"]["platforms"].items():
+            for name, digest in yaml.safe_load(portable)["native"]["platforms"].items():
                 path = f"extension/bin/{name}/dotdir-typescript" + (
                     ".exe" if name.startswith("win") else ""
                 )

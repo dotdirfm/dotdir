@@ -1,0 +1,9 @@
+[package]
+name = "dotdir-processes"
+version = "1.0.3"
+edition.workspace = true
+
+[dependencies]
+dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
+anyhow.workspace = true
+sysinfo = { version = "0.31.4", default-features = false, features = ["system", "user"] }

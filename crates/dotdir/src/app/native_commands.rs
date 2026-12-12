@@ -1,0 +1,486 @@
+//! Signed command workers share the guest endpoint with QuickJS. Each
+//! invocation owns one framed process and may make nested service requests.
+use crate::native_package::{Capability, Service, Services};
+use anyhow::{Context, Result, ensure};
+use dotdir_extension_api::access::Permission;
+use dotdir_extension_host::{
+    Contribution, ExtensionReply, LoadedExtension, Manifest, ServiceCall, ServiceHandler,
+};
+use dotdir_provider_api::{Cancellation, Worker};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+pub(crate) fn contributions(m: &Value) -> Result<Vec<Contribution>> {
+    let list: Vec<Contribution> =
+        serde_json::from_value(m["contributes"]["guestCommands"].clone())?;
+    ensure!(
+        !list.is_empty() && list.len() <= 256,
+        "Invalid guest commands"
+    );
+    let mut ids = BTreeSet::new();
+    for c in &list {
+        ensure!(
+            !c.id.trim().is_empty()
+                && c.id.len() <= 128
+                && !c.title.trim().is_empty()
+                && c.title.len() <= 256
+                && !c.panel
+                && c.viewer.is_none()
+                && ids.insert(&c.id),
+            "Invalid or duplicate command"
+        );
+    }
+    Ok(list)
+}
+
+#[derive(Default)]
+pub(super) struct Commands(BTreeMap<String, Arc<Instance>>);
+impl Drop for Commands {
+    fn drop(&mut self) {
+        for instance in self.0.values() {
+            instance.stop.cancel();
+        }
+    }
+}
+impl Commands {
+    pub fn register(
+        &mut self,
+        services: &Services,
+        handler: ServiceHandler,
+    ) -> Result<Vec<LoadedExtension>> {
+        let mut loaded = vec![];
+        for (service, m) in services.matching(Capability::Commands) {
+            let permissions = serde_json::from_value(
+                m.get("dotdirPermissions")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            )?;
+            let manifest = Manifest {
+                id: service.id.clone(),
+                name: m["displayName"].as_str().unwrap_or(&service.id).into(),
+                version: m["version"].as_str().unwrap_or_default().into(),
+                api_version: 1,
+                main: String::new(),
+                permissions,
+            };
+            let contributions = contributions(m)?;
+            self.0.insert(
+                service.id.clone(),
+                Arc::new(Instance {
+                    service: service.clone(),
+                    manifest: manifest.clone(),
+                    digest: m["dotdirManifestSha256"].clone(),
+                    commands: contributions.iter().map(|c| c.id.clone()).collect(),
+                    handler: handler.clone(),
+                    stop: Default::default(),
+                    next: AtomicU64::new(1),
+                    session: Default::default(),
+                    responses: Default::default(),
+                    cancelled: Default::default(),
+                }),
+            );
+            loaded.push(LoadedExtension {
+                manifest,
+                contributions,
+                command_line: Default::default(),
+                cache_hit: false,
+            });
+        }
+        Ok(loaded)
+    }
+    pub fn get(&self, owner: &str) -> Option<&Arc<Instance>> {
+        self.0.get(owner)
+    }
+}
+
+struct PendingCall {
+    reply: mpsc::Sender<Value>,
+    deadline: Instant,
+    invocation: Cancellation,
+    claimed: bool,
+}
+impl PendingCall {
+    fn claim(&mut self, now: Instant) -> bool {
+        if self.claimed || now >= self.deadline || self.invocation.cancelled() {
+            return false;
+        }
+        self.claimed = true;
+        true
+    }
+    fn timeout(&self) -> &'static str {
+        if self.claimed {
+            "Guest service timed out after dispatch. The outcome is unknown."
+        } else {
+            "Guest service expired before dispatch"
+        }
+    }
+}
+
+pub(super) struct Instance {
+    service: Service,
+    manifest: Manifest,
+    digest: Value,
+    commands: BTreeSet<String>,
+    handler: ServiceHandler,
+    stop: Cancellation,
+    next: AtomicU64,
+    session: Mutex<()>,
+    responses: Mutex<BTreeMap<u64, PendingCall>>,
+    cancelled: Mutex<BTreeSet<u64>>,
+}
+impl Instance {
+    // Generation and extension identity select this instance. Claiming under
+    // the same lock as expiry makes the transition to dispatch unambiguous.
+    pub fn claim(&self, id: u64) -> bool {
+        !self.stop.cancelled()
+            && self
+                .responses
+                .lock()
+                .unwrap()
+                .get_mut(&id)
+                .is_some_and(|call| call.claim(Instant::now()))
+    }
+    pub fn respond(&self, frame: Value) {
+        let Some(id) = frame["id"].as_u64() else {
+            return;
+        };
+        if frame["kind"] == "cancelProgress" {
+            self.cancelled.lock().unwrap().insert(id);
+        } else if let Some(tx) = self.responses.lock().unwrap().remove(&id) {
+            let _ = tx.reply.send(frame);
+        }
+    }
+    fn call(
+        &self,
+        workspace: Option<&str>,
+        request: Value,
+        invocation: &Cancellation,
+        until: Instant,
+    ) -> Result<Value> {
+        ensure!(
+            !self.stop.cancelled()
+                && !invocation.cancelled()
+                && Instant::now() < until
+                && !crate::policy::current().restricts_packages(),
+            "Extension retired"
+        );
+        if let Some(id) = request["cancelled"].as_u64() {
+            return Ok(json!(self.cancelled.lock().unwrap().contains(&id)));
+        }
+        if let Some(storage) = request.get("storage") {
+            Permission::Storage.authorize(&self.manifest.permissions, true, false)?;
+            return crate::extension_storage::native(&self.service.id, workspace, storage.clone());
+        }
+        ensure!(
+            request["event"]["action"] != "watch",
+            "A one-shot command cannot subscribe to changes"
+        );
+        let (tx, rx) = mpsc::channel();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let deadline = until.min(Instant::now() + Duration::from_secs(10));
+        self.responses.lock().unwrap().insert(
+            id,
+            PendingCall {
+                reply: tx,
+                deadline,
+                invocation: invocation.clone(),
+                claimed: false,
+            },
+        );
+        (self.handler)(ServiceCall {
+            extension: self.service.id.clone(),
+            id,
+            request,
+        });
+        let mut frame = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(frame) => frame,
+            Err(_) => {
+                if let Some(call) = self.responses.lock().unwrap().remove(&id) {
+                    anyhow::bail!(call.timeout())
+                }
+                // respond won the lock just as recv_timeout returned.
+                rx.try_recv().context("Guest service outcome is unknown")?
+            }
+        };
+        if let Some(e) = frame["error"].as_str() {
+            anyhow::bail!("{e}")
+        }
+        Ok(frame["value"].take())
+    }
+    pub fn invoke(
+        self: &Arc<Self>,
+        command: String,
+        mut context: Value,
+        event: Value,
+    ) -> mpsc::Receiver<Result<ExtensionReply>> {
+        let (tx, rx) = mpsc::channel();
+        let this = self.clone();
+        #[cfg(test)]
+        let key = crate::native_package::FIXTURE_KEY.with(|k| k.borrow().clone());
+        std::thread::spawn(move || {
+            #[cfg(test)]
+            crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = key);
+            let result = (|| {
+                let _guard = this
+                    .session
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("Command worker busy"))?;
+                ensure!(
+                    this.commands.contains(&command) && !this.stop.cancelled(),
+                    "Unavailable native command"
+                );
+                let (binary, permissions, digest) = crate::native_package::provider_launch(
+                    &this.service.root,
+                    &this.service.id,
+                    Capability::Commands,
+                )?;
+                ensure!(
+                    permissions == this.manifest.permissions && digest == this.digest,
+                    "Command registration changed"
+                );
+                let workspace = context
+                    .as_object_mut()
+                    .and_then(|o| o.remove("__workspace"));
+                let callback = this.clone();
+                this.cancelled.lock().unwrap().clear();
+                let timeout = Duration::from_secs(60);
+                let until = Instant::now() + timeout;
+                let invocation = Cancellation::default();
+                let token = invocation.clone();
+                let mut worker =
+                    Worker::start(&binary, "commands")?.with_callback(move |_, request| {
+                        callback.call(
+                            workspace.as_ref().and_then(Value::as_str),
+                            request,
+                            &token,
+                            until,
+                        )
+                    });
+                let result = worker.request::<Result<ExtensionReply, String>>(
+                    &json!({"protocol":1,"command":command,"context":context,"event":event}),
+                    timeout,
+                    &this.stop,
+                );
+                invocation.cancel();
+                let reply = result?.map_err(anyhow::Error::msg)?;
+                ensure!(
+                    reply.listing.is_none() && reply.panel.is_none() && reply.refresh.is_empty(),
+                    "Unexpected native command result"
+                );
+                Ok(reply)
+            })();
+            let _ = tx.send(result);
+        });
+        rx
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn signed_command_invokes_services_and_detects_replacement() -> Result<()> {
+    use crate::native_package::{FIXTURE_KEY, hash, sign_fixture};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::fs;
+    let profile = tempfile::tempdir()?;
+    let dir = profile.path().canonicalize()?.join("extensions");
+    let root = dir.join("test").join("extension");
+    let platform = crate::open_vsx::target_platform().unwrap();
+    let bin = root.join("bin").join(platform);
+    fs::create_dir_all(&bin)?;
+    let executable = bin.join("dotdir-worker");
+    fs::write(
+        &executable,
+        r#"#!/usr/bin/env python3
+import sys,struct,json,os
+def read():
+    return json.loads(sys.stdin.buffer.read(struct.unpack('<I',sys.stdin.buffer.read(4))[0]))
+def send(data):
+    raw=json.dumps(data).encode()
+    sys.stdout.buffer.write(struct.pack('<I',len(raw))+raw)
+    sys.stdout.buffer.flush()
+def callback(data):
+    sys.stdout.buffer.write(bytes(4))
+    send(dict(request=data))
+    return read()
+assert os.environ['DOTDIR_SERVICE']=='commands'
+command=read()
+assert command['command']=='demo' and '__workspace' not in command['context']
+assert 'Err' in callback(dict(storage=dict(action='keys')))
+for action in ['snapshot','status','progress']:
+    assert callback(dict(protocol=1,event=dict(action=action))) == dict(Ok=True)
+assert callback(dict(cancelled=7))==dict(Ok=True)
+send(dict(Ok=dict(message='finished')))
+"#,
+    )?;
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let m = json!({"name":"worker","publisher":"demo","version":"1.0.0","dotdirPermissions":["documentsRead","status","progress"],"dotdirNative":{"protocol":1,"capabilities":["commands"],"platforms":{(platform):hash(&executable)?}},"contributes":{"guestCommands":[{"id":"demo","title":"Demo"}]}});
+    sign_fixture(&root, &m, &pair)?;
+    let mut commands = Commands::default();
+    let (tx, rx) = mpsc::channel();
+    let registered = commands.register(
+        &Services::discover(&dir, &["demo.worker".into()]),
+        Arc::new(move |call| tx.send(call).unwrap()),
+    )?;
+    assert_eq!(registered.len(), 1);
+    let worker = commands.get("demo.worker").unwrap().clone();
+    let run = || worker.invoke("demo".into(), json!({"__workspace":"/demo"}), Value::Null);
+    let result = run();
+    for action in ["snapshot", "status", "progress"] {
+        let request = rx.recv_timeout(Duration::from_secs(8))?;
+        assert_eq!(request.extension, "demo.worker");
+        assert!(worker.claim(request.id));
+        assert!(!worker.claim(request.id));
+        assert_eq!(request.request["event"]["action"], action);
+        if action == "progress" {
+            worker.respond(json!({"kind":"cancelProgress","id":7}));
+        }
+        worker.respond(json!({"id":request.id,"value":true}));
+    }
+    assert_eq!(
+        result
+            .recv_timeout(Duration::from_secs(3))??
+            .message
+            .as_deref(),
+        Some("finished")
+    );
+    fs::write(executable, "changed")?;
+    assert!(run().recv_timeout(Duration::from_secs(3))?.is_err());
+    drop(commands);
+    assert!(worker.stop.cancelled());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/test-guest-services.py to compile both guests"]
+fn command_sdk_conformance() -> Result<()> {
+    use dotdir_extension_host::ExtensionHost;
+    use std::{env, fs};
+    for stale in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("quick");
+        fs::create_dir(&root)?;
+        fs::write(
+            root.join("extension.yaml"),
+            r#"{"format":1,"api_version":1,"name":"Insert","version":"1.0.0","id":"example.insert","runtime":"quickjs","main":"insert.js","permissions":["documentsRead","documentsWrite","storage","status","progress"]}"#,
+        )?;
+        fs::copy(env::var("DOTDIR_TEST_JS")?, root.join("insert.js"))?;
+        let (tx, rx) = mpsc::channel();
+        let storage = tx.clone();
+        let host = ExtensionHost::with_services(
+            dir.path().join("cache"),
+            Some(Arc::new(move |_, _, v| {
+                storage.send(json!({"storage":v}))?;
+                Ok(Value::Null)
+            })),
+            Some(Arc::new(move |c| {
+                tx.send(json!({"call":c.id,"event":c.request["event"]}))
+                    .unwrap()
+            })),
+        );
+        host.load(root).recv_timeout(Duration::from_secs(5))??;
+        let reply = host.invoke(
+            "example.insert".into(),
+            "example.insert".into(),
+            json!({}),
+            Value::Null,
+        );
+        let mut expected = Vec::new();
+        let handle = move |call: &Value| {
+            let event = &call["event"];
+            match event["action"].as_str() {
+                Some("snapshot") => json!({"uri":"file:///sample","revision":"doc:1"}),
+                Some("edit") => {
+                    assert_eq!(event["revision"], "doc:1");
+                    assert_eq!(event["edits"][0]["text"], "Hello ");
+                    if stale {
+                        Value::Null
+                    } else {
+                        json!({"uri":"file:///sample","revision":"doc:2"})
+                    }
+                }
+                _ => Value::Null,
+            }
+        };
+        let normalize = |mut v: Value| {
+            let event = &mut v["event"];
+            if let Some(fields) = event.as_object_mut() {
+                fields.remove("handle");
+                if let Some(req) = fields.get_mut("request").and_then(Value::as_object_mut) {
+                    req.remove("id");
+                }
+            }
+            v.as_object_mut().unwrap().remove("call");
+            v
+        };
+        for _ in 0..if stale { 6 } else { 7 } {
+            let v = rx.recv_timeout(Duration::from_secs(4))?;
+            if !v["call"].is_null() {
+                host.respond(
+                    "example.insert".into(),
+                    json!({"id":v["call"],"value":handle(&v)}),
+                );
+            } else {
+                assert_eq!(v["storage"]["value"], "file:///sample");
+            }
+            expected.push(normalize(v));
+        }
+        let js = reply.recv_timeout(Duration::from_secs(4))?;
+        assert_eq!(js.is_err(), stale);
+        let (tx, rx) = mpsc::channel();
+        let mut worker = Worker::start(
+            std::path::Path::new(&env::var("DOTDIR_TEST_RUST")?),
+            "commands",
+        )?
+        .with_callback(move |_, mut call| {
+            let value = handle(&call);
+            call.as_object_mut().unwrap().remove("protocol");
+            tx.send(normalize(call))?;
+            Ok(value)
+        });
+        let result: Result<Value, String> = worker.request(
+            &json!({"protocol":1,"command":"example.insert","context":{},"event":null}),
+            Duration::from_secs(5),
+            &Default::default(),
+        )?;
+        assert_eq!(result.is_err(), stale);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
+        assert!(expected.last().unwrap()["event"]["text"].is_null());
+        assert_eq!(expected.iter().any(|e| e.get("storage").is_some()), !stale);
+        if !stale {
+            assert_eq!(result.unwrap()["message"], js?.message.unwrap());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn queued_service_deadlines_and_claims_are_per_invocation() {
+    let now = Instant::now();
+    let pending = || PendingCall {
+        reply: mpsc::channel().0,
+        invocation: Cancellation::default(),
+        claimed: false,
+        deadline: now + Duration::from_secs(10),
+    };
+    let mut late = pending();
+    let mut cancelled = pending();
+    let mut next = pending();
+    assert!(!late.claim(late.deadline));
+    assert!(late.timeout().contains("before dispatch"));
+    cancelled.invocation.cancel();
+    assert!(!cancelled.claim(now));
+    assert!(next.claim(now));
+    assert!(!next.claim(now));
+    next.invocation.cancel();
+    assert!(next.timeout().contains("outcome is unknown"));
+}

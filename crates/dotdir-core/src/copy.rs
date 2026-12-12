@@ -12,8 +12,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
 const SPARSE_BLOCK_SIZE: usize = 4096;
@@ -740,9 +740,16 @@ pub(crate) fn existing(path: &Path) -> Result<Option<fs::Metadata>, FsError> {
 }
 
 struct CopyEntry {
+    observed: fs::Metadata,
     source: PathBuf,
     name: OsString,
     kind: CopyEntryKind,
+}
+
+impl CopyEntry {
+    fn check(&self) -> Result<(), FsError> {
+        crate::replacement::check_source(&self.source, &self.observed).map_err(FsError::from_io)
+    }
 }
 
 enum CopyEntryKind {
@@ -845,7 +852,12 @@ impl CopyPlan<'_> {
                 )));
             }
         };
-        Ok(Some(CopyEntry { source, name, kind }))
+        Ok(Some(CopyEntry {
+            source,
+            name,
+            kind,
+            observed: meta,
+        }))
     }
 }
 
@@ -1021,7 +1033,7 @@ impl CopyJob<'_> {
         let mode = match self.options.conflict_policy {
             ConflictPolicy::Skip => return Ok(None),
             ConflictPolicy::Rename => {
-                return Ok(Some((generate_unique_name(dest), WriteMode::Replace)))
+                return Ok(Some((generate_unique_name(dest), WriteMode::Replace)));
             }
             ConflictPolicy::OnlyNewer => {
                 if mtime_ms(&fs::symlink_metadata(source).map_err(FsError::from_io)?)
@@ -1078,6 +1090,7 @@ impl CopyJob<'_> {
 
     fn copy(&mut self, entry: &CopyEntry, dest: &Path) -> Result<(), FsError> {
         check_cancelled(self.token)?;
+        entry.check()?;
         let meta = existing(dest)?;
         let original = dest;
         let is_dir = matches!(entry.kind, CopyEntryKind::Directory(_));
@@ -1098,6 +1111,7 @@ impl CopyJob<'_> {
         } else {
             (dest.to_owned(), WriteMode::Replace)
         };
+        entry.check()?;
         let expected = if dest == original {
             meta.as_ref()
         } else {
@@ -1136,6 +1150,7 @@ impl CopyJob<'_> {
                 for child in children {
                     self.copy(child, &dest.join(&child.name))?;
                 }
+                entry.check()?;
                 if self.options.copy_xattrs {
                     copy_xattrs(&entry.source, &dest)?;
                 }
@@ -1150,7 +1165,7 @@ impl CopyJob<'_> {
                 if !matches!(mode, WriteMode::Replace) {
                     return Err(invalid("Append and Resume require regular files"));
                 }
-                self.publish(&dest, current.as_ref(), |staged| {
+                self.publish(entry, &dest, current.as_ref(), |staged| {
                     create_link(&entry.source, target, staged)?;
                     if self.options.copy_xattrs {
                         copy_xattrs(&entry.source, staged)?;
@@ -1164,29 +1179,31 @@ impl CopyJob<'_> {
                 self.report(entry, 0);
                 let progress = |delta| self.report(entry, delta);
                 match mode {
-                    WriteMode::Replace => self.publish(&dest, current.as_ref(), |staged| {
-                        copy_single_file(
-                            &entry.source,
-                            staged,
-                            self.options,
-                            self.token,
-                            &progress,
-                        )?;
-                        if !self.options.copy_permissions {
-                            if let Some(previous) =
-                                current.as_ref().filter(|metadata| metadata.is_file())
-                            {
-                                fs::set_permissions(staged, previous.permissions())
-                                    .map_err(FsError::from_io)?;
+                    WriteMode::Replace => {
+                        self.publish(entry, &dest, current.as_ref(), |staged| {
+                            copy_single_file(
+                                &entry.source,
+                                staged,
+                                self.options,
+                                self.token,
+                                &progress,
+                            )?;
+                            if !self.options.copy_permissions {
+                                if let Some(previous) =
+                                    current.as_ref().filter(|metadata| metadata.is_file())
+                                {
+                                    fs::set_permissions(staged, previous.permissions())
+                                        .map_err(FsError::from_io)?;
+                                }
                             }
-                        }
-                        Ok(())
-                    })?,
+                            Ok(())
+                        })?
+                    }
                     WriteMode::Append | WriteMode::Resume => {
                         if !current.as_ref().is_some_and(fs::Metadata::is_file) {
                             return Err(invalid("Append and Resume require regular files"));
                         }
-                        self.publish(&dest, current.as_ref(), |staged| {
+                        self.publish(entry, &dest, current.as_ref(), |staged| {
                             let mut input =
                                 fs::File::open(&entry.source).map_err(FsError::from_io)?;
                             let mut prior = open_copy_target(&dest)?;
@@ -1250,6 +1267,7 @@ impl CopyJob<'_> {
 
     fn publish(
         &self,
+        entry: &CopyEntry,
         dest: &Path,
         previous: Option<&fs::Metadata>,
         write: impl FnOnce(&Path) -> Result<(), FsError>,
@@ -1260,8 +1278,10 @@ impl CopyJob<'_> {
             .tempdir_in(parent)
             .map_err(FsError::from_io)?;
         let path = stage.path().join("data");
+        entry.check()?;
         write(&path)?;
         check_cancelled(self.token)?;
+        entry.check()?;
         crate::replacement::Expected::from(previous)
             .publish(&path, dest)
             .map_err(FsError::from_io)
@@ -1318,7 +1338,7 @@ fn create_link(source: &Path, target: &Path, dest: &Path) -> Result<(), FsError>
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::{symlink_dir, symlink_file, FileTypeExt};
+        use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
         let kind = fs::symlink_metadata(source)
             .map_err(FsError::from_io)?
             .file_type();
@@ -1351,7 +1371,7 @@ pub(crate) fn handle_conflict(
     }
 
     // Check for "All" overrides first
-    if let Some(ref all) = override_all {
+    if let Some(all) = override_all.as_ref() {
         return apply_resolution(all, src, dest);
     }
 
@@ -1457,10 +1477,12 @@ mod tests {
         assert_eq!(run(&options).unwrap().bytes_copied, 6);
         assert_eq!(fs::read(&target).unwrap(), b"abcdef");
         fs::write(&target, "ax").unwrap();
-        assert!(run(&options)
-            .unwrap_err()
-            .to_string()
-            .contains("do not match"));
+        assert!(
+            run(&options)
+                .unwrap_err()
+                .to_string()
+                .contains("do not match")
+        );
         assert_eq!(fs::read(&target).unwrap(), b"ax");
         options.conflict_policy = ConflictPolicy::Append;
         assert_eq!(run(&options).unwrap().bytes_copied, 6);
@@ -1548,11 +1570,13 @@ mod tests {
             fs::read(output.join("external/payload")).unwrap(),
             b"external"
         );
-        assert!(!output
-            .join("external")
-            .symlink_metadata()
-            .unwrap()
-            .is_symlink());
+        assert!(
+            !output
+                .join("external")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
         assert_eq!(
             fs::read_link(output.join("dangling")).unwrap(),
             Path::new("missing")
@@ -1570,17 +1594,21 @@ mod tests {
         let third = temp.path().join("third");
         fs::create_dir(&third).unwrap();
         run(&third, SymlinkMode::AlwaysTarget).unwrap();
-        assert!(!third
-            .join("source/inside")
-            .symlink_metadata()
-            .unwrap()
-            .is_symlink());
+        assert!(
+            !third
+                .join("source/inside")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
         assert_eq!(fs::read(third.join("source/inside")).unwrap(), b"internal");
         symlink(".", source.join("loop")).unwrap();
-        assert!(run(&third, SymlinkMode::AlwaysTarget)
-            .unwrap_err()
-            .to_string()
-            .contains("Circular symlink"));
+        assert!(
+            run(&third, SymlinkMode::AlwaysTarget)
+                .unwrap_err()
+                .to_string()
+                .contains("Circular symlink")
+        );
     }
 
     #[cfg(unix)]
@@ -1638,29 +1666,33 @@ mod tests {
             conflict_policy: ConflictPolicy::Overwrite,
             ..Default::default()
         };
-        assert!(copy_tree(
-            std::slice::from_ref(&item),
-            &source,
-            &options,
-            &token,
-            &|_| {},
-            &unexpected_conflict
-        )
-        .is_err());
+        assert!(
+            copy_tree(
+                std::slice::from_ref(&item),
+                &source,
+                &options,
+                &token,
+                &|_| {},
+                &unexpected_conflict
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&item).unwrap(), b"source");
-        assert!(copy_tree(
-            &[item],
-            &dest,
-            &options,
-            &token,
-            &|event| {
-                if matches!(event, CopyEvent::Progress(progress) if progress.bytes_copied > 0) {
-                    fs::write(&target, "concurrent").unwrap();
-                }
-            },
-            &unexpected_conflict
-        )
-        .is_err());
+        assert!(
+            copy_tree(
+                &[item],
+                &dest,
+                &options,
+                &token,
+                &|event| {
+                    if matches!(event, CopyEvent::Progress(progress) if progress.bytes_copied > 0) {
+                        fs::write(&target, "concurrent").unwrap();
+                    }
+                },
+                &unexpected_conflict
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&target).unwrap(), b"concurrent");
     }
 

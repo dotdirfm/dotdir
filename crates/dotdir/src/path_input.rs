@@ -1,7 +1,7 @@
 //! Path completion and persistent history for destination inputs.
 use crate::{
     archive::{Location, SavedLocation},
-    archive_extensions::BUNDLED,
+    archive_formats::ARCHIVE_FORMATS,
     filesystems::{Filesystems, ProviderPath},
     model::{SortOrder, read_location},
 };
@@ -135,7 +135,10 @@ impl PathInput {
             .filter_map(Location::archive_root)
             .collect();
         for entry in history {
-            if let Some(root) = entry.archive_root.clone().and_then(|r| r.restore(&BUNDLED))
+            if let Some(root) = entry
+                .archive_root
+                .clone()
+                .and_then(|r| r.restore(&ARCHIVE_FORMATS))
                 && !archives.contains(&root)
             {
                 archives.push(root);

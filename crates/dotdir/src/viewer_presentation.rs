@@ -84,6 +84,18 @@ pub(crate) struct ViewerMenu {
 
 impl RenderOnce for ViewerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let suggestion = if self.current != Presentation::Text {
+            self.owner.upgrade().and_then(|owner| {
+                crate::ui::file_suggestion(
+                    self.owner.clone(),
+                    self.tab,
+                    owner.read(cx).file_suggestions(&self.path, None),
+                    self.palette,
+                )
+            })
+        } else {
+            None
+        };
         let video = is_video(self.path.name_path());
         let label = self.extension.clone();
         let name = move |mode: Presentation| {
@@ -173,10 +185,15 @@ impl RenderOnce for ViewerMenu {
             });
         let popup = gpui_kit::base::Popup::new(("viewer-menu", self.tab), trigger)
             .anchor(Anchor::BottomRight);
-        if let Some(menu) = open {
+        let popup = if let Some(menu) = open {
             popup.content(menu)
         } else {
             popup
-        }
+        };
+        div()
+            .flex()
+            .items_center()
+            .children(suggestion)
+            .child(popup)
     }
 }

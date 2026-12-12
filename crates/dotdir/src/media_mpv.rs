@@ -1,8 +1,6 @@
-mod engine;
-
 use crate::archive::VirtualFile;
 use anyhow::{Result, bail};
-use engine::{Control, HEIGHT, Player, State, WIDTH};
+use dotdir_image_viewer::mpv::{Control, HEIGHT, Player, State, WIDTH};
 use gpui_kit::{
     component::slider::{Slider, SliderEvent, SliderState},
     prelude::FluentBuilder,
@@ -35,7 +33,7 @@ impl NativeMedia {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self> {
-        let (player, updates) = Player::new(file)?;
+        let (player, updates) = Player::new(file, crate::profile::config())?;
         let view = cx.new(|cx| MpvView::new(player.clone(), updates, window, cx));
         Ok(Self { player, view })
     }

@@ -7,7 +7,7 @@ use crate::copy::{
     self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions, CopyProgress,
 };
 use crate::error::FsError;
-use crate::replacement::Expected;
+use crate::replacement::{Expected, check_source};
 use log::debug;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -131,6 +131,12 @@ pub fn move_to(
             std::io::ErrorKind::Interrupted,
         )));
     }
+    // Freeze the whole selection before pre-walk and any user callbacks.
+    let selected = sources
+        .iter()
+        .map(|p| p.symlink_metadata())
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(FsError::from_io)?;
     fs::create_dir_all(dest_dir).map_err(FsError::from_io)?;
     let counts: Vec<_> = sources
         .iter()
@@ -152,7 +158,7 @@ pub fn move_to(
     let mut read_only_override = None;
 
     let mut first_destination = None;
-    for (source, count) in sources.iter().zip(counts) {
+    for ((source, meta), count) in sources.iter().zip(selected).zip(counts) {
         if token.is_cancelled() {
             break;
         }
@@ -161,7 +167,7 @@ pub fn move_to(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        let meta = fs::symlink_metadata(source).map_err(FsError::from_io)?;
+        check_source(source, &meta).map_err(FsError::from_io)?;
         let dest_path = dest_dir.join(
             target_name
                 .or(source.file_name())
@@ -173,6 +179,18 @@ pub fn move_to(
         }
 
         let before_conflict = copy::existing(&dest_path)?;
+        // Defer traversal errors until overwrite is chosen. Skipping and
+        // choosing another name must still work for unreadable directories.
+        let observed = if matches!(
+            options.conflict_policy,
+            ConflictPolicy::Skip | ConflictPolicy::Rename
+        ) {
+            Ok(DestinationTree::default())
+        } else {
+            DestinationTree::observe(&dest_path, before_conflict.as_ref(), || {
+                token.is_cancelled()
+            })
+        };
         // Handle conflict
         let read_only = options.ask_read_only
             && matches!(
@@ -206,14 +224,14 @@ pub fn move_to(
             None => continue, // skipped
         };
 
-        let expected = if actual_dest == dest_path {
-            before_conflict
+        let (expected, tree) = if actual_dest == dest_path {
+            (before_conflict, observed?)
         } else {
             // A conflict rename only authorizes a new sibling name.
             if actual_dest.parent() != dest_path.parent() || actual_dest.file_name().is_none() {
                 return Err(FsError::InvalidInput);
             }
-            None
+            (None, DestinationTree::default())
         };
         on_progress(CopyEvent::PreparingMove {
             source: source.clone(),
@@ -250,13 +268,11 @@ pub fn move_to(
             }
         }
 
-        let result = match &expected {
-            None => crate::rename_no_replace(source, &actual_dest),
-            Some(dest) if meta.is_dir() || dest.is_dir() => {
-                move_over_directory_conflict(source, &actual_dest)
-            }
-            Some(_) => fs::rename(source, &actual_dest),
-        };
+        tree.validate(&actual_dest)?;
+        // The conflict dialog and rename listeners can both run arbitrary
+        // work. The original source path may now name a different entry.
+        check_source(source, &meta).map_err(FsError::from_io)?;
+        let result = tree.rename_entry(source, &actual_dest, &meta, approval);
         match result {
             Ok(()) => {
                 bytes_moved.set(bytes_moved.get() + count.total_bytes);
@@ -323,7 +339,7 @@ pub fn move_to(
             break;
         }
         approval.check(&actual_dest).map_err(FsError::from_io)?;
-        publish_with_backup(&staged, &actual_dest, expected.is_some(), || {
+        tree.publish_with_backup(&staged, &actual_dest, expected.is_some(), || {
             copied.cleanup()
         })
         .map_err(FsError::from_io)?;
@@ -357,24 +373,9 @@ pub fn move_to(
 struct CopiedSources(Vec<(PathBuf, fs::Metadata)>);
 
 impl CopiedSources {
-    fn check(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
-        Expected::Existing(meta)
-            .check(path)
-            .map(|_| ())
-            .map_err(|e| {
-                std::io::Error::new(
-                    e.kind(),
-                    format!(
-                        "Source changed or became inaccessible during move: {}",
-                        path.display()
-                    ),
-                )
-            })
-    }
-
     fn validate(&self) -> std::io::Result<()> {
         for (path, meta) in &self.0 {
-            Self::check(path, meta)?;
+            check_source(path, meta)?;
         }
         Ok(())
     }
@@ -419,7 +420,7 @@ impl CopiedSources {
                         *removed = 1;
                     }
                 }
-                Self::check(path, meta)?;
+                check_source(path, meta)?;
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::FileTypeExt;
@@ -521,102 +522,173 @@ fn copy_dir_for_move(
     Ok(())
 }
 
-// Probe the rename into a private sibling first. Permission errors and EXDEV
-// must leave even a nonempty destination directory in place.
-fn move_over_directory_conflict(source: &Path, dest: &Path) -> std::io::Result<()> {
-    let dir = tempfile::Builder::new()
-        .prefix(".dotdir-rename-")
-        .tempdir_in(dest.parent().unwrap())?
-        .keep();
-    let staged = dir.join("incoming");
-    let result = crate::rename_no_replace(source, &staged).and_then(|()| {
-        publish_with_backup(&staged, dest, true, || Ok(())).map_err(|error| {
-            match crate::rename_no_replace(&staged, source) {
-                Ok(()) => error,
-                Err(restore) => std::io::Error::other(format!(
-                    "Move failed ({error}), restore failed ({restore}). Source retained at {}",
-                    staged.display()
-                )),
-            }
-        })
-    });
-    let _ = fs::remove_dir(dir);
-    result
-}
+/// Revisions relative to a directory about to be *replaced*, never merged.
+/// Moving the root into the backup changes its ctime, but not its children.
+#[derive(Default)]
+pub struct DestinationTree(Vec<(PathBuf, fs::Metadata)>);
 
-// Never put the only copy of user data under an auto-deleting TempDir.
-// If recursive source cleanup fails, some children may already be gone:
-// keep the complete published tree as well as the previous destination.
-fn publish_with_backup(
-    source: &Path,
-    dest: &Path,
-    overwrite: bool,
-    cleanup: impl FnOnce() -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    use crate::rename_no_replace;
-    use std::io::Error;
-    let backup = if overwrite {
-        let dir = tempfile::Builder::new()
-            .prefix(".dotdir-backup-")
-            .tempdir_in(dest.parent().unwrap())?
-            .keep();
-        let old = dir.join("previous");
-        if let Err(e) = rename_no_replace(dest, &old) {
-            let _ = fs::remove_dir(dir);
-            return Err(e);
+impl DestinationTree {
+    pub fn observe(
+        root: &Path,
+        meta: Option<&fs::Metadata>,
+        cancelled: impl Fn() -> bool,
+    ) -> std::io::Result<Self> {
+        let mut entries = Vec::new();
+        if meta.is_some_and(fs::Metadata::is_dir) {
+            let mut pending = vec![PathBuf::new()];
+            while let Some(parent) = pending.pop() {
+                for entry in fs::read_dir(root.join(&parent))? {
+                    if cancelled() {
+                        return Err(std::io::ErrorKind::Interrupted.into());
+                    }
+                    let entry = entry?;
+                    let path = parent.join(entry.file_name());
+                    let metadata = entry.path().symlink_metadata()?;
+                    if metadata.is_dir() {
+                        pending.push(path.clone());
+                    }
+                    entries.push((path, metadata));
+                }
+            }
         }
-        Some((dir, old))
-    } else {
-        None
-    };
-    if let Err(error) = rename_no_replace(source, dest) {
-        if let Some((dir, old)) = backup {
-            rename_no_replace(&old, dest).map_err(|restore| {
+        Ok(Self(entries))
+    }
+
+    fn validate(&self, root: &Path) -> std::io::Result<()> {
+        for (path, meta) in &self.0 {
+            Expected::Existing(meta).check(&root.join(path))?;
+        }
+        Ok(())
+    }
+
+    fn discard(&self, old: &Path) -> std::io::Result<()> {
+        // Never recursively delete a rediscovered tree. A late addition
+        // makes rmdir fail and remains available in the private backup.
+        let mut entries = vec![(old.to_owned(), old.symlink_metadata()?)];
+        entries.extend(self.0.iter().map(|(p, m)| (old.join(p), m.clone())));
+        CopiedSources(entries).cleanup()
+    }
+
+    /// Publish one entry on the same filesystem. The caller must rule out
+    /// overlapping trees and authorize the observed destination before calling.
+    pub fn rename_entry(
+        &self,
+        source: &Path,
+        dest: &Path,
+        source_meta: &fs::Metadata,
+        expected: Expected<'_>,
+    ) -> std::io::Result<()> {
+        match expected.check(dest)? {
+            None => crate::rename_no_replace(source, dest),
+            Some(old) if source_meta.is_dir() || old.is_dir() => {
+                self.move_over_directory_conflict(source, dest)
+            }
+            Some(_) => fs::rename(source, dest),
+        }
+    }
+
+    // Probe the rename into a private sibling first. Permission errors and EXDEV
+    // must leave even a nonempty destination directory in place.
+    fn move_over_directory_conflict(&self, source: &Path, dest: &Path) -> std::io::Result<()> {
+        let dir = tempfile::Builder::new()
+            .prefix(".dotdir-rename-")
+            .tempdir_in(dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?
+            .keep();
+        let staged = dir.join("incoming");
+        let result = crate::rename_no_replace(source, &staged).and_then(|()| {
+            self.publish_with_backup(&staged, dest, true, || Ok(()))
+                .map_err(|error| match crate::rename_no_replace(&staged, source) {
+                    Ok(()) => error,
+                    Err(restore) => std::io::Error::other(format!(
+                        "Move failed ({error}), restore failed ({restore}). Source retained at {}",
+                        staged.display()
+                    )),
+                })
+        });
+        let _ = fs::remove_dir(dir);
+        result
+    }
+
+    // Never put the only copy of user data under an auto-deleting TempDir.
+    // If recursive source cleanup fails, some children may already be gone:
+    // keep the complete published tree as well as the previous destination.
+    fn publish_with_backup(
+        &self,
+        source: &Path,
+        dest: &Path,
+        overwrite: bool,
+        cleanup: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        use crate::rename_no_replace;
+        use std::io::Error;
+        let backup = if overwrite {
+            self.validate(dest)?;
+            let dir = tempfile::Builder::new()
+                .prefix(".dotdir-backup-")
+                .tempdir_in(dest.parent().unwrap())?
+                .keep();
+            let old = dir.join("previous");
+            if let Err(e) = rename_no_replace(dest, &old) {
+                let _ = fs::remove_dir(dir);
+                return Err(e);
+            }
+            Some((dir, old))
+        } else {
+            None
+        };
+        if let Err(error) = backup
+            .as_ref()
+            .map_or(Ok(()), |(_, old)| self.validate(old))
+            .and_then(|_| rename_no_replace(source, dest))
+        {
+            if let Some((dir, old)) = backup {
+                rename_no_replace(&old, dest).map_err(|restore| {
                 Error::other(format!(
                     "Move failed ({error}), restore failed ({restore}). Original retained at {}",
                     old.display()
                 ))
             })?;
-            let _ = fs::remove_dir(dir);
+                let _ = fs::remove_dir(dir);
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
-    if let Err(error) = cleanup() {
-        if let Some((dir, old)) = backup {
-            // Restore the previous name even if deleting the source failed
-            // halfway. Retain the complete incoming copy for recovery.
-            let incoming = dir.join("incoming");
-            rename_no_replace(dest, &incoming).map_err(|e| {
+        if let Err(error) = cleanup() {
+            if let Some((dir, old)) = backup {
+                // Restore the previous name even if deleting the source failed
+                // halfway. Retain the complete incoming copy for recovery.
+                let incoming = dir.join("incoming");
+                rename_no_replace(dest, &incoming).map_err(|e| {
                 Error::other(format!(
                     "Source cleanup failed ({error}), rollback failed ({e}). Previous destination retained at {}",
                     old.display()
                 ))
             })?;
-            rename_no_replace(&old, dest).map_err(|e| {
+                rename_no_replace(&old, dest).map_err(|e| {
                 Error::other(format!(
                     "Source cleanup failed ({error}), rollback failed ({e}). Both versions retained in {}",
                     dir.display()
                 ))
             })?;
+                return Err(Error::other(format!(
+                    "Source cleanup failed ({error}). Destination restored. Complete copy retained at {}",
+                    incoming.display()
+                )));
+            }
             return Err(Error::other(format!(
-                "Source cleanup failed ({error}). Destination restored. Complete copy retained at {}",
-                incoming.display()
+                "Copied to {} but source cleanup failed: {error}.",
+                dest.display()
             )));
         }
-        return Err(Error::other(format!(
-            "Copied to {} but source cleanup failed: {error}.",
-            dest.display()
-        )));
-    }
-    if let Some((dir, _)) = backup {
-        if let Err(error) = fs::remove_dir_all(&dir) {
-            log::warn!(
-                "Move completed but backup cleanup failed at {}: {error}",
-                dir.display()
-            );
+        if let Some((dir, old)) = backup {
+            if let Err(error) = self.discard(&old).and_then(|_| fs::remove_dir(&dir)) {
+                log::warn!(
+                    "Move completed but backup cleanup failed at {}: {error}",
+                    dir.display()
+                );
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -645,6 +717,73 @@ mod tests {
     }
 
     #[test]
+    fn changing_nested_destination_during_confirmation_aborts_move() {
+        for action in ["edit", "remove", "add"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("tree");
+            let out = tmp.path().join("out");
+            let nested = out.join("tree/nested");
+            fs::create_dir(&src).unwrap();
+            fs::create_dir_all(&nested).unwrap();
+            fs::write(nested.join("file"), "before").unwrap();
+            let result = move_to(
+                std::slice::from_ref(&src),
+                &out,
+                None,
+                &CopyOptions {
+                    conflict_policy: ConflictPolicy::Ask,
+                    ..Default::default()
+                },
+                &CancelToken::new(),
+                &|_| {},
+                &|_, _| {
+                    match action {
+                        "edit" => fs::write(nested.join("file"), "new edits").unwrap(),
+                        "remove" => fs::remove_file(nested.join("file")).unwrap(),
+                        _ => fs::write(nested.join("extra"), "new").unwrap(),
+                    }
+                    ConflictResolution::Overwrite
+                },
+            );
+            assert!(result.is_err(), "{action}");
+            assert!(src.is_dir() && nested.is_dir());
+            match action {
+                "edit" => assert_eq!(fs::read(nested.join("file")).unwrap(), b"new edits"),
+                "remove" => assert!(!nested.join("file").exists()),
+                _ => assert!(nested.join("extra").is_file()),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwriting_directory_does_not_follow_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("tree");
+        let out = tmp.path().join("out");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir_all(out.join("tree")).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), out.join("tree/loop")).unwrap();
+        fs::write(tmp.path().join("outside"), "safe").unwrap();
+        overwrite(&src, &out, &CancelToken::new(), &|_| {}).unwrap();
+        assert_eq!(fs::read(tmp.path().join("outside")).unwrap(), b"safe");
+        assert!(!out.join("tree/loop").exists());
+    }
+
+    #[test]
+    fn late_edits_survive_backup_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("old");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("file"), "before").unwrap();
+        let tree =
+            DestinationTree::observe(&old, Some(&old.metadata().unwrap()), || false).unwrap();
+        fs::write(old.join("file"), "new edits").unwrap();
+        assert!(tree.discard(&old).is_err());
+        assert_eq!(fs::read(old.join("file")).unwrap(), b"new edits");
+    }
+
+    #[test]
     fn directory_replacement_counts_original_tree() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("tree");
@@ -660,6 +799,49 @@ mod tests {
     }
 
     #[test]
+    fn source_replaced_while_waiting_does_not_overwrite_destination() {
+        for during_prompt in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("item");
+            let aside = tmp.path().join("original");
+            let out = tmp.path().join("out");
+            fs::create_dir(&out).unwrap();
+            fs::write(&src, "selected").unwrap();
+            fs::write(out.join("item"), "old").unwrap();
+            let swap = || {
+                fs::rename(&src, &aside).unwrap();
+                fs::write(&src, "replacement").unwrap();
+            };
+            let result = move_to(
+                std::slice::from_ref(&src),
+                &out,
+                None,
+                &CopyOptions {
+                    conflict_policy: ConflictPolicy::Ask,
+                    ..Default::default()
+                },
+                &CancelToken::new(),
+                &|event| {
+                    if !during_prompt && matches!(event, CopyEvent::PreparingMove { .. }) {
+                        swap();
+                    }
+                    assert!(!matches!(event, CopyEvent::Moved { .. }));
+                },
+                &|_, _| {
+                    if during_prompt {
+                        swap();
+                    }
+                    ConflictResolution::Overwrite
+                },
+            );
+            assert!(result.unwrap_err().to_string().contains("Source changed"));
+            assert_eq!(fs::read(&aside).unwrap(), b"selected");
+            assert_eq!(fs::read(&src).unwrap(), b"replacement");
+            assert_eq!(fs::read(out.join("item")).unwrap(), b"old");
+        }
+    }
+
+    #[test]
     fn failed_rename_keeps_destination() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("file");
@@ -667,12 +849,14 @@ mod tests {
         fs::create_dir(&out).unwrap();
         fs::write(&src, "new").unwrap();
         fs::write(out.join("file"), "old").unwrap();
-        assert!(overwrite(&src, &out, &CancelToken::new(), &|event| {
-            if matches!(event, CopyEvent::PreparingMove { .. }) {
-                fs::rename(&src, tmp.path().join("elsewhere")).unwrap();
-            }
-        })
-        .is_err());
+        assert!(
+            overwrite(&src, &out, &CancelToken::new(), &|event| {
+                if matches!(event, CopyEvent::PreparingMove { .. }) {
+                    fs::rename(&src, tmp.path().join("elsewhere")).unwrap();
+                }
+            })
+            .is_err()
+        );
         assert_eq!(fs::read(out.join("file")).unwrap(), b"old");
     }
 
@@ -682,20 +866,28 @@ mod tests {
         let src = tmp.path().join("incoming");
         let dest = tmp.path().join("existing");
         fs::write(&dest, "old").unwrap();
-        assert!(publish_with_backup(&src, &dest, true, || panic!()).is_err());
+        assert!(
+            DestinationTree::default()
+                .publish_with_backup(&src, &dest, true, || panic!())
+                .is_err()
+        );
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         fs::write(&src, "new").unwrap();
-        assert!(publish_with_backup(&src, &dest, true, || Err(
-            std::io::ErrorKind::PermissionDenied.into()
-        ))
-        .is_err());
+        assert!(
+            DestinationTree::default()
+                .publish_with_backup(&src, &dest, true, || Err(
+                    std::io::ErrorKind::PermissionDenied.into()
+                ))
+                .is_err()
+        );
         assert_eq!(fs::read(&dest).unwrap(), b"old");
-        assert!(tmp
-            .path()
-            .read_dir()
-            .unwrap()
-            .flatten()
-            .any(|e| fs::read(e.path().join("incoming")).is_ok_and(|v| v == b"new")));
+        assert!(
+            tmp.path()
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .any(|e| fs::read(e.path().join("incoming")).is_ok_and(|v| v == b"new"))
+        );
     }
 
     #[cfg(unix)]
@@ -834,12 +1026,14 @@ mod tests {
         assert_eq!(fs::read(&src).unwrap(), b"new");
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         assert_eq!(out.path().read_dir().unwrap().count(), 1);
-        assert!(overwrite(&src, out.path(), &CancelToken::new(), &|event| {
-            if matches!(event, CopyEvent::Progress(p) if p.bytes_copied > 0) {
-                fs::write(&dest, "external edit").unwrap();
-            }
-        })
-        .is_err());
+        assert!(
+            overwrite(&src, out.path(), &CancelToken::new(), &|event| {
+                if matches!(event, CopyEvent::Progress(p) if p.bytes_copied > 0) {
+                    fs::write(&dest, "external edit").unwrap();
+                }
+            })
+            .is_err()
+        );
         assert_eq!(fs::read(&dest).unwrap(), b"external edit");
         assert_eq!(fs::read(&src).unwrap(), b"new");
         overwrite(&src, out.path(), &CancelToken::new(), &|_| {}).unwrap();

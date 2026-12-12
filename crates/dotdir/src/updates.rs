@@ -1,9 +1,8 @@
 //! Profile-wide Open VSX updates. Workers only write staging directories.
 //! The UI publishes a verified candidate after checking all windows for busy hosts.
 use crate::{
-    node_runtime as node,
+    extension_adapter, node_runtime as node,
     open_vsx::{self as market, Entry, Installed},
-    vscode,
 };
 use anyhow::{Context, Result, ensure};
 use node_semver::Version;
@@ -58,6 +57,10 @@ impl Preferences {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Cache {
+    #[serde(default)]
+    pub recommendations: crate::recommendations::Index,
+    #[serde(default)]
+    pub dismissed: std::collections::BTreeSet<String>,
     pub checked: u64,
     #[serde(default)]
     pub needs_node: BTreeMap<String, String>,
@@ -84,13 +87,12 @@ pub struct State {
     pub next: Instant,
     pub checking: bool,
     pub resume: bool,
-    pub apply_now: bool,
     pub staged: BTreeMap<String, Prepared>,
     pub revision: u64,
     pub all: bool,
     pub status: String,
     pub queue: VecDeque<Job>,
-    pub ready: VecDeque<Prepared>,
+    pub ready: Option<Prepared>,
     pub prompts: VecDeque<Prepared>,
     pub remember: bool,
     pub busy: Option<String>,
@@ -106,7 +108,6 @@ impl State {
             next: Instant::now(),
             checking: false,
             resume: true,
-            apply_now: false,
             staged: Default::default(),
             revision: 0,
             all: false,
@@ -121,6 +122,25 @@ impl State {
             rx,
         }
     }
+    pub fn forget_uninstalled(&mut self, id: &str) {
+        self.cache.available.remove(id);
+        self.cache.needs_node.remove(id);
+        self.cache.deferred.remove(id);
+        self.queue.retain(|job| job.entry.id() != id);
+        self.ready.take_if(|item| item.job.entry.id() == id);
+        self.prompts.retain(|item| item.job.entry.id() != id);
+        self.staged.remove(id);
+        if self
+            .versions
+            .as_ref()
+            .is_some_and(|(target, _)| target == id)
+        {
+            self.versions = None;
+        }
+        self.remember = false;
+        self.revision += 1;
+    }
+
     pub fn enqueue(&mut self, job: Job) {
         let id = job.entry.id();
         if self.busy.as_ref() == Some(&id) {
@@ -134,16 +154,49 @@ impl State {
         {
             return;
         }
-        self.ready.retain(|p| p.job.entry.id() != id);
+        self.ready.take_if(|p| p.job.entry.id() == id);
         if self.prompts.front().is_some_and(|p| p.job.entry.id() == id) {
             self.remember = false;
         }
         self.prompts.retain(|p| p.job.entry.id() != id);
         self.queue.retain(|j| j.entry.id() != id);
         self.queue.push_back(job);
+        self.next = Instant::now();
+    }
+
+    /// Each validation uses the installed dependency graph. Publish the ready
+    /// package first so it cannot invalidate the next candidate's snapshot.
+    pub fn begin_next(&mut self) -> Option<Job> {
+        if self.busy.is_some() || self.ready.is_some() {
+            return None;
+        }
+        let job = self.queue.pop_front()?;
+        self.busy = Some(job.entry.id());
+        self.revision += 1;
+        Some(job)
+    }
+
+    pub fn apply_batch(&mut self) {
+        if let Some(ready) = &mut self.ready {
+            ready.job.apply_now = true;
+            for job in &mut self.queue {
+                job.apply_now = true;
+            }
+            self.next = Instant::now();
+        }
+    }
+
+    pub fn poll_due(&mut self, now: Instant) -> bool {
+        if now < self.next && self.busy.is_none() && !self.checking {
+            return false;
+        }
+        // Throttle idle checks and waiting for open documents, never worker replies.
+        self.next = now + std::time::Duration::from_millis(500);
+        true
     }
 }
 pub enum Event {
+    Recommendations(crate::recommendations::Index),
     Checked(Vec<(String, Result<Option<Entry>>)>),
     Versions(String, Result<Vec<Entry>>),
     Prepared(Result<Box<Prepared>>),
@@ -153,6 +206,7 @@ pub struct Job {
     pub entry: Entry,
     pub manual: bool,
     pub allow: bool,
+    pub apply_now: bool,
 }
 pub struct Prepared {
     pub job: Job,
@@ -178,7 +232,7 @@ pub fn snapshot(all: &BTreeMap<String, Installed>) -> BTreeMap<String, (PathBuf,
 
 // Old Open VSX installs predate the channel marker. Only consider packages in
 // the registry installer layout. Never replace unpacked development extensions.
-fn managed(root: &Path, entry: &Entry) -> bool {
+pub(crate) fn managed(root: &Path, entry: &Entry) -> bool {
     let Some(dir) = root.parent() else {
         return false;
     };
@@ -189,8 +243,7 @@ fn managed(root: &Path, entry: &Entry) -> bool {
     root.ends_with("extension")
         && !root.is_symlink()
         && !dir.is_symlink()
-        && ((entry.id() == crate::native_package::ID && name == format!("{prefix}-builtin"))
-            || name == prefix
+        && (name == prefix
             || market::target_platform().is_some_and(|t| name == format!("{prefix}-{t}")))
 }
 #[derive(Deserialize)]
@@ -206,7 +259,7 @@ fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
         if e.id() != id || !e.installable() || policy.check(&e).is_err() {
             continue;
         }
-        let Ok(v) = Version::parse(&e.version) else {
+        let Some(v) = extension_adapter::version_key(&e.version) else {
             continue;
         };
         if !versions.contains_key(&v) || e.target_platform.as_deref() == market::target_platform() {
@@ -264,7 +317,7 @@ pub fn check(dir: &Path, prefs: &Preferences) -> Vec<(String, Result<Option<Entr
 }
 pub fn prepare(
     dir: &Path,
-    settings: &vscode::Settings,
+    settings: &extension_adapter::Settings,
     job: Job,
     previous: Option<Prepared>,
 ) -> Result<Prepared> {
@@ -294,46 +347,11 @@ pub fn prepare(
         let new = market::install(&job.entry, &stage.path().join("candidate"))?;
         (stage, new)
     };
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(new.root.join("package.json"))?)?;
-    vscode::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
+    let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&new.root)?;
+    extension_adapter::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
-        let main = new.root.join(manifest["main"].as_str().unwrap());
-        ensure!(
-            main.is_file()
-                || main.with_extension("js").is_file()
-                || main.with_extension("cjs").is_file()
-                || main.join("index.js").is_file()
-                || main.join("package.json").is_file(),
-            "Missing extension entry point"
-        );
-        let packages =
-            vscode::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
-        let ext = packages
-            .iter()
-            .find(|e| e.id == id)
-            .context("Invalid or unavailable extension entry point")?;
-        let mut required = ext.ranges.clone();
-        let mut todo = vec![ext];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(e) = todo.pop() {
-            if seen.insert(&e.id) {
-                if let Some(range) = &e.engine
-                    && !required.contains(range)
-                {
-                    required.push(range.clone());
-                }
-                for d in &e.dependencies {
-                    todo.push(
-                        packages
-                            .iter()
-                            .find(|p| &p.id == d)
-                            .with_context(|| format!("Missing dependency {d}"))?,
-                    );
-                }
-            }
-        }
+        let required = runtime_ranges(dir, &new, manifest, settings, None)?;
         let preferred = settings.node.as_deref();
         if let Some(runtime) = node::choose(&node::inventory(preferred), preferred, &required)? {
             node::retain(&runtime.path)?;
@@ -364,18 +382,76 @@ pub fn prepare(
     })
 }
 
+pub(crate) fn runtime_ranges(
+    dir: &Path,
+    new: &Installed,
+    manifest: serde_json::Value,
+    settings: &extension_adapter::Settings,
+    stage: Option<&Path>,
+) -> Result<Vec<String>> {
+    let id = new.entry.id();
+    let main = new.root.join(manifest["main"].as_str().unwrap());
+    ensure!(
+        main.is_file()
+            || main.with_extension("js").is_file()
+            || main.with_extension("cjs").is_file()
+            || main.join("index.js").is_file()
+            || main.join("package.json").is_file(),
+        "Missing extension entry point"
+    );
+    let policy = crate::policy::current();
+    let inventory = crate::extension_inventory::approved_with_stage(
+        dir,
+        Some((&id, &new.root, manifest)),
+        &policy,
+        stage,
+    );
+    let packages = extension_adapter::discover_inventory(dir, settings, inventory, &policy).0;
+    let ext = packages
+        .iter()
+        .find(|e| e.id == id)
+        .context("Invalid or unavailable extension entry point")?;
+    let mut required = ext.ranges.clone();
+    let mut todo = vec![ext];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(e) = todo.pop() {
+        if seen.insert(&e.id) {
+            if let Some(range) = &e.engine
+                && !required.contains(range)
+            {
+                required.push(range.clone());
+            }
+            for d in &e.dependencies {
+                todo.push(
+                    packages
+                        .iter()
+                        .find(|p| &p.id == d)
+                        .with_context(|| format!("Missing dependency {d}"))?,
+                );
+            }
+        }
+    }
+    Ok(required)
+}
+
 // Move superseded packages outside discovery, including older versions that
 // would otherwise win after a downgrade. Restore them if publication fails.
 pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     crate::policy::current().policy.distribution.extensions()?;
     ensure!(p.ranges.is_none(), "Node.js approval required");
+    let gate = market::publication::gate(dir);
+    let _publish = gate.write().unwrap();
+    ensure!(
+        snapshot(&market::installed_unlocked(dir)) == p.snapshot,
+        "Extensions changed while preparing update"
+    );
     let dest = market::install_destination(&p.job.entry, dir)?;
     let mut moved = vec![];
     let mut published = false;
     let result = (|| -> Result<()> {
         for item in fs::read_dir(dir)? {
             let path = item?.path();
-            let Some(old) = market::package_in(&path) else {
+            let Some(old) = market::maintained_package(&path) else {
                 continue;
             };
             if old.entry.id() != p.job.entry.id() {
@@ -387,8 +463,8 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
             );
             if old.local_vsix && old.root != p.old {
                 ensure!(
-                    vscode::version_key(&old.entry.version)
-                        < vscode::version_key(&p.job.entry.version),
+                    extension_adapter::version_key(&old.entry.version)
+                        < extension_adapter::version_key(&p.job.entry.version),
                     "A separately installed VSIX would override this version"
                 );
                 continue;
@@ -454,6 +530,92 @@ mod tests {
         .unwrap();
         path
     }
+    #[test]
+    fn update_all_prepares_each_package_once_against_the_latest_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "1.0.0");
+        let mut state = State::new(Cache::default());
+        let job = |name: &str| {
+            let mut entry = entry("2.0.0", false);
+            entry.name = name.into();
+            Job {
+                entry,
+                manual: true,
+                allow: false,
+                apply_now: false,
+            }
+        };
+        for name in ["one", "two", "three"] {
+            state.enqueue(job(name));
+        }
+        let mut prepared = vec![];
+        while let Some(next) = state.begin_next() {
+            assert!(state.begin_next().is_none());
+            let mut candidate = staged(dir.path(), "2.0.0");
+            assert_eq!(candidate.snapshot.len(), prepared.len() + 1);
+            let name = next.entry.name.clone();
+            prepared.push(name.clone());
+            assert_eq!(state.busy.take(), Some(next.entry.id()));
+            candidate.job = next;
+            state.ready = Some(candidate);
+            // The UI can wait here indefinitely while a document is open.
+            assert!(state.begin_next().is_none());
+            if name == "one" {
+                state.apply_batch();
+                state.enqueue(job("later"));
+            }
+            let ready = state.ready.take().unwrap();
+            assert_eq!(ready.job.apply_now, name != "later");
+            assert_eq!(ready.snapshot, snapshot(&market::installed(dir.path())));
+            let root = dir.path().join(format!("demo.{name}-2.0.0/extension"));
+            fs::create_dir_all(&root).unwrap();
+            fs::write(
+                root.join("package.json"),
+                json!({"publisher":"demo","name":name,"version":"2.0.0"}).to_string(),
+            )
+            .unwrap();
+        }
+        assert_eq!(prepared, ["one", "two", "three", "later"]);
+    }
+
+    #[test]
+    fn update_polling_only_throttles_idle_or_blocked_work() {
+        let mut state = State::new(Cache::default());
+        let now = Instant::now();
+        assert!(state.poll_due(now));
+        assert!(!state.poll_due(now));
+        state.checking = true;
+        assert!(state.poll_due(now));
+        state.checking = false;
+        state.busy = Some("demo.test".into());
+        assert!(state.poll_due(now));
+    }
+
+    #[test]
+    fn uninstall_drops_staged_updates_and_preserves_other_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "1.0.0");
+        let mut state = State::new(Cache::default());
+        let next = staged(dir.path(), "2.0.0");
+        let id = next.job.entry.id();
+        let path = next.stage.path().to_owned();
+        state.queue.push_back(next.job.clone());
+        state
+            .cache
+            .available
+            .insert(id.clone(), next.job.entry.clone());
+        state
+            .cache
+            .deferred
+            .insert("other.test".into(), "1.2.3".into());
+        state.staged.insert(id.clone(), next);
+        state.forget_uninstalled(&id);
+        assert!(state.queue.is_empty() && state.cache.available.is_empty());
+        assert!(!path.exists());
+        assert_eq!(state.cache.deferred["other.test"], "1.2.3");
+        assert_eq!(state.revision, 1);
+    }
+
     fn staged(dir: &Path, version: &str) -> Prepared {
         let stage = market::stage_install(dir).unwrap();
         let package = package(stage.path(), version);
@@ -464,6 +626,7 @@ mod tests {
                 entry: entry(version, false),
                 manual: true,
                 allow: false,
+                apply_now: false,
             },
             old: old.root.clone(),
             from: old.entry.version.clone(),
@@ -598,7 +761,7 @@ mod tests {
         let root = p.package.join("extension");
         fs::write(root.join("main.js"), "").unwrap();
         fs::write(root.join("package.json"),json!({"publisher":"demo","name":"test","version":"2.0.0","main":"./main.js","engines":{"node":"22.22.0"}}).to_string()).unwrap();
-        let settings = vscode::Settings::default();
+        let settings = extension_adapter::Settings::default();
         let mut p = prepare(&dir, &settings, p.job.clone(), Some(p)).unwrap();
         assert!(p.ranges.is_some());
         assert_eq!(market::installed(&dir)["demo.test"].entry.version, "1.0.0");
@@ -626,6 +789,7 @@ mod tests {
                 entry,
                 manual: false,
                 allow: false,
+                apply_now: false,
             },
             None,
         )

@@ -1,5 +1,6 @@
 use crate::archive::{Location, SavedLocation};
 use crate::filesystems::Filesystems;
+use dotdir_core::copy::CancelToken;
 use dotdir_core::ops::{EntryInfo, EntryKind};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,6 +64,7 @@ pub struct Entry {
     pub modified: f64,
     pub hidden: bool,
     pub parent: bool,
+    pub loading: bool,
     pub mode: u32,
 }
 
@@ -84,6 +86,7 @@ fn parent_entry(path: &Location) -> Option<Entry> {
         modified: 0.,
         hidden: false,
         parent: true,
+        loading: false,
         mode: 0,
     })
 }
@@ -118,6 +121,7 @@ fn read_sorted(
             modified: e.mtime_ms,
             hidden: e.hidden,
             parent: false,
+            loading: false,
             mode: e.mode,
         }
     })
@@ -140,11 +144,24 @@ pub fn read_location_sorted(
     sort: SortOrder,
     rules: &Sorting,
 ) -> anyhow::Result<Vec<Entry>> {
+    read_location_sorted_cancellable(path, filesystems, hidden, sort, rules, &CancelToken::new())
+}
+pub fn read_location_sorted_cancellable(
+    path: &Location,
+    filesystems: &Filesystems,
+    hidden: bool,
+    sort: SortOrder,
+    rules: &Sorting,
+    cancel: &CancelToken,
+) -> anyhow::Result<Vec<Entry>> {
+    if cancel.is_cancelled() {
+        anyhow::bail!("Folder read cancelled");
+    }
     match path {
         Location::Local(path) => read_sorted(path, hidden, sort, rules),
         Location::Archive { archive, member } => {
             let items = archive
-                .list(member, filesystems)?
+                .list_cancellable(member, filesystems, cancel)?
                 .into_iter()
                 .filter_map(|(path, member)| {
                     let is_hidden = member.name.starts_with('.');
@@ -157,6 +174,7 @@ pub fn read_location_sorted(
                         modified: member.modified,
                         hidden: is_hidden,
                         parent: false,
+                        loading: false,
                         mode: 0,
                     })
                 })
@@ -165,7 +183,7 @@ pub fn read_location_sorted(
         }
         Location::Provider(address) => {
             let items = filesystems
-                .read_directory(address)?
+                .read_directory_cancellable(address, cancel)?
                 .into_iter()
                 .filter_map(|item| {
                     let is_hidden = item.name.starts_with('.');
@@ -177,6 +195,7 @@ pub fn read_location_sorted(
                         modified: item.modified_ms as f64,
                         hidden: is_hidden,
                         parent: false,
+                        loading: false,
                         symlink: false,
                         mode: 0,
                     })
@@ -233,6 +252,18 @@ impl Presentation {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PanelLayout {
     pub presentation: Presentation,
@@ -272,24 +303,24 @@ impl PanelLayout {
             cell_height,
         }
     }
-    pub fn delta(self, command: &str) -> isize {
+    pub fn delta(self, command: Motion) -> isize {
         let row_major = self.presentation == Presentation::Icons;
         match command {
-            "up" => {
+            Motion::Up => {
                 if row_major {
                     -(self.columns as isize)
                 } else {
                     -1
                 }
             }
-            "down" => {
+            Motion::Down => {
                 if row_major {
                     self.columns as isize
                 } else {
                     1
                 }
             }
-            "left" => {
+            Motion::Left => {
                 if row_major {
                     -1
                 } else if self.presentation == Presentation::Brief {
@@ -298,7 +329,7 @@ impl PanelLayout {
                     0
                 }
             }
-            "right" => {
+            Motion::Right => {
                 if row_major {
                     1
                 } else if self.presentation == Presentation::Brief {
@@ -307,9 +338,9 @@ impl PanelLayout {
                     0
                 }
             }
-            "page-up" => -((self.rows * self.columns) as isize),
-            "page-down" => (self.rows * self.columns) as isize,
-            _ => 0,
+            Motion::PageUp => -((self.rows * self.columns) as isize),
+            Motion::PageDown => (self.rows * self.columns) as isize,
+            Motion::First | Motion::Last => 0,
         }
     }
     pub fn ensure_visible(self, directory: &mut Directory) {
@@ -328,23 +359,24 @@ impl PanelLayout {
         let total_rows = directory.entries.len().div_ceil(self.columns);
         directory.top = top_row.min(total_rows.saturating_sub(self.rows)) * self.columns;
     }
-    pub fn move_cursor(self, directory: &mut Directory, command: &str) {
+    pub fn move_cursor(self, directory: &mut Directory, command: Motion) {
         // Brief columns are filled vertically. Crossing a viewport edge shifts
         // a whole column so the cursor keeps its screen row and column.
         if self.presentation == Presentation::Brief {
             let capacity = self.rows * self.columns;
             let max_top = directory.entries.len().saturating_sub(capacity);
-            if command == "right" && directory.cursor >= directory.top + capacity - self.rows {
+            if command == Motion::Right && directory.cursor >= directory.top + capacity - self.rows
+            {
                 directory.top = directory.top.saturating_add(self.rows).min(max_top);
-            } else if command == "left" && directory.cursor < directory.top + self.rows {
+            } else if command == Motion::Left && directory.cursor < directory.top + self.rows {
                 directory.top = directory.top.saturating_sub(self.rows).min(max_top);
             }
         }
         match command {
-            "first" | "last" => {
+            Motion::First | Motion::Last => {
                 directory.reset_icon_scroll();
                 directory.wheel_remainder = 0.;
-                directory.cursor = if command == "first" {
+                directory.cursor = if command == Motion::First {
                     0
                 } else {
                     directory.entries.len().saturating_sub(1)
@@ -357,7 +389,7 @@ impl PanelLayout {
     pub fn extend_selection(
         self,
         directory: &mut Directory,
-        command: &str,
+        command: Motion,
         previous_selection: Option<ShiftSelection>,
     ) -> Option<ShiftSelection> {
         let start = directory.cursor;
@@ -372,7 +404,7 @@ impl PanelLayout {
         let end = directory.cursor;
         // Single-step arrows mark entries as the cursor passes them. Jumps
         // also mark their destination, as does an arrow at the list boundary.
-        let exclude_destination = start != end && matches!(command, "up" | "down");
+        let exclude_destination = start != end && matches!(command, Motion::Up | Motion::Down);
         for index in start.min(end)..=start.max(end) {
             let entry = &directory.entries[index];
             if entry.parent || (exclude_destination && index == end) {
@@ -467,6 +499,7 @@ pub struct Directory {
     pub restore_name: Option<String>,
     pub restore_top: Option<String>,
     pub sort: SortOrder,
+    cancel: CancelToken,
 }
 impl Directory {
     pub fn new(id: u64, path: Location) -> Self {
@@ -489,6 +522,7 @@ impl Directory {
             restore_name: None,
             restore_top: None,
             sort: SortOrder::Name,
+            cancel: CancelToken::new(),
         }
     }
     pub fn is_restricted(&self, settings: &Settings) -> bool {
@@ -555,6 +589,8 @@ impl Directory {
         if self.path == path {
             return;
         }
+        self.cancel.cancel();
+        self.cancel = CancelToken::new();
         self.previous_listing = self.retain_listing(&path, Instant::now());
         let old = self.path.clone();
         self.restore_name = if old.parent().as_ref() == Some(&path) {
@@ -572,6 +608,50 @@ impl Directory {
         self.marked.clear();
         self.entries = Arc::new(vec![]);
         self.error = None;
+    }
+
+    pub(crate) fn begin_loading(&mut self) {
+        self.cancel.cancel();
+        self.cancel = CancelToken::new();
+        self.loading = true;
+        self.error = None;
+        if self.show_parent
+            && self.entries.is_empty()
+            && let Some(parent) = parent_entry(&self.path)
+        {
+            Arc::make_mut(&mut self.entries).insert(0, parent);
+        }
+    }
+
+    pub(crate) fn loading_cancel(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    /// Add a display-only row after the parent entry while a listing loads.
+    pub(crate) fn insert_loading_entry(&mut self) {
+        if !self.loading {
+            return;
+        }
+        let index = usize::from(self.entries.first().is_some_and(|entry| entry.parent));
+        if self.entries.len() > index {
+            return;
+        }
+        let path = self.path.clone();
+        Arc::make_mut(&mut self.entries).insert(
+            index,
+            Entry {
+                name: "Loading…".into(),
+                path,
+                directory: false,
+                symlink: false,
+                size: 0,
+                modified: 0.,
+                hidden: false,
+                parent: false,
+                loading: true,
+                mode: 0,
+            },
+        );
     }
 
     fn retain_listing(&self, next: &Location, now: Instant) -> Option<PreviousListing> {
@@ -803,7 +883,7 @@ impl DirectoryBrowser {
         let mut current = self.columns.remove(self.active);
         if !current.show_parent {
             current.show_parent = true;
-            if (!current.loading || !current.entries.is_empty())
+            if !current.entries.iter().any(|entry| entry.parent)
                 && let Some(parent) = parent_entry(&current.path)
             {
                 // Preserve the focused file and viewport when a child becomes
@@ -876,11 +956,19 @@ pub fn trust_now() -> u64 {
         .as_secs()
 }
 
+/// Workspace trust grants and their bookkeeping, persisted in the profile state database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrustState {
+    pub trusted_folders: Vec<PathBuf>,
+    pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
+}
+
 #[derive(schemars::JsonSchema, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct Settings {
-    pub toolbar: crate::app::toolbar::Settings,
+    pub toolbar: crate::toolbar_layout::Settings,
     pub theme: String,
     pub keymap: Option<String>,
     pub vim_mode: bool,
@@ -890,8 +978,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_theme_id: Option<String>,
     pub show_hidden: bool,
-    pub brief: bool,
-    pub presentations: Option<[Presentation; 2]>,
+    pub presentations: [Presentation; 2],
+    #[serde(skip)]
+    pub(crate) source_digest: Option<[u8; 32]>,
     /// Preferred read-only viewer for each file extension or extensionless filename.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub viewer_presentations: BTreeMap<String, crate::viewer_presentation::Presentation>,
@@ -907,24 +996,26 @@ pub struct Settings {
     pub panel_split: f32,
     pub terminal_height: f32,
     pub archive_password_cache_minutes: u64,
+    /// Largest remote archive to copy into the disposable local cache, in MB.
+    /// Zero disables the cache.
+    pub remote_archive_cache_mb: u64,
     /// Ask before Enter opens a program, script, installer or link file.
     pub confirm_run_programs: bool,
     /// Folders whose code language servers and VS Code extensions may run,
-    /// for example build scripts. Subfolders are trusted too.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// for example build scripts. Subfolders are trusted too. Loaded from the
+    /// profile state database. Settings files never grant trust.
+    #[serde(skip)]
+    #[schemars(skip)]
     pub trusted_folders: Vec<PathBuf>,
     /// Last use and optional definition navigation policy for each explicit folder grant.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
-    #[serde(
-        rename = "pathAliases",
-        alias = "path_aliases",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
+    #[serde(rename = "pathAliases", skip_serializing_if = "BTreeMap::is_empty")]
     pub path_aliases: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_connections: Vec<dotdir_remote::Profile>,
-    pub vscode: crate::vscode::Settings,
+    pub vscode: crate::extension_adapter::Settings,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -938,8 +1029,8 @@ impl Default for Settings {
             icon_theme: None,
             icon_theme_id: None,
             show_hidden: true,
-            brief: true,
-            presentations: None,
+            presentations: [Presentation::Brief; 2],
+            source_digest: None,
             viewer_presentations: BTreeMap::new(),
             ui_font_family: None,
             font_size: 13.,
@@ -952,6 +1043,7 @@ impl Default for Settings {
             panel_split: 0.5,
             terminal_height: DEFAULT_TERMINAL_HEIGHT,
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
+            remote_archive_cache_mb: 16,
             confirm_run_programs: true,
             trusted_folders: Vec::new(),
             trust_usage: BTreeMap::new(),
@@ -961,46 +1053,8 @@ impl Default for Settings {
         }
     }
 }
-impl Settings {
-    pub fn panel_wheel_sensitivity(&self) -> u16 {
-        self.panel_wheel_sensitivity.clamp(10, 300)
-    }
 
-    pub fn panel_wheel_scale(&self) -> f32 {
-        f32::from(self.panel_wheel_sensitivity()) / 100.
-    }
-
-    // Start automatic grants and expiry from disk so a manual revocation wins.
-    pub fn update_disk_trust(
-        &mut self,
-        path: &Path,
-        update: impl FnOnce(&mut Settings),
-    ) -> anyhow::Result<()> {
-        let mut latest: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
-        update(&mut latest);
-        latest.save_trust(path)?;
-        self.trusted_folders = latest.trusted_folders;
-        self.trust_usage = latest.trust_usage;
-        Ok(())
-    }
-
-    // Background bookkeeping must preserve other settings edited outside DotDir.
-    pub fn save_trust(&self, path: &Path) -> anyhow::Result<()> {
-        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        let object = json
-            .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("Expected a settings object"))?;
-        object.insert(
-            "trusted_folders".into(),
-            serde_json::to_value(&self.trusted_folders)?,
-        );
-        object.insert(
-            "trust_usage".into(),
-            serde_json::to_value(&self.trust_usage)?,
-        );
-        save_json(path, &json)
-    }
-
+impl TrustState {
     pub fn maintain_trust(&mut self, now: u64, active: &[PathBuf]) -> bool {
         const TTL: u64 = 180 * 86400;
         let before = (self.trusted_folders.clone(), self.trust_usage.clone());
@@ -1072,6 +1126,50 @@ impl Settings {
         }
     }
 
+    /// The most specific saved grant covering an already canonicalized path.
+    pub fn trust_source(&self, canonical: &Path) -> Option<&Path> {
+        most_specific_trust(&self.trusted_folders, canonical)
+    }
+}
+
+fn most_specific_trust<'a>(trusted_folders: &'a [PathBuf], canonical: &Path) -> Option<&'a Path> {
+    trusted_folders
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|root| root.is_absolute() && canonical.starts_with(root))
+        .max_by_key(|root| root.components().count())
+}
+
+impl Settings {
+    pub fn panel_wheel_sensitivity(&self) -> u16 {
+        self.panel_wheel_sensitivity.clamp(10, 300)
+    }
+
+    pub fn panel_wheel_scale(&self) -> f32 {
+        f32::from(self.panel_wheel_sensitivity()) / 100.
+    }
+
+    pub fn trust_state(&self) -> TrustState {
+        TrustState {
+            trusted_folders: self.trusted_folders.clone(),
+            trust_usage: self.trust_usage.clone(),
+        }
+    }
+
+    pub fn set_trust_state(&mut self, trust: TrustState) {
+        self.trusted_folders = trust.trusted_folders;
+        self.trust_usage = trust.trust_usage;
+    }
+
+    pub fn maintain_trust(&mut self, now: u64, active: &[PathBuf]) -> bool {
+        let mut trust = self.trust_state();
+        let changed = trust.maintain_trust(now, active);
+        if changed {
+            self.set_trust_state(trust);
+        }
+        changed
+    }
+
     /// Whether code in `path` may run through language servers and extensions.
     pub fn trusts(&self, path: &Path) -> bool {
         self.trusted_path(path).is_some()
@@ -1085,55 +1183,94 @@ impl Settings {
 
     /// The most specific saved grant covering an already canonicalized path.
     pub fn trust_source(&self, canonical: &Path) -> Option<&Path> {
-        self.trusted_folders
-            .iter()
-            .map(PathBuf::as_path)
-            .filter(|root| root.is_absolute() && canonical.starts_with(root))
-            .max_by_key(|root| root.components().count())
+        most_specific_trust(&self.trusted_folders, canonical)
     }
 
     pub fn presentation(&self, pane: usize) -> Presentation {
-        self.presentations
-            .map(|p| p[pane])
-            .unwrap_or(if self.brief {
-                Presentation::Brief
-            } else {
-                Presentation::Details
-            })
+        self.presentations[pane]
     }
-    pub fn load(path: &Path) -> Self {
-        let mut s = std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .unwrap_or_default();
-        // Retired palette IDs fall back to Midnight. Keep any selected extension theme.
-        s.theme = crate::theme::builtin(&s.theme).id.into();
-        s.font_size = s.font_size.clamp(10., 24.);
-        s.panel_split = s.panel_split.clamp(0., 1.);
-        s.active_pane = s.active_pane.min(1);
-        // Migrate the previous global brief/list toggle without losing its preference.
-        s.presentations.get_or_insert(
-            [if s.brief {
-                Presentation::Brief
-            } else {
-                Presentation::Details
-            }; 2],
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        use sha2::Digest;
+        let bytes = match std::fs::read(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut settings: Self = serde_json::from_slice(&bytes)?;
+        settings.source_digest = Some(sha2::Sha256::digest(&bytes).into());
+        settings.normalize()?;
+        Ok(settings)
+    }
+    fn normalize(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.font_size.is_finite()
+                && self.panel_split.is_finite()
+                && self.terminal_height.is_finite(),
+            "Invalid window dimensions"
         );
-        s
+        self.theme = crate::theme::builtin(&self.theme).id.into();
+        self.font_size = self.font_size.clamp(10., 24.);
+        self.panel_split = self.panel_split.clamp(0., 1.);
+        self.remote_archive_cache_mb = self.remote_archive_cache_mb.min(512);
+        self.active_pane = self.active_pane.min(1);
+        Ok(())
     }
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        save_json(path, self)
+    pub fn save(&mut self, path: &Path) -> anyhow::Result<()> {
+        use sha2::Digest;
+        self.normalize()?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        publish_settings(path, &bytes, self.source_digest)?;
+        self.source_digest = Some(sha2::Sha256::digest(&bytes).into());
+        Ok(())
     }
 }
 
-pub(crate) fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+/// Refuse linked settings targets and never consume a user-owned staging name.
+fn publish_settings(path: &Path, bytes: &[u8], expected: Option<[u8; 32]>) -> anyhow::Result<()> {
+    use dotdir_core::replacement::{Expected, replace_existing};
+    use sha2::Digest;
+    use std::{
+        fs,
+        io::{ErrorKind, Read, Write},
+    };
+    let parent = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let write = |file: &mut fs::File| -> anyhow::Result<()> {
+        file.write_all(bytes)?;
+        Ok(())
+    };
+    match path.symlink_metadata() {
+        Ok(meta) => {
+            anyhow::ensure!(meta.is_file(), "Settings must be a regular file");
+            let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+            file.try_lock()?;
+            let mut raw = Vec::new();
+            (&file).read_to_end(&mut raw)?;
+            anyhow::ensure!(
+                Some(sha2::Sha256::digest(&raw).into()) == expected,
+                "Settings changed or failed to load. Reopen settings before saving."
+            );
+            replace_existing(path, &file, write, |_| {
+                Expected::Existing(&meta).check(path)?;
+                Ok(())
+            })
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            anyhow::ensure!(
+                expected.is_none(),
+                "Settings file was removed. Reload before saving."
+            );
+            let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+            write(staged.as_file_mut())?;
+            staged.as_file().sync_all()?;
+            Expected::Missing.publish(&staged.into_temp_path(), path)?;
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
     }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
-    std::fs::rename(temp, path)?;
-    Ok(())
 }
 
 pub fn human_size(size: u64) -> String {
@@ -1161,22 +1298,96 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_trust_respects_disk_revocation_and_preserves_other_settings() {
-        let dir = tempfile::tempdir().unwrap();
+    fn settings_publication_preserves_unrelated_files_and_failed_writes() -> anyhow::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("settings.json");
-        let mut s = Settings::default();
-        let a = dir.path().join("a");
-        let b = dir.path().join("b");
-        s.trusted_folders.push(a.clone());
-        s.maintain_trust(10, &[]);
-        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
-        std::fs::write(&path, r#"{"trusted_folders":[],"other":42}"#).unwrap();
-        s.update_disk_trust(&path, |s| s.follow_definition(&a, &b, 11))
-            .unwrap();
-        assert!(s.trusted_folders.is_empty());
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(json["other"], 42);
+        let sentinel = path.with_extension("tmp");
+        fs::write(&sentinel, "sentinel")?;
+        let mut settings = Settings::default();
+        settings.save(&path)?;
+        let before = fs::read(&path)?;
+        settings.font_size = 24.;
+        let file = fs::File::open(&path)?;
+        file.lock()?;
+        assert!(settings.save(&path).is_err());
+        drop(file);
+        assert_eq!(fs::read(&path)?, before);
+        fs::hard_link(&path, dir.path().join("link"))?;
+        assert!(settings.save(&path).is_err());
+        fs::remove_file(dir.path().join("link"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
+            let alias = dir.path().join("alias");
+            symlink(&path, &alias)?;
+            assert!(settings.save(&alias).is_err());
+            fs::remove_file(alias)?;
+        }
+        assert_eq!(fs::read(&path)?, before);
+        settings.save(&path)?;
+        assert_eq!(fs::read(&sentinel)?, b"sentinel");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o640);
+        }
+        Ok(())
+    }
+    #[test]
+    fn settings_reads_edits_and_reloads_share_validation() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let mut missing = Settings::load(&path)?;
+        std::fs::write(&path, "{")?;
+        assert!(Settings::load(&path).is_err());
+        assert!(missing.save(&path).is_err());
+        assert_eq!(std::fs::read(&path)?, b"{");
+        std::fs::write(
+            &path,
+            r#"{"panel_split":2,"active_pane":4,"font_size":99,"theme":"unknown","remote_archive_cache_mb":1024,"trusted_folders":["/"]}"#,
+        )?;
+        let mut current = Settings::load(&path)?;
+        assert_eq!(
+            (
+                current.font_size,
+                current.panel_split,
+                current.active_pane,
+                current.remote_archive_cache_mb
+            ),
+            (24., 1., 1, 512)
+        );
+        assert!(current.trusted_folders.is_empty());
+        let mut stale = current.clone();
+        current.font_size = 4.;
+        current.save(&path)?;
+        assert_eq!(current.font_size, 10.);
+        assert!(stale.save(&path).is_err());
+        assert_eq!(Settings::load(&path)?.font_size, 10.);
+        current.font_size = f32::NAN;
+        assert!(current.save(&path).is_err());
+        assert_eq!(Settings::load(&path)?.font_size, 10.);
+        Ok(())
+    }
+
+    #[test]
+    fn trust_is_never_serialized() {
+        let a = PathBuf::from("a");
+        let b = PathBuf::from("b");
+        let mut settings = Settings::default();
+        settings.trusted_folders.push(a);
+        settings.trust_usage.insert(
+            b,
+            TrustUsage {
+                last_used: 13,
+                ..Default::default()
+            },
+        );
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(saved.get("trusted_folders").is_none());
+        assert!(saved.get("trust_usage").is_none());
     }
 
     #[test]
@@ -1185,40 +1396,51 @@ mod tests {
         let a = dir.path().join("a");
         let b = dir.path().join("b");
         let c = dir.path().join("c");
-        let mut s = Settings::default();
-        s.trusted_folders.push(a.clone());
-        s.follow_definition(&a, &b, 10);
-        assert!(s.trust_source(&b).is_none());
-        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
-        s.follow_definition(&a, dir.path(), 11);
-        assert!(s.trust_source(dir.path()).is_none());
-        s.follow_definition(&a.join("src/main.ts"), &b, 12);
-        assert_eq!(s.trust_source(&b), Some(b.as_path()));
-        s.follow_definition(&b, &c, 13);
-        assert!(s.trust_source(&c).is_none());
-        s.remove_trust(&b);
-        s.follow_definition(&a, &b, 14);
-        assert!(s.trust_source(&b).is_none());
+        let mut trust = TrustState::default();
+        trust.trusted_folders.push(a.clone());
+        trust.follow_definition(&a, &b, 10);
+        assert!(trust.trust_source(&b).is_none());
+        trust.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
+        trust.follow_definition(&a, dir.path(), 11);
+        assert!(trust.trust_source(dir.path()).is_none());
+        trust.follow_definition(&a.join("src/main.ts"), &b, 12);
+        assert_eq!(trust.trust_source(&b), Some(b.as_path()));
+        trust.follow_definition(&b, &c, 13);
+        assert!(trust.trust_source(&c).is_none());
+        trust.remove_trust(&b);
+        trust.follow_definition(&a, &b, 14);
+        assert!(trust.trust_source(&b).is_none());
+    }
+
+    #[test]
+    fn trust_fields_are_not_advertised_in_the_settings_schema() {
+        let generator = schemars::generate::SchemaSettings::draft07().into_generator();
+        let schema = serde_json::to_value(generator.into_root_schema_for::<Settings>()).unwrap();
+        let properties = &schema["properties"];
+        assert!(properties.get("trusted_folders").is_none());
+        assert!(properties.get("trust_usage").is_none());
+        assert!(properties.get("theme").is_some());
     }
 
     #[test]
     fn trust_retention_preserves_recent_use_and_expires_old_grants() {
         let dir = tempfile::tempdir().unwrap();
         let root = |n: i32| dir.path().join(n.to_string());
-        let mut s = Settings::default();
-        s.trusted_folders = (0..500).map(root).collect();
-        s.maintain_trust(100, &[]);
-        s.maintain_trust(100 + 86400, &[root(0).join("src")]);
-        s.trusted_folders.push(root(500));
-        s.maintain_trust(101 + 86400, &[]);
-        assert_eq!(s.trusted_folders.len(), 500);
-        assert!(!s.trust_usage.contains_key(&root(1)));
-        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        s.maintain_trust(100 + 180 * 86400, &[]);
-        assert_eq!(s.trust_usage.len(), 2);
-        assert!(s.trust_source(&root(0)).is_some());
-        s.maintain_trust(101 + 181 * 86400, &[root(0)]);
-        assert!(s.trusted_folders.is_empty());
+        let mut trust = TrustState::default();
+        trust.trusted_folders = (0..500).map(root).collect();
+        trust.maintain_trust(100, &[]);
+        trust.maintain_trust(100 + 86400, &[root(0).join("src")]);
+        trust.trusted_folders.push(root(500));
+        trust.maintain_trust(101 + 86400, &[]);
+        assert_eq!(trust.trusted_folders.len(), 500);
+        assert!(!trust.trust_usage.contains_key(&root(1)));
+        let mut trust: TrustState =
+            serde_json::from_str(&serde_json::to_string(&trust).unwrap()).unwrap();
+        trust.maintain_trust(100 + 180 * 86400, &[]);
+        assert_eq!(trust.trust_usage.len(), 2);
+        assert!(trust.trust_source(&root(0)).is_some());
+        trust.maintain_trust(101 + 181 * 86400, &[root(0)]);
+        assert!(trust.trusted_folders.is_empty());
     }
 
     #[test]
@@ -1271,6 +1493,7 @@ mod tests {
         assert!(!nested.trusts(&child));
         assert!(!Settings::default().trusts(&trusted));
         assert!(Settings::default().confirm_run_programs);
+        assert_eq!(Settings::default().remote_archive_cache_mb, 16);
     }
 
     // macOS filesystems reject names that are not valid UTF-8.
@@ -1332,18 +1555,18 @@ mod tests {
     }
 
     #[test]
-    fn older_settings_default_to_an_even_split_and_new_settings_restore_the_split() {
+    fn settings_default_to_an_even_split_and_restore_the_split() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.json");
         std::fs::write(&path, r#"{"theme":"ayu"}"#).unwrap();
-        let mut settings = Settings::load(&path);
+        let mut settings = Settings::load(&path).unwrap();
         assert_eq!(settings.theme, crate::theme::DEFAULT_THEME);
         assert_eq!(settings.panel_split, 0.5);
         settings.theme = "daylight".into();
         settings.panel_split = 0.625;
         settings.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).panel_split, 0.625);
-        assert_eq!(Settings::load(&path).theme, "daylight");
+        assert_eq!(Settings::load(&path).unwrap().panel_split, 0.625);
+        assert_eq!(Settings::load(&path).unwrap().theme, "daylight");
     }
 
     fn numbered_directory(count: usize) -> Directory {
@@ -1359,6 +1582,7 @@ mod tests {
                     modified: 0.,
                     hidden: false,
                     parent: false,
+                    loading: false,
                     mode: 0o644,
                 })
                 .collect(),
@@ -1460,10 +1684,54 @@ mod tests {
     fn remote_navigation_drops_the_previous_listing_immediately() {
         let mut directory = numbered_directory(5);
         directory.navigate(Path::new("/pending").into());
-        let remote = Location::Provider(crate::filesystems::ProviderPath::root("s3"));
+        let remote = Location::Provider(crate::filesystems::ProviderPath::root("fixture"));
         directory.navigate(remote);
         let (display, retained) = directory.into_display(Instant::now());
         assert!(retained.is_none() && display.entries.is_empty());
+    }
+
+    #[test]
+    fn loading_keeps_the_parent_entry_available_and_cancels_the_previous_read() {
+        let mut directory = Directory::new(1, Path::new("/one/two").into());
+        directory.begin_loading();
+        directory.begin_loading();
+        assert!(directory.loading);
+        assert_eq!(directory.entries.len(), 1);
+        assert!(directory.entries[0].parent);
+        assert_eq!(directory.entries[0].path, Path::new("/one").into());
+        assert_eq!(directory.cursor, 0);
+
+        directory.apply(0, Err(anyhow::anyhow!("Access denied")));
+        assert!(!directory.loading);
+        assert_eq!(directory.error.as_deref(), Some("Access denied"));
+        assert!(directory.entries[0].parent);
+
+        let mut directory = Directory::new(2, Path::new("/one/two").into());
+        directory.begin_loading();
+        let cancelled = directory.loading_cancel();
+        directory.begin_loading();
+        assert!(cancelled.is_cancelled());
+
+        let mut root = Directory::new(3, Path::new("/").into());
+        root.begin_loading();
+        assert!(root.entries.is_empty());
+    }
+
+    #[test]
+    fn the_loading_row_follows_the_parent_entry() {
+        let mut directory = Directory::new(1, Path::new("/one/two").into());
+        directory.begin_loading();
+        directory.insert_loading_entry();
+        assert_eq!(directory.entries.len(), 2);
+        assert!(directory.entries[0].parent);
+        assert!(directory.entries[1].loading);
+        assert_eq!(directory.cursor, 0);
+
+        let mut directory = numbered_directory(2);
+        directory.loading = true;
+        directory.insert_loading_entry();
+        assert_eq!(directory.entries.len(), 2);
+        assert!(directory.entries.iter().all(|entry| !entry.loading));
     }
 
     #[test]
@@ -1513,24 +1781,24 @@ mod tests {
         };
         let mut directory = numbered_directory(95);
         directory.cursor = 20; // first row of the last visible column
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (30, 10));
         assert_eq!(directory.cursor - directory.top, 20);
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (40, 20));
         directory.cursor = 23; // first visible column, fourth row
-        layout.move_cursor(&mut directory, "left");
+        layout.move_cursor(&mut directory, Motion::Left);
         assert_eq!((directory.cursor, directory.top), (13, 10));
         assert_eq!(directory.cursor - directory.top, 3);
         directory.top = 60;
         directory.cursor = 80;
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (90, 65));
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (94, 65));
         directory.cursor = 0;
         directory.top = 0;
-        layout.move_cursor(&mut directory, "left");
+        layout.move_cursor(&mut directory, Motion::Left);
         assert_eq!((directory.cursor, directory.top), (0, 0));
     }
 
@@ -1542,7 +1810,7 @@ mod tests {
 
         let mut selection = None;
         for _ in 0..3 {
-            selection = layout.extend_selection(&mut directory, "down", selection);
+            selection = layout.extend_selection(&mut directory, Motion::Down, selection);
         }
         assert_eq!(directory.cursor, 3);
         assert_eq!(directory.marked.len(), 3);
@@ -1553,9 +1821,9 @@ mod tests {
         // A new gesture starting from a marked entry removes marks throughout.
         directory.cursor = 2;
         directory.marked.remove(&directory.entries[1].path);
-        let selection = layout.extend_selection(&mut directory, "up", None);
-        let selection = layout.extend_selection(&mut directory, "up", selection);
-        layout.extend_selection(&mut directory, "up", selection);
+        let selection = layout.extend_selection(&mut directory, Motion::Up, None);
+        let selection = layout.extend_selection(&mut directory, Motion::Up, selection);
+        layout.extend_selection(&mut directory, Motion::Up, selection);
         assert_eq!(directory.cursor, 0);
         assert!(directory.marked.is_empty());
     }
@@ -1564,12 +1832,12 @@ mod tests {
     fn shift_jumps_apply_to_both_endpoints_and_every_entry_between() {
         let layout = PanelLayout::new(Presentation::Brief, 720., 260.);
         for (command, destination) in [
-            ("right", 45),
-            ("left", 25),
-            ("first", 0),
-            ("last", 79),
-            ("page-up", 5),
-            ("page-down", 65),
+            (Motion::Right, 45),
+            (Motion::Left, 25),
+            (Motion::First, 0),
+            (Motion::Last, 79),
+            (Motion::PageUp, 5),
+            (Motion::PageDown, 65),
         ] {
             let mut directory = numbered_directory(80);
             Arc::make_mut(&mut directory.entries)[0] = parent_entry(&directory.path).unwrap();
@@ -1579,20 +1847,20 @@ mod tests {
             let expected = start.min(destination)..=start.max(destination);
 
             layout.extend_selection(&mut directory, command, None);
-            assert_eq!(directory.cursor, destination, "{command}");
+            assert_eq!(directory.cursor, destination, "{command:?}");
             assert!(directory.top <= destination);
             assert!(destination < directory.top + layout.rows * layout.columns);
             for (index, entry) in directory.entries.iter().enumerate() {
                 assert_eq!(
                     directory.marked.contains(&entry.path),
                     !entry.parent && expected.contains(&index),
-                    "{command}, entry {index}"
+                    "{command:?}, entry {index}"
                 );
             }
 
             directory.cursor = start;
             layout.extend_selection(&mut directory, command, None);
-            assert!(directory.marked.is_empty(), "{command}");
+            assert!(directory.marked.is_empty(), "{command:?}");
         }
     }
 
@@ -1676,7 +1944,7 @@ mod tests {
         }
         assert_eq!((directory.cursor, directory.top), (0, 0));
         layout.scroll_pixels(&mut directory, 10.);
-        layout.move_cursor(&mut directory, "down");
+        layout.move_cursor(&mut directory, Motion::Down);
         assert!(!layout.scroll_pixels(&mut directory, 5.));
         assert_eq!(directory.cursor, 1);
         assert!(!layout.scroll_pixels(&mut directory, f32::NAN));
@@ -1721,23 +1989,23 @@ mod tests {
         assert_eq!(d.focused().unwrap().path, child.into());
     }
     #[test]
-    fn pane_presentations_migrate_and_persist_independently() {
+    fn pane_presentations_persist_independently() {
         let temp = tempfile::tempdir().unwrap();
         let settings_path = temp.path().join("settings.json");
         std::fs::write(
             &settings_path,
             serde_json::to_vec(&serde_json::json!({
-                "brief": false, "left": [temp.path()], "right": [temp.path()]
+                "left": [temp.path()], "right": [temp.path()]
             }))
             .unwrap(),
         )
         .unwrap();
-        let mut settings = Settings::load(&settings_path);
-        assert_eq!(settings.presentation(0), Presentation::Details);
-        assert_eq!(settings.presentation(1), Presentation::Details);
-        settings.presentations = Some([Presentation::Icons, Presentation::Columns]);
+        let mut settings = Settings::load(&settings_path).unwrap();
+        assert_eq!(settings.presentation(0), Presentation::Brief);
+        assert_eq!(settings.presentation(1), Presentation::Brief);
+        settings.presentations = [Presentation::Icons, Presentation::Columns];
         settings.save(&settings_path).unwrap();
-        let restored = Settings::load(&settings_path);
+        let restored = Settings::load(&settings_path).unwrap();
         assert_eq!(restored.presentation(0), Presentation::Icons);
         assert_eq!(restored.presentation(1), Presentation::Columns);
     }
@@ -1751,14 +2019,14 @@ mod tests {
         directory.apply(0, read_directory(temp.path(), true, SortOrder::Name));
         let layout = PanelLayout::new(Presentation::Icons, 360., 250.);
         assert_eq!((layout.rows, layout.columns), (2, 3));
-        assert_eq!(layout.delta("down"), 3);
-        assert_eq!(layout.delta("right"), 1);
+        assert_eq!(layout.delta(Motion::Down), 3);
+        assert_eq!(layout.delta(Motion::Right), 1);
         directory.cursor = 19;
         layout.ensure_visible(&mut directory);
         assert_eq!(directory.top, 15);
         assert!(layout.scroll_pixels(&mut directory, layout.cell_height * 2.));
         assert_eq!((directory.cursor, directory.top), (25, 21));
-        layout.move_cursor(&mut directory, "up");
+        layout.move_cursor(&mut directory, Motion::Up);
         assert_eq!(directory.cursor, 22);
         assert!(directory.top <= 22 && directory.top + 6 > 22);
         assert_eq!(directory.top % 3, 0);
@@ -1766,7 +2034,6 @@ mod tests {
         assert_eq!((narrow.rows, narrow.columns), (1, 1));
     }
     #[test]
-    #[cfg(feature = "zip-extension")]
     fn signature_archive_keeps_parent_column() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("game.jsdos");

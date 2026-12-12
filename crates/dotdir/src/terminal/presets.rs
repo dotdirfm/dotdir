@@ -16,14 +16,13 @@ pub(crate) struct Presets(BTreeMap<String, Preset>);
 
 impl Presets {
     pub fn bundled() -> Self {
-        let manifest: Value = serde_json::from_str(include_str!(
-            "../../../../extensions/embedded/shell-prompts/package.json"
-        ))
-        .expect("bundled prompt manifest");
+        let manifest = crate::bundled::declaration(include_str!(
+            "../../../../extensions/embedded/shell-prompts/extension.yaml"
+        ));
         let mut presets = Self::default();
         presets.register(
-            "dotdir.shell-prompts",
-            &manifest["contributes"]["dotdirShellPrompts"],
+            &manifest.identity.id(),
+            &manifest.contributions["dotdirShellPrompts"],
         );
         presets
     }
@@ -169,7 +168,8 @@ mod tests {
             {"id":"unsafe","label":"Bad","template":"\u{1b}[2J"}
         ]}});
         std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
-        let discover = || crate::vscode::discover_with_catalog(tmp.path(), &Default::default()).1;
+        let discover =
+            || crate::extension_adapter::discover_with_catalog(tmp.path(), &Default::default()).1;
         let catalog = discover();
         assert_eq!(catalog.prompts.get("demo.prompts/small"), Some("{folder}$"));
         assert_eq!(catalog.prompts.get("demo.prompts/unsafe"), None);

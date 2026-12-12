@@ -1,0 +1,15 @@
+[package]
+name = "dotdir-git"
+version = "1.0.3"
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
+anyhow.workspace = true
+serde_json.workspace = true
+trash = "5"
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+
+[dev-dependencies]
+tempfile = "3"

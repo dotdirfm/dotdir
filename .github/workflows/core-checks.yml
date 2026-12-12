@@ -3,13 +3,6 @@ name: Core checks
 on:
   pull_request:
   merge_group:
-  # Seed a trusted dependency cache that subsequent PRs can restore.
-  push:
-    branches: [main]
-    paths:
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .github/workflows/core-checks.yml
 
 permissions:
   contents: read
@@ -33,19 +26,39 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Exercise both embedded extension hosts
+      - name: Check adapter types, tests and reproducible bundle
+        working-directory: extensions/marketplace/vscode-adapter
+        run: |
+          npm install --global pnpm@10.26.2
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm check
+      - name: Check standalone Node hosts and generated modules
+        working-directory: crates/dotdir-storage/node-hosts
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm check
+      - name: Exercise both adapter host modes
         run: |
           rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"
           "$RUNNER_TEMP/host-tests"
       - name: Test extension host JavaScript
-        run: node --test crates/dotdir/tests/*.test.mjs
+        run: node --test crates/dotdir/node-tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
       - name: Test portable Rust crates
         env:
           DOTDIR_TEST_SECOND_VOLUME: /dev/shm
         run: |
-          cargo test --locked -p dotdir-core -p dotdir-extension-host \
-            -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol
+          cargo test --locked -p dotdir-core -p dotdir-vscode-protocol -p dotdir-extension-api -p dotdir-extension-host \
+            -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
+            -p dotdir-vscode-theme -p dotdir-storage -p dotdir-image-viewer
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored
+      - name: Check dotdir-storage dependency boundary
+        run: |
+          # Keep transitive package names at column zero, without tree glyphs.
+          tree=$(cargo tree --locked -p dotdir-storage --edges normal --prefix none --format '{p}')
+          if grep -E '^(gpui[^ ]*|dotdir) ' <<<"$tree"; then
+            echo "dotdir-storage must not depend on GPUI or the dotdir app crate" >&2
+            exit 1
+          fi
 
   desktop:
     name: Desktop behavior tests (Linux)
@@ -72,6 +85,9 @@ jobs:
         with:
           shared-key: desktop-tests-ubuntu-24.04
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' }}
-      - name: Run desktop binary tests
-        run: cargo test --locked -p dotdir --bin dotdir
+      - name: Run desktop library tests
+        shell: bash
+        run: |
+          # The executable only calls dotdir::run(). Fail if this suite ever moves again.
+          cargo test --locked -p dotdir --lib | tee "$RUNNER_TEMP/desktop-tests.log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/desktop-tests.log"

@@ -39,6 +39,10 @@ fn apply(entry: &Entry, action: &str, value: Option<&str>) -> Option<Value> {
         _ => None,
     }
 }
+pub fn access(extension: &str, key: &str, action: &str, value: Option<&str>) -> Option<Value> {
+    let entry = Entry::new("dev.dotdir.native.extension", &account(extension, key)).ok()?;
+    apply(&entry, action, value)
+}
 pub fn request(
     peer: Peer,
     id: u64,
@@ -50,7 +54,7 @@ pub fn request(
 ) {
     let _=WORKER.send(Box::new(move||{
  if peer.strong_count()==0{return}
- let result=allowed.then(||Entry::new("dev.dotdir.native.extension",&account(&extension,&key)).ok()).flatten().and_then(|entry|apply(&entry,&action,value.as_deref()));
+ let result=allowed.then(||access(&extension,&key,&action,value.as_deref())).flatten();
  if let Some(endpoint)=peer.upgrade(){
  let reply=match result{Some(value)=>json!({"kind":"documentResponse","id":id,"value":value}),None=>json!({"kind":"documentResponse","id":id,"error":"Extension credential storage is unavailable or access was denied"})};
  (endpoint.0)(reply);

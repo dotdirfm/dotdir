@@ -24,6 +24,12 @@ use unicode_segmentation::UnicodeSegmentation as _;
 /// technology does not copy multi-megabyte documents every frame (#4086).
 pub(super) const FULL_ACCESSIBILITY_TEXT_LIMIT: usize = 1024 * 1024;
 
+/// Multi-line editors above this many lines expose only an excerpt around the
+/// caret. Accessibility runs are built one per line, on every frame, so a line
+/// limit keeps that work bounded for large documents even when their byte size
+/// is below [`FULL_ACCESSIBILITY_TEXT_LIMIT`].
+pub(super) const FULL_ACCESSIBILITY_TEXT_MAX_LINES: usize = 1_000;
+
 // Keep the number of possible text nodes bounded even for mostly empty lines.
 const MAX_ACCESSIBILITY_EXCERPT_BYTES: usize = 4 * 1024;
 
@@ -34,8 +40,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn exposes_full_accessibility_text(&self) -> bool {
-        self.accessibility_text_limit()
-            .is_none_or(|limit| self.text.len() <= limit)
+        self.accessibility_text_limit().is_none_or(|limit| {
+            self.text.len() <= limit && self.text.lines_len() <= FULL_ACCESSIBILITY_TEXT_MAX_LINES
+        })
     }
 
     /// The runs for this frame, or None where the field gives no text: no accessibility

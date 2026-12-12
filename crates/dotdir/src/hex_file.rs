@@ -1,12 +1,12 @@
 use crate::{
     archive::{Location, PREVIEW_LIMIT, SourceStamp, VirtualFile},
+    document::{self, ContentHash, DiskRevision},
     filesystems::{Filesystems, RemoteDocument},
     media::image_format,
-    text_file::{self, ContentHash, DiskRevision},
 };
 use anyhow::{Context as _, Result, ensure};
 use dotdir_core::copy::CancelToken;
-use gpui_kit::ImageFormat;
+use dotdir_image_viewer::StillFormat;
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
@@ -30,7 +30,7 @@ pub enum OpenedFile {
         remote_edit: Option<RemoteDocument>,
     },
     Hex(HexFile),
-    Image(ImageFormat, Vec<u8>),
+    Media(StillFormat, Vec<u8>),
 }
 
 pub struct HexFile {
@@ -111,12 +111,12 @@ pub fn open_with(
         && path.local().is_none()
         && let Some(format) = image_format(path)
     {
-        return Ok(OpenedFile::Image(format, path.read_preview(filesystems)?));
+        return Ok(OpenedFile::Media(format, path.read_preview(filesystems)?));
     }
     let disk_revision = if force_bytes {
         None
     } else {
-        path.host_path().map(text_file::disk_revision)
+        path.host_path().map(document::disk_revision)
     };
     let mut remote_edit = None;
     let file = if let Some(path) = path.local() {
@@ -247,7 +247,7 @@ pub fn open_with(
     } else {
         ensure!(
             readonly || !matches!(path, Location::Provider(_)) || remote_edit.is_some(),
-            "The S3 server did not provide a usable ETag for editing. Use F3 to preview the object."
+            "The remote server did not provide a usable ETag for editing. Use F3 to preview the object."
         );
         Ok(OpenedFile::Text {
             codec: Default::default(),
@@ -378,7 +378,6 @@ mod tests {
     use std::io::SeekFrom;
 
     #[test]
-    #[cfg(feature = "zip-extension")]
     fn automatic_archive_view_keeps_bytes_and_explicit_archive_still_mounts() {
         let temp = tempfile::tempdir().unwrap();
         let fs = Filesystems::new(Default::default());
@@ -398,7 +397,7 @@ mod tests {
                     Some(&mut |source, sample| {
                         catalog
                             .hint(path.name_path(), sample, true, &[])
-                            .open(&path, source, mode, false)
+                            .open(&path, source, sample, mode, false)
                     }),
                 )
                 .unwrap()
@@ -442,131 +441,6 @@ mod tests {
             open(&path, false, Presentation::Auto, &fs).unwrap(),
             OpenedFile::Hex(_)
         ));
-    }
-
-    #[cfg(feature = "s3-extension")]
-    #[test]
-    #[ignore = "requires the local S3 fixture in DOTDIR_TEST_S3_ENDPOINT"]
-    fn saves_s3_text_and_rejects_a_stale_editor() {
-        use crate::{
-            extension_logs::ExtensionLogs,
-            filesystems::ProviderPath,
-            operations::{Operation, OperationEvent},
-        };
-
-        let endpoint = std::env::var("DOTDIR_TEST_S3_ENDPOINT").unwrap();
-        assert!(endpoint.starts_with("http://127.0.0.1:"));
-        let profile = dotdir_remote::Profile {
-            protocol: dotdir_remote::Protocol::S3,
-            name: "fixture".into(),
-            endpoint,
-            root: String::new(),
-            user: String::new(),
-            share: "dotdir-edit-fixture".into(),
-            region: "us-east-1".into(),
-            aws_profile: "dotdir-test".into(),
-            credential_id: None,
-        };
-        let scratch = tempfile::tempdir().unwrap();
-        let settings = scratch.path().join("settings.json");
-        let mut filesystems = Filesystems::new(ExtensionLogs::default());
-        filesystems.set_remote_profiles(std::slice::from_ref(&profile), &settings);
-        let name =
-            std::env::var("DOTDIR_TEST_S3_EDIT_NAME").unwrap_or_else(|_| "example.txt".into());
-        let address = ProviderPath::root("s3")
-            .child("fixture".into())
-            .checked_child(&name)
-            .unwrap();
-        let path = Location::Provider(address.clone());
-        let open_text =
-            |readonly| match open(&path, readonly, Presentation::Auto, &filesystems).unwrap() {
-                OpenedFile::Text {
-                    text,
-                    remote_edit: Some(edit),
-                    ..
-                } => (text, edit),
-                _ => panic!("Expected S3 text with an ETag"),
-            };
-        let (preview, stale) = open_text(true);
-        let (original, edit) = open_text(false);
-        assert_eq!(original, "original\n");
-        assert_eq!(preview, original);
-        let cancel = CancelToken::new();
-        let (mut pending_read, _) = filesystems.open_remote_document(&address, &cancel).unwrap();
-        let save = |edit, text: &str| {
-            filesystems.save_remote_document(&address, edit, text.as_bytes().to_vec(), &cancel)
-        };
-        let first = save(edit, "").unwrap();
-        assert!(pending_read.reader.read_to_end(&mut Vec::new()).is_err());
-        assert!(open_text(true).0.is_empty());
-        let second = save(first, "second save\n").unwrap();
-        let conflict = save(stale, "stale buffer\n").err().unwrap();
-        assert!(conflict.to_string().contains("The S3 object changed"));
-        assert!(conflict.to_string().contains("Your edits are still open"));
-        assert_eq!(open_text(true).0, "second save\n");
-
-        let root = address.parent().unwrap();
-        assert!(filesystems.can_create_remote_file(&root));
-        assert!(!filesystems.can_create_remote_file(&ProviderPath::root("s3")));
-        let created = root.child(format!(
-            "new-{}.txt",
-            scratch.path().file_name().unwrap().to_string_lossy()
-        ));
-        let created_path = Location::Provider(created.clone());
-        let create = || {
-            let operation = Operation::create_entry(
-                1,
-                Location::Provider(root.clone()),
-                vec![created_path.clone()],
-                false,
-                filesystems.clone(),
-            );
-            match operation
-                .events
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap()
-            {
-                OperationEvent::Settled(result) => {
-                    assert_eq!(result.unwrap(), Some(created_path.clone()))
-                }
-                _ => panic!("Expected file creation to settle"),
-            }
-        };
-        create();
-        let OpenedFile::Text {
-            text,
-            remote_edit: Some(edit),
-            ..
-        } = open(&created_path, false, Presentation::Auto, &filesystems).unwrap()
-        else {
-            panic!("Expected the new file to open with an ETag");
-        };
-        assert!(text.is_empty());
-        let text = b"saved after Shift+F4\n";
-        filesystems
-            .save_remote_document(&created, edit, text.to_vec(), &cancel)
-            .unwrap();
-        create();
-        assert_eq!(
-            filesystems
-                .read_file(&created, text.len(), &cancel)
-                .unwrap(),
-            text
-        );
-
-        // A saved location can be redirected while an editor for it is open.
-        let mut changed = profile;
-        changed.root = "different-prefix".into();
-        filesystems.set_remote_profiles(&[changed], &settings);
-        let conflict = filesystems
-            .save_remote_document(&address, second, b"wrong target".to_vec(), &cancel)
-            .err()
-            .unwrap();
-        assert!(
-            conflict
-                .to_string()
-                .contains("The remote connection changed")
-        );
     }
 
     #[test]

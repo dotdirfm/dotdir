@@ -231,20 +231,23 @@ mod tests {
     #[test]
     fn malformed_outputs_fail_atomically() {
         let s = source();
-        assert!(s
-            .project(&Fixture(|| vec![output("a"), output("a")]))
-            .is_err());
-        assert!(s
-            .project(&Fixture(|| vec![Output {
+        assert!(
+            s.project(&Fixture(|| vec![output("a"), output("a")]))
+                .is_err()
+        );
+        assert!(
+            s.project(&Fixture(|| vec![Output {
                 spans: vec![span(0..2, 1..3)],
                 ..output("a")
             }]))
-            .is_err());
-        assert!(s
-            .project(&Fixture(|| vec![Output {
+            .is_err()
+        );
+        assert!(
+            s.project(&Fixture(|| vec![Output {
                 spans: vec![span(4..5, 5..6); 2],
                 ..output("a")
             }]))
-            .is_err());
+            .is_err()
+        );
     }
 }

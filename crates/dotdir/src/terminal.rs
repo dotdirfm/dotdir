@@ -1,9 +1,13 @@
 mod file;
+mod tabs;
+pub(crate) use tabs::TerminalTabs;
 pub(crate) mod presets;
 pub(crate) mod template;
 mod variables;
 pub(crate) use file::prompt_path;
 mod progress;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use progress::Jobs;
 pub(crate) use progress::Progress;
 pub(crate) mod session;
 use alacritty_terminal::{
@@ -535,7 +539,7 @@ impl Terminal {
         path: &str,
         settings: &serde_json::Map<String, serde_json::Value>,
         presets: &presets::Presets,
-        repo: Option<&dotdir_git::Snapshot>,
+        repo: Option<&crate::git_client::Snapshot>,
     ) -> template::Prompt {
         let last = self.stream.lock().unwrap().last;
         self.template
@@ -553,7 +557,7 @@ impl Terminal {
         command: &str,
         settings: &serde_json::Map<String, serde_json::Value>,
         presets: &presets::Presets,
-        repo: Option<&dotdir_git::Snapshot>,
+        repo: Option<&crate::git_client::Snapshot>,
     ) -> Result<()> {
         let prefix = self
             .formatted_prompt(

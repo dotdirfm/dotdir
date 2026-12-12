@@ -1,5 +1,13 @@
 # SQLite Browser
 
-Press F3 to open the viewer. Use the presentation selector at the bottom right to switch views.
+Inspect a database alongside your project. Press **F3** on the database and choose the
+SQLite presentation at the bottom right if necessary. Pick a table or view, page
+through 50 rows at a time and use **Refresh** to see external changes.
 
-Browse tables and views in pages of 50 rows. In trusted local databases, select a scalar cell in a rowid table and choose Save cell to commit immediately. SQLite constraints and triggers apply. Views, blobs and long or multiline values are read-only. Refresh to see external changes.
+## Edit a value
+
+In a trusted local database, select a supported scalar cell in a rowid table and
+choose **Save cell**. **This commits immediately.** Database constraints and triggers
+apply. Work on a copy if you need to undo changes.
+
+Views, blobs, long values and multiline values are read-only.

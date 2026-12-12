@@ -1,6 +1,6 @@
-# Embedded TextMate grammars
+# TextMate Languages
 
-DotDir bundles the following grammars from Irosashi 0.3.2, plus Git ignore rules
+The optional **TextMate Languages** extension provides the following grammars from Irosashi 0.3.2, plus Git ignore rules
 and a custom INI grammar. Some entries handle embedded syntax inside another
 language. A grammar supplies highlighting. Features such as completion and
 navigation depend on a language provider.

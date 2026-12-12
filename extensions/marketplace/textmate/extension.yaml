@@ -1,0 +1,1616 @@
+format: 1
+api_version: 1
+id: dotdirfm.textmate
+name: TextMate Languages
+version: 1.1.2
+description: Syntax highlighting for over 250 languages, including XML, C#, SQL, Ruby and JSX.
+runtime: declarative
+contributes:
+  grammars:
+    - language: abap
+      scopeName: source.abap
+      path: grammars/abap.json
+      fileTypes:
+        - abap
+        - ABAP
+      fallback: true
+    - language: actionscript-3
+      scopeName: source.actionscript.3
+      path: grammars/actionscript-3.json
+      fileTypes:
+        - as
+      fallback: true
+    - language: ada
+      scopeName: source.ada
+      path: grammars/ada.json
+      fallback: true
+    - language: ahk
+      scopeName: source.ahk
+      path: grammars/ahk.json
+      fileTypes:
+        - ahk
+      fallback: true
+    - language: ahk2
+      scopeName: source.ahk2
+      path: grammars/ahk2.json
+      fallback: true
+    - language: angular-expression
+      scopeName: expression.ng
+      path: grammars/angular-expression.json
+      fallback: true
+    - language: angular-html
+      scopeName: text.html.derivative.ng
+      path: grammars/angular-html.json
+      fallback: true
+    - language: angular-inline-style
+      scopeName: inline-styles.ng
+      path: grammars/angular-inline-style.json
+      injectTo:
+        - source.ts.ng
+      fallback: true
+    - language: angular-inline-template
+      scopeName: inline-template.ng
+      path: grammars/angular-inline-template.json
+      injectTo:
+        - source.ts.ng
+      fallback: true
+    - language: angular-let-declaration
+      scopeName: template.let.ng
+      path: grammars/angular-let-declaration.json
+      injectTo:
+        - text.html.derivative
+        - text.html.derivative.ng
+        - source.ts.ng
+      fallback: true
+    - language: angular-template
+      scopeName: template.ng
+      path: grammars/angular-template.json
+      injectTo:
+        - text.html.derivative
+        - text.html.derivative.ng
+        - source.ts.ng
+      fallback: true
+    - language: angular-template-blocks
+      scopeName: template.blocks.ng
+      path: grammars/angular-template-blocks.json
+      injectTo:
+        - text.html.derivative
+        - text.html.derivative.ng
+        - source.ts.ng
+      fallback: true
+    - language: angular-ts
+      scopeName: source.ts.ng
+      path: grammars/angular-ts.json
+      fallback: true
+    - language: apache
+      scopeName: source.apacheconf
+      path: grammars/apache.json
+      fileTypes:
+        - conf
+        - CONF
+        - envvars
+        - htaccess
+        - HTACCESS
+        - htgroups
+        - HTGROUPS
+        - htpasswd
+        - HTPASSWD
+        - .htaccess
+        - .HTACCESS
+        - .htgroups
+        - .HTGROUPS
+        - .htpasswd
+        - .HTPASSWD
+      fallback: true
+    - language: apex
+      scopeName: source.apex
+      path: grammars/apex.json
+      fileTypes:
+        - apex
+        - cls
+        - trigger
+      fallback: true
+    - language: apl
+      scopeName: source.apl
+      path: grammars/apl.json
+      fileTypes:
+        - apl
+        - apla
+        - aplc
+        - aplf
+        - apli
+        - apln
+        - aplo
+        - dyalog
+        - dyapp
+        - mipage
+      fallback: true
+    - language: applescript
+      scopeName: source.applescript
+      path: grammars/applescript.json
+      fileTypes:
+        - applescript
+        - scpt
+        - script editor
+      fallback: true
+    - language: ara
+      scopeName: source.ara
+      path: grammars/ara.json
+      fileTypes:
+        - ara
+      fallback: true
+    - language: asciidoc
+      scopeName: text.asciidoc
+      path: grammars/asciidoc.json
+      fileTypes:
+        - ad
+        - asc
+        - adoc
+        - asciidoc
+        - adoc.txt
+      fallback: true
+    - language: asm
+      scopeName: source.asm.x86_64
+      path: grammars/asm.json
+      fileTypes:
+        - asm
+        - nasm
+        - yasm
+        - inc
+        - s
+      fallback: true
+    - language: astro
+      scopeName: source.astro
+      path: grammars/astro.json
+      fileTypes:
+        - astro
+      fallback: true
+    - language: awk
+      scopeName: source.awk
+      path: grammars/awk.json
+      fileTypes:
+        - awk
+      fallback: true
+    - language: ballerina
+      scopeName: source.ballerina
+      path: grammars/ballerina.json
+      fileTypes:
+        - bal
+      fallback: true
+    - language: bat
+      scopeName: source.batchfile
+      path: grammars/bat.json
+      fallback: true
+    - language: beancount
+      scopeName: text.beancount
+      path: grammars/beancount.json
+      fileTypes:
+        - beancount
+      fallback: true
+    - language: berry
+      scopeName: source.berry
+      path: grammars/berry.json
+      fallback: true
+    - language: bibtex
+      scopeName: text.bibtex
+      path: grammars/bibtex.json
+      fallback: true
+    - language: bicep
+      scopeName: source.bicep
+      path: grammars/bicep.json
+      fileTypes:
+        - .bicep
+        - .bicepparam
+      fallback: true
+    - language: bird2
+      scopeName: source.bird2
+      path: grammars/bird2.json
+      fileTypes:
+        - conf
+        - bird
+        - bird2
+        - bird3
+        - bird.conf
+        - bird2.conf
+        - bird3.conf
+      fallback: true
+    - language: blade
+      scopeName: text.html.php.blade
+      path: grammars/blade.json
+      fileTypes:
+        - blade.php
+      fallback: true
+    - language: bsl
+      scopeName: source.bsl
+      path: grammars/bsl.json
+      fileTypes:
+        - bsl
+        - os
+      fallback: true
+    - language: c
+      scopeName: source.c
+      path: grammars/c.json
+      fallback: true
+    - language: c3
+      scopeName: source.c3
+      path: grammars/c3.json
+      fileTypes:
+        - c3
+        - c3i
+        - c3t
+      fallback: true
+    - language: cadence
+      scopeName: source.cadence
+      path: grammars/cadence.json
+      fallback: true
+    - language: cairo
+      scopeName: source.cairo0
+      path: grammars/cairo.json
+      fallback: true
+    - language: chapel
+      scopeName: source.chapel
+      path: grammars/chapel.json
+      fileTypes:
+        - chpl
+      fallback: true
+    - language: clarity
+      scopeName: source.clar
+      path: grammars/clarity.json
+      fallback: true
+    - language: clojure
+      scopeName: source.clojure
+      path: grammars/clojure.json
+      fallback: true
+    - language: cmake
+      scopeName: source.cmake
+      path: grammars/cmake.json
+      fileTypes:
+        - cmake
+        - CMakeLists.txt
+      fallback: true
+    - language: cobol
+      scopeName: source.cobol
+      path: grammars/cobol.json
+      fileTypes:
+        - ccp
+        - scbl
+        - cobol
+        - cbl
+        - cblsrce
+        - cblcpy
+        - lks
+        - pdv
+        - cpy
+        - copybook
+        - cobcopy
+        - fd
+        - sel
+        - scb
+        - scbl
+        - cob
+        - dds
+        - def
+        - src
+        - ss
+        - wks
+        - bib
+        - pco
+      fallback: true
+    - language: codeowners
+      scopeName: text.codeowners
+      path: grammars/codeowners.json
+      fallback: true
+    - language: codeql
+      scopeName: source.ql
+      path: grammars/codeql.json
+      fileTypes:
+        - ql
+        - qll
+      fallback: true
+    - language: coffee
+      scopeName: source.coffee
+      path: grammars/coffee.json
+      fallback: true
+    - language: common-lisp
+      scopeName: source.commonlisp
+      path: grammars/common-lisp.json
+      fileTypes:
+        - lisp
+        - lsp
+        - l
+        - cl
+        - asd
+        - asdf
+      fallback: true
+    - language: coq
+      scopeName: source.coq
+      path: grammars/coq.json
+      fileTypes:
+        - v
+      fallback: true
+    - language: cpp
+      scopeName: source.cpp
+      path: grammars/cpp.json
+      fallback: true
+    - language: cpp-macro
+      scopeName: source.cpp.embedded.macro
+      path: grammars/cpp-macro.json
+      fallback: true
+    - language: crystal
+      scopeName: source.crystal
+      path: grammars/crystal.json
+      fileTypes:
+        - cr
+      fallback: true
+    - language: csharp
+      scopeName: source.cs
+      path: grammars/csharp.json
+      fallback: true
+    - language: css
+      scopeName: source.css
+      path: grammars/css.json
+      fallback: true
+    - language: csv
+      scopeName: text.csv
+      path: grammars/csv.json
+      fileTypes:
+        - csv
+      fallback: true
+    - language: cue
+      scopeName: source.cue
+      path: grammars/cue.json
+      fileTypes:
+        - cue
+      fallback: true
+    - language: cypher
+      scopeName: source.cypher
+      path: grammars/cypher.json
+      fileTypes:
+        - cql
+        - cyp
+        - cypher
+      fallback: true
+    - language: d
+      scopeName: source.d
+      path: grammars/d.json
+      fileTypes:
+        - d
+        - di
+        - dpp
+      fallback: true
+    - language: dart
+      scopeName: source.dart
+      path: grammars/dart.json
+      fallback: true
+    - language: dax
+      scopeName: source.dax
+      path: grammars/dax.json
+      fallback: true
+    - language: desktop
+      scopeName: source.desktop
+      path: grammars/desktop.json
+      fallback: true
+    - language: diff
+      scopeName: source.diff
+      path: grammars/diff.json
+      fallback: true
+    - language: docker
+      scopeName: source.dockerfile
+      path: grammars/docker.json
+      fallback: true
+    - language: dotenv
+      scopeName: source.dotenv
+      path: grammars/dotenv.json
+      fallback: true
+    - language: dream-maker
+      scopeName: source.dm
+      path: grammars/dream-maker.json
+      fileTypes:
+        - dm
+        - dme
+      fallback: true
+    - language: edge
+      scopeName: text.html.edge
+      path: grammars/edge.json
+      fallback: true
+    - language: elixir
+      scopeName: source.elixir
+      path: grammars/elixir.json
+      fileTypes:
+        - ex
+        - exs
+      fallback: true
+    - language: elm
+      scopeName: source.elm
+      path: grammars/elm.json
+      fileTypes:
+        - elm
+      fallback: true
+    - language: emacs-lisp
+      scopeName: source.emacs.lisp
+      path: grammars/emacs-lisp.json
+      fileTypes:
+        - el
+        - elc
+        - eld
+        - spacemacs
+        - _emacs
+        - emacs
+        - emacs.desktop
+        - abbrev_defs
+        - Project.ede
+        - Cask
+        - Eask
+        - Easkfile
+        - gnus
+        - viper
+      fallback: true
+    - language: erb
+      scopeName: text.html.erb
+      path: grammars/erb.json
+      fileTypes:
+        - erb
+        - rhtml
+        - html.erb
+      fallback: true
+    - language: erlang
+      scopeName: source.erlang
+      path: grammars/erlang.json
+      fileTypes:
+        - erl
+        - escript
+        - hrl
+        - xrl
+        - yrl
+      fallback: true
+    - language: es-tag-css
+      scopeName: inline.es6-css
+      path: grammars/es-tag-css.json
+      injectTo:
+        - source.ts
+        - source.js
+      fileTypes:
+        - js
+        - jsx
+        - ts
+        - tsx
+        - html
+        - vue
+        - svelte
+        - php
+        - res
+      fallback: true
+    - language: es-tag-glsl
+      scopeName: inline.es6-glsl
+      path: grammars/es-tag-glsl.json
+      injectTo:
+        - source.ts
+        - source.js
+      fileTypes:
+        - js
+        - jsx
+        - ts
+        - tsx
+        - html
+        - vue
+        - svelte
+        - php
+        - res
+      fallback: true
+    - language: es-tag-html
+      scopeName: inline.es6-html
+      path: grammars/es-tag-html.json
+      injectTo:
+        - source.ts
+        - source.js
+      fileTypes:
+        - js
+        - jsx
+        - ts
+        - tsx
+        - html
+        - vue
+        - svelte
+        - php
+        - res
+      fallback: true
+    - language: es-tag-sql
+      scopeName: inline.tagged-template-sql
+      path: grammars/es-tag-sql.json
+      injectTo:
+        - source.ts
+        - source.js
+      fallback: true
+    - language: es-tag-xml
+      scopeName: inline.es6-xml
+      path: grammars/es-tag-xml.json
+      injectTo:
+        - source.ts
+        - source.js
+      fileTypes:
+        - js
+        - jsx
+        - ts
+        - tsx
+        - html
+        - vue
+        - svelte
+        - php
+        - res
+      fallback: true
+    - language: fennel
+      scopeName: source.fnl
+      path: grammars/fennel.json
+      fallback: true
+    - language: fish
+      scopeName: source.fish
+      path: grammars/fish.json
+      fallback: true
+    - language: fluent
+      scopeName: source.ftl
+      path: grammars/fluent.json
+      fallback: true
+    - language: fortran-fixed-form
+      scopeName: source.fortran.fixed
+      path: grammars/fortran-fixed-form.json
+      fileTypes:
+        - f
+        - F
+        - f77
+        - F77
+        - for
+        - FOR
+      fallback: true
+    - language: fortran-free-form
+      scopeName: source.fortran.free
+      path: grammars/fortran-free-form.json
+      fileTypes:
+        - f90
+        - F90
+        - f95
+        - F95
+        - f03
+        - F03
+        - f08
+        - F08
+        - f18
+        - F18
+        - fpp
+        - FPP
+        - .pf
+        - .PF
+      fallback: true
+    - language: fsharp
+      scopeName: source.fsharp
+      path: grammars/fsharp.json
+      fallback: true
+    - language: gdresource
+      scopeName: source.gdresource
+      path: grammars/gdresource.json
+      fallback: true
+    - language: gdscript
+      scopeName: source.gdscript
+      path: grammars/gdscript.json
+      fileTypes:
+        - gd
+      fallback: true
+    - language: gdshader
+      scopeName: source.gdshader
+      path: grammars/gdshader.json
+      fileTypes:
+        - gdshader
+      fallback: true
+    - language: genie
+      scopeName: source.genie
+      path: grammars/genie.json
+      fileTypes:
+        - gs
+      fallback: true
+    - language: gherkin
+      scopeName: text.gherkin.feature
+      path: grammars/gherkin.json
+      fileTypes:
+        - feature
+      fallback: true
+    - language: git-commit
+      scopeName: text.git-commit
+      path: grammars/git-commit.json
+      fallback: true
+    - language: git-rebase
+      scopeName: text.git-rebase
+      path: grammars/git-rebase.json
+      fallback: true
+    - language: gleam
+      scopeName: source.gleam
+      path: grammars/gleam.json
+      fileTypes:
+        - gleam
+      fallback: true
+    - language: glimmer-js
+      scopeName: source.gjs
+      path: grammars/glimmer-js.json
+      fallback: true
+    - language: glimmer-ts
+      scopeName: source.gts
+      path: grammars/glimmer-ts.json
+      fallback: true
+    - language: glsl
+      scopeName: source.glsl
+      path: grammars/glsl.json
+      fileTypes:
+        - vs
+        - fs
+        - gs
+        - vsh
+        - fsh
+        - gsh
+        - vshader
+        - fshader
+        - gshader
+        - vert
+        - frag
+        - geom
+        - f.glsl
+        - v.glsl
+        - g.glsl
+      fallback: true
+    - language: gn
+      scopeName: source.gn
+      path: grammars/gn.json
+      fallback: true
+    - language: gnuplot
+      scopeName: source.gnuplot
+      path: grammars/gnuplot.json
+      fileTypes:
+        - gp
+        - plt
+        - plot
+        - gnuplot
+      fallback: true
+    - language: go
+      scopeName: source.go
+      path: grammars/go.json
+      fallback: true
+    - language: graphql
+      scopeName: source.graphql
+      path: grammars/graphql.json
+      fileTypes:
+        - graphql
+        - graphqls
+        - gql
+        - graphcool
+      fallback: true
+    - language: groovy
+      scopeName: source.groovy
+      path: grammars/groovy.json
+      fallback: true
+    - language: hack
+      scopeName: source.hack
+      path: grammars/hack.json
+      fileTypes:
+        - hh
+        - php
+        - hack
+      fallback: true
+    - language: haml
+      scopeName: text.haml
+      path: grammars/haml.json
+      fileTypes:
+        - haml
+        - html.haml
+      fallback: true
+    - language: handlebars
+      scopeName: text.html.handlebars
+      path: grammars/handlebars.json
+      fallback: true
+    - language: haskell
+      scopeName: source.haskell
+      path: grammars/haskell.json
+      fileTypes:
+        - hs
+        - hs-boot
+        - hsig
+      fallback: true
+    - language: haxe
+      scopeName: source.hx
+      path: grammars/haxe.json
+      fileTypes:
+        - hx
+        - dump
+      fallback: true
+    - language: hcl
+      scopeName: source.hcl
+      path: grammars/hcl.json
+      fileTypes:
+        - hcl
+      fallback: true
+    - language: hjson
+      scopeName: source.hjson
+      path: grammars/hjson.json
+      fileTypes:
+        - hjson
+      fallback: true
+    - language: hlsl
+      scopeName: source.hlsl
+      path: grammars/hlsl.json
+      fallback: true
+    - language: html
+      scopeName: text.html.basic
+      path: grammars/html.json
+      fallback: true
+    - language: html-derivative
+      scopeName: text.html.derivative
+      path: grammars/html-derivative.json
+      fallback: true
+    - language: http
+      scopeName: source.http
+      path: grammars/http.json
+      fileTypes:
+        - http
+        - rest
+      fallback: true
+    - language: hurl
+      scopeName: source.hurl
+      path: grammars/hurl.json
+      fallback: true
+    - language: hxml
+      scopeName: source.hxml
+      path: grammars/hxml.json
+      fileTypes:
+        - hxml
+      fallback: true
+    - language: hy
+      scopeName: source.hy
+      path: grammars/hy.json
+      fallback: true
+    - language: ignore
+      scopeName: source.ignore
+      path: ignore.json
+      fallback: true
+    - language: imba
+      scopeName: source.imba
+      path: grammars/imba.json
+      fileTypes:
+        - imba
+        - imba2
+      fallback: true
+    - language: ini
+      scopeName: source.ini
+      path: ini.json
+      fallback: true
+    - language: java
+      scopeName: source.java
+      path: grammars/java.json
+      fallback: true
+    - language: javascript
+      scopeName: source.js
+      path: grammars/javascript.json
+      fallback: true
+    - language: jinja
+      scopeName: source.jinja
+      path: grammars/jinja.json
+      fallback: true
+    - language: jinja-html
+      scopeName: text.html.jinja
+      path: grammars/jinja-html.json
+      fallback: true
+    - language: jison
+      scopeName: source.jison
+      path: grammars/jison.json
+      fileTypes:
+        - jison
+      fallback: true
+    - language: json
+      scopeName: source.json
+      path: grammars/json.json
+      fallback: true
+    - language: json5
+      scopeName: source.json5
+      path: grammars/json5.json
+      fileTypes:
+        - json5
+      fallback: true
+    - language: jsonc
+      scopeName: source.json.comments
+      path: grammars/jsonc.json
+      fallback: true
+    - language: jsonl
+      scopeName: source.json.lines
+      path: grammars/jsonl.json
+      fallback: true
+    - language: jsonnet
+      scopeName: source.jsonnet
+      path: grammars/jsonnet.json
+      fallback: true
+    - language: jssm
+      scopeName: source.jssm
+      path: grammars/jssm.json
+      fileTypes:
+        - jssm
+        - jssm_state
+      fallback: true
+    - language: jsx
+      scopeName: source.js.jsx
+      path: grammars/jsx.json
+      fallback: true
+    - language: julia
+      scopeName: source.julia
+      path: grammars/julia.json
+      fallback: true
+    - language: just
+      scopeName: source.just
+      path: grammars/just.json
+      fileTypes:
+        - just
+        - justfile
+        - Justfile
+      fallback: true
+    - language: kdl
+      scopeName: source.kdl
+      path: grammars/kdl.json
+      fallback: true
+    - language: kotlin
+      scopeName: source.kotlin
+      path: grammars/kotlin.json
+      fileTypes:
+        - kt
+        - kts
+      fallback: true
+    - language: kusto
+      scopeName: source.kusto
+      path: grammars/kusto.json
+      fileTypes:
+        - csl
+        - kusto
+        - kql
+      fallback: true
+    - language: latex
+      scopeName: text.tex.latex
+      path: grammars/latex.json
+      fallback: true
+    - language: lean
+      scopeName: source.lean4
+      path: grammars/lean.json
+      fallback: true
+    - language: less
+      scopeName: source.css.less
+      path: grammars/less.json
+      fallback: true
+    - language: liquid
+      scopeName: text.html.liquid
+      path: grammars/liquid.json
+      fileTypes:
+        - liquid
+      fallback: true
+    - language: llvm
+      scopeName: source.llvm
+      path: grammars/llvm.json
+      fallback: true
+    - language: log
+      scopeName: text.log
+      path: grammars/log.json
+      fileTypes:
+        - log
+      fallback: true
+    - language: logo
+      scopeName: source.logo
+      path: grammars/logo.json
+      fallback: true
+    - language: lua
+      scopeName: source.lua
+      path: grammars/lua.json
+      fallback: true
+    - language: luau
+      scopeName: source.luau
+      path: grammars/luau.json
+      fileTypes:
+        - luau
+      fallback: true
+    - language: make
+      scopeName: source.makefile
+      path: grammars/make.json
+      fallback: true
+    - language: markdown
+      scopeName: text.html.markdown
+      path: grammars/markdown.json
+      fallback: true
+    - language: markdown-nix
+      scopeName: markdown.nix.codeblock
+      path: grammars/markdown-nix.json
+      injectTo:
+        - text.html.markdown
+      fallback: true
+    - language: markdown-vue
+      scopeName: markdown.vue.codeblock
+      path: grammars/markdown-vue.json
+      injectTo:
+        - text.html.markdown
+      fallback: true
+    - language: marko
+      scopeName: text.marko
+      path: grammars/marko.json
+      fileTypes:
+        - marko
+      fallback: true
+    - language: matlab
+      scopeName: source.matlab
+      path: grammars/matlab.json
+      fileTypes:
+        - m
+      fallback: true
+    - language: mdc
+      scopeName: text.markdown.mdc.standalone
+      path: grammars/mdc.json
+      fallback: true
+    - language: mdx
+      scopeName: source.mdx
+      path: grammars/mdx.json
+      fileTypes:
+        - mdx
+      fallback: true
+    - language: mermaid
+      scopeName: markdown.mermaid.codeblock
+      path: grammars/mermaid.json
+      fallback: true
+    - language: mipsasm
+      scopeName: source.mips
+      path: grammars/mipsasm.json
+      fileTypes:
+        - s
+        - mips
+        - spim
+        - asm
+      fallback: true
+    - language: mojo
+      scopeName: source.mojo
+      path: grammars/mojo.json
+      fallback: true
+    - language: moonbit
+      scopeName: source.moonbit
+      path: grammars/moonbit.json
+      fileTypes:
+        - mbt
+      fallback: true
+    - language: move
+      scopeName: source.move
+      path: grammars/move.json
+      fallback: true
+    - language: narrat
+      scopeName: source.narrat
+      path: grammars/narrat.json
+      fallback: true
+    - language: nextflow
+      scopeName: source.nextflow
+      path: grammars/nextflow.json
+      fallback: true
+    - language: nextflow-groovy
+      scopeName: source.nextflow-groovy
+      path: grammars/nextflow-groovy.json
+      fallback: true
+    - language: nginx
+      scopeName: source.nginx
+      path: grammars/nginx.json
+      fileTypes:
+        - conf.erb
+        - conf
+        - ngx
+        - nginx.conf
+        - mime.types
+        - fastcgi_params
+        - scgi_params
+        - uwsgi_params
+      fallback: true
+    - language: nim
+      scopeName: source.nim
+      path: grammars/nim.json
+      fileTypes:
+        - nim
+      fallback: true
+    - language: nix
+      scopeName: source.nix
+      path: grammars/nix.json
+      fileTypes:
+        - nix
+      fallback: true
+    - language: nushell
+      scopeName: source.nushell
+      path: grammars/nushell.json
+      fallback: true
+    - language: objective-c
+      scopeName: source.objc
+      path: grammars/objective-c.json
+      fallback: true
+    - language: objective-cpp
+      scopeName: source.objcpp
+      path: grammars/objective-cpp.json
+      fallback: true
+    - language: ocaml
+      scopeName: source.ocaml
+      path: grammars/ocaml.json
+      fileTypes:
+        - .ml
+        - .mli
+      fallback: true
+    - language: odin
+      scopeName: source.odin
+      path: grammars/odin.json
+      fallback: true
+    - language: openscad
+      scopeName: source.scad
+      path: grammars/openscad.json
+      fileTypes:
+        - scad
+      fallback: true
+    - language: org
+      scopeName: source.org
+      path: grammars/org.json
+      fallback: true
+    - language: pascal
+      scopeName: source.pascal
+      path: grammars/pascal.json
+      fileTypes:
+        - pas
+        - p
+        - pp
+        - dfm
+        - fmx
+        - dpr
+        - dpk
+        - lfm
+        - lpr
+        - ppr
+      fallback: true
+    - language: perl
+      scopeName: source.perl
+      path: grammars/perl.json
+      fallback: true
+    - language: php
+      scopeName: source.php
+      path: grammars/php.json
+      fallback: true
+    - language: pkl
+      scopeName: source.pkl
+      path: grammars/pkl.json
+      fileTypes:
+        - pkl
+        - pcf
+      fallback: true
+    - language: plsql
+      scopeName: source.plsql.oracle
+      path: grammars/plsql.json
+      fileTypes:
+        - sql
+        - ddl
+        - dml
+        - pkh
+        - pks
+        - pkb
+        - pck
+        - pls
+        - plb
+      fallback: true
+    - language: po
+      scopeName: source.po
+      path: grammars/po.json
+      fileTypes:
+        - po
+        - pot
+        - potx
+      fallback: true
+    - language: polar
+      scopeName: source.polar
+      path: grammars/polar.json
+      fallback: true
+    - language: postcss
+      scopeName: source.css.postcss
+      path: grammars/postcss.json
+      fileTypes:
+        - pcss
+        - postcss
+      fallback: true
+    - language: powerquery
+      scopeName: source.powerquery
+      path: grammars/powerquery.json
+      fileTypes:
+        - pq
+        - pqm
+      fallback: true
+    - language: powershell
+      scopeName: source.powershell
+      path: grammars/powershell.json
+      fallback: true
+    - language: prisma
+      scopeName: source.prisma
+      path: grammars/prisma.json
+      fileTypes:
+        - prisma
+      fallback: true
+    - language: prolog
+      scopeName: source.prolog
+      path: grammars/prolog.json
+      fileTypes:
+        - pl
+        - pro
+      fallback: true
+    - language: proto
+      scopeName: source.proto
+      path: grammars/proto.json
+      fileTypes:
+        - proto
+      fallback: true
+    - language: pug
+      scopeName: text.pug
+      path: grammars/pug.json
+      fallback: true
+    - language: puppet
+      scopeName: source.puppet
+      path: grammars/puppet.json
+      fileTypes:
+        - pp
+      fallback: true
+    - language: purescript
+      scopeName: source.purescript
+      path: grammars/purescript.json
+      fileTypes:
+        - purs
+      fallback: true
+    - language: python
+      scopeName: source.python
+      path: grammars/python.json
+      fallback: true
+    - language: qml
+      scopeName: source.qml
+      path: grammars/qml.json
+      fallback: true
+    - language: qmldir
+      scopeName: source.qmldir
+      path: grammars/qmldir.json
+      fallback: true
+    - language: qss
+      scopeName: source.qss
+      path: grammars/qss.json
+      fallback: true
+    - language: r
+      scopeName: source.r
+      path: grammars/r.json
+      fileTypes:
+        - R
+        - r
+        - Rprofile
+      fallback: true
+    - language: racket
+      scopeName: source.racket
+      path: grammars/racket.json
+      fallback: true
+    - language: raku
+      scopeName: source.perl.6
+      path: grammars/raku.json
+      fallback: true
+    - language: razor
+      scopeName: text.aspnetcorerazor
+      path: grammars/razor.json
+      fileTypes:
+        - razor
+        - cshtml
+      fallback: true
+    - language: reg
+      scopeName: source.reg
+      path: grammars/reg.json
+      fileTypes:
+        - reg
+        - REG
+      fallback: true
+    - language: regexp
+      scopeName: source.regexp.python
+      path: grammars/regexp.json
+      fileTypes:
+        - re
+      fallback: true
+    - language: rel
+      scopeName: source.rel
+      path: grammars/rel.json
+      fallback: true
+    - language: riscv
+      scopeName: source.riscv
+      path: grammars/riscv.json
+      fileTypes:
+        - S
+        - s
+        - riscv
+        - asm
+      fallback: true
+    - language: ron
+      scopeName: source.ron
+      path: grammars/ron.json
+      fallback: true
+    - language: rosmsg
+      scopeName: source.rosmsg
+      path: grammars/rosmsg.json
+      fileTypes:
+        - msg
+        - srv
+        - action
+      fallback: true
+    - language: rst
+      scopeName: source.rst
+      path: grammars/rst.json
+      fallback: true
+    - language: ruby
+      scopeName: source.ruby
+      path: grammars/ruby.json
+      fallback: true
+    - language: rust
+      scopeName: source.rust
+      path: grammars/rust.json
+      fallback: true
+    - language: sas
+      scopeName: source.sas
+      path: grammars/sas.json
+      fileTypes:
+        - sas
+      fallback: true
+    - language: sass
+      scopeName: source.sass
+      path: grammars/sass.json
+      fileTypes:
+        - sass
+      fallback: true
+    - language: scala
+      scopeName: source.scala
+      path: grammars/scala.json
+      fileTypes:
+        - scala
+      fallback: true
+    - language: scheme
+      scopeName: source.scheme
+      path: grammars/scheme.json
+      fileTypes:
+        - scm
+        - ss
+        - sch
+        - rkt
+      fallback: true
+    - language: scss
+      scopeName: source.css.scss
+      path: grammars/scss.json
+      fallback: true
+    - language: sdbl
+      scopeName: source.sdbl
+      path: grammars/sdbl.json
+      fileTypes:
+        - sdbl
+        - query
+      fallback: true
+    - language: shaderlab
+      scopeName: source.shaderlab
+      path: grammars/shaderlab.json
+      fallback: true
+    - language: shellscript
+      scopeName: source.shell
+      path: grammars/shellscript.json
+      fallback: true
+    - language: shellsession
+      scopeName: text.shell-session
+      path: grammars/shellsession.json
+      fileTypes:
+        - sh-session
+      fallback: true
+    - language: smalltalk
+      scopeName: source.smalltalk
+      path: grammars/smalltalk.json
+      fileTypes:
+        - st
+      fallback: true
+    - language: solidity
+      scopeName: source.solidity
+      path: grammars/solidity.json
+      fileTypes:
+        - sol
+      fallback: true
+    - language: soy
+      scopeName: text.html.soy
+      path: grammars/soy.json
+      fileTypes:
+        - soy
+      fallback: true
+    - language: sparql
+      scopeName: source.sparql
+      path: grammars/sparql.json
+      fileTypes:
+        - rq
+        - sparql
+        - sq
+      fallback: true
+    - language: splunk
+      scopeName: source.splunk_search
+      path: grammars/splunk.json
+      fileTypes:
+        - splunk
+        - spl
+      fallback: true
+    - language: sql
+      scopeName: source.sql
+      path: grammars/sql.json
+      fallback: true
+    - language: ssh-config
+      scopeName: source.ssh-config
+      path: grammars/ssh-config.json
+      fileTypes:
+        - ssh_config
+        - .ssh/config
+        - sshd_config
+      fallback: true
+    - language: stata
+      scopeName: source.stata
+      path: grammars/stata.json
+      fileTypes:
+        - do
+        - ado
+        - mata
+      fallback: true
+    - language: stylus
+      scopeName: source.stylus
+      path: grammars/stylus.json
+      fileTypes:
+        - styl
+        - stylus
+        - css.styl
+        - css.stylus
+      fallback: true
+    - language: surrealql
+      scopeName: source.surrealql
+      path: grammars/surrealql.json
+      fileTypes:
+        - .surql
+        - .surrealql
+      fallback: true
+    - language: svelte
+      scopeName: source.svelte
+      path: grammars/svelte.json
+      fileTypes:
+        - svelte
+      fallback: true
+    - language: swift
+      scopeName: source.swift
+      path: grammars/swift.json
+      fileTypes:
+        - swift
+      fallback: true
+    - language: system-verilog
+      scopeName: source.systemverilog
+      path: grammars/system-verilog.json
+      fileTypes:
+        - v
+        - vh
+        - sv
+        - svh
+      fallback: true
+    - language: systemd
+      scopeName: source.systemd
+      path: grammars/systemd.json
+      fallback: true
+    - language: talonscript
+      scopeName: source.talon
+      path: grammars/talonscript.json
+      fallback: true
+    - language: tasl
+      scopeName: source.tasl
+      path: grammars/tasl.json
+      fileTypes:
+        - tasl
+      fallback: true
+    - language: tcl
+      scopeName: source.tcl
+      path: grammars/tcl.json
+      fileTypes:
+        - tcl
+      fallback: true
+    - language: templ
+      scopeName: source.templ
+      path: grammars/templ.json
+      fallback: true
+    - language: terraform
+      scopeName: source.hcl.terraform
+      path: grammars/terraform.json
+      fileTypes:
+        - tf
+        - tfvars
+      fallback: true
+    - language: tex
+      scopeName: text.tex
+      path: grammars/tex.json
+      fallback: true
+    - language: toml
+      scopeName: source.toml
+      path: grammars/toml.json
+      fileTypes:
+        - toml
+      fallback: true
+    - language: ts-tags
+      scopeName: source.ts.tags
+      path: grammars/ts-tags.json
+      fallback: true
+    - language: tsv
+      scopeName: text.tsv
+      path: grammars/tsv.json
+      fileTypes:
+        - tsv
+        - tab
+      fallback: true
+    - language: tsx
+      scopeName: source.tsx
+      path: grammars/tsx.json
+      fallback: true
+    - language: turtle
+      scopeName: source.turtle
+      path: grammars/turtle.json
+      fileTypes:
+        - turtle
+        - ttl
+        - acl
+      fallback: true
+    - language: twig
+      scopeName: text.html.twig
+      path: grammars/twig.json
+      fileTypes:
+        - twig
+        - html.twig
+      fallback: true
+    - language: typescript
+      scopeName: source.ts
+      path: grammars/typescript.json
+      fallback: true
+    - language: typespec
+      scopeName: source.tsp
+      path: grammars/typespec.json
+      fileTypes:
+        - tsp
+      fallback: true
+    - language: typst
+      scopeName: source.typst
+      path: grammars/typst.json
+      fallback: true
+    - language: v
+      scopeName: source.v
+      path: grammars/v.json
+      fileTypes:
+        - .v
+        - .vh
+        - .vsh
+      fallback: true
+    - language: vala
+      scopeName: source.vala
+      path: grammars/vala.json
+      fileTypes:
+        - vala
+        - vapi
+        - gs
+      fallback: true
+    - language: vb
+      scopeName: source.asp.vb.net
+      path: grammars/vb.json
+      fallback: true
+    - language: verilog
+      scopeName: source.verilog
+      path: grammars/verilog.json
+      fileTypes:
+        - v
+        - vh
+      fallback: true
+    - language: vhdl
+      scopeName: source.vhdl
+      path: grammars/vhdl.json
+      fileTypes:
+        - vhd
+        - vhdl
+        - vho
+        - vht
+      fallback: true
+    - language: viml
+      scopeName: source.viml
+      path: grammars/viml.json
+      fallback: true
+    - language: vue
+      scopeName: text.html.vue
+      path: grammars/vue.json
+      fallback: true
+    - language: vue-directives
+      scopeName: vue.directives
+      path: grammars/vue-directives.json
+      injectTo:
+        - source.vue
+        - text.html.markdown
+        - text.html.derivative
+        - text.pug
+      fallback: true
+    - language: vue-html
+      scopeName: text.html.vue-html
+      path: grammars/vue-html.json
+      fallback: true
+    - language: vue-interpolations
+      scopeName: vue.interpolations
+      path: grammars/vue-interpolations.json
+      injectTo:
+        - source.vue
+        - text.html.markdown
+        - text.html.derivative
+        - text.pug
+      fallback: true
+    - language: vue-sfc-style-variable-injection
+      scopeName: vue.sfc.style.variable.injection
+      path: grammars/vue-sfc-style-variable-injection.json
+      injectTo:
+        - source.vue
+      fallback: true
+    - language: vue-vine
+      scopeName: source.vue-vine
+      path: grammars/vue-vine.json
+      fallback: true
+    - language: vyper
+      scopeName: source.vyper
+      path: grammars/vyper.json
+      fallback: true
+    - language: wasm
+      scopeName: source.wat
+      path: grammars/wasm.json
+      fallback: true
+    - language: wenyan
+      scopeName: source.wenyan
+      path: grammars/wenyan.json
+      fallback: true
+    - language: wgsl
+      scopeName: source.wgsl
+      path: grammars/wgsl.json
+      fallback: true
+    - language: wikitext
+      scopeName: source.wikitext
+      path: grammars/wikitext.json
+      fallback: true
+    - language: wit
+      scopeName: source.wit
+      path: grammars/wit.json
+      fallback: true
+    - language: wolfram
+      scopeName: source.wolfram
+      path: grammars/wolfram.json
+      fileTypes:
+        - wl
+        - m
+        - wls
+        - wlt
+        - mt
+      fallback: true
+    - language: xml
+      scopeName: text.xml
+      path: grammars/xml.json
+      fallback: true
+    - language: xsl
+      scopeName: text.xml.xsl
+      path: grammars/xsl.json
+      fallback: true
+    - language: yaml
+      scopeName: source.yaml
+      path: grammars/yaml.json
+      fileTypes:
+        - yaml
+        - yml
+        - rviz
+        - reek
+        - clang-format
+        - yaml-tmlanguage
+        - syntax
+        - sublime-syntax
+      fallback: true
+    - language: zenscript
+      scopeName: source.zenscript
+      path: grammars/zenscript.json
+      fileTypes:
+        - zs
+      fallback: true
+    - language: zig
+      scopeName: source.zig
+      path: grammars/zig.json
+      fileTypes:
+        - zig
+        - zon
+      fallback: true

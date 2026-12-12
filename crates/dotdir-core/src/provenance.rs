@@ -128,15 +128,19 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         mark_downloaded(&target, None).unwrap();
         remove_quarantine(&link).unwrap();
-        assert!(xattr::get(&target, "com.apple.quarantine")
-            .unwrap()
-            .is_some());
+        assert!(
+            xattr::get(&target, "com.apple.quarantine")
+                .unwrap()
+                .is_some()
+        );
         xattr::set(&target, "user.dotdir_test", b"keep").unwrap();
         remove_quarantine(&target).unwrap();
         remove_quarantine(&target).unwrap();
-        assert!(xattr::get(&target, "com.apple.quarantine")
-            .unwrap()
-            .is_none());
+        assert!(
+            xattr::get(&target, "com.apple.quarantine")
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             xattr::get(&target, "user.dotdir_test").unwrap().unwrap(),
             b"keep"
@@ -161,8 +165,10 @@ mod tests {
             Some(&b"0083;0;Test;"[..])
         );
         mark_downloaded(&fresh, None).unwrap();
-        assert!(xattr::get(&fresh, "com.apple.quarantine")
-            .unwrap()
-            .is_some());
+        assert!(
+            xattr::get(&fresh, "com.apple.quarantine")
+                .unwrap()
+                .is_some()
+        );
     }
 }

@@ -62,7 +62,7 @@ fn main() -> Result<()> {
     let mode = args.next();
     let standalone = match mode.as_deref() {
         None | Some("debug" | "release") => None,
-        Some("extension") => Some(
+        Some("extension" | "extension-debug") => Some(
             args.next()
                 .context("Provide a Marketplace extension name")?,
         ),
@@ -70,7 +70,7 @@ fn main() -> Result<()> {
     };
     ensure!(
         args.next().is_none(),
-        "Usage: cargo dist [debug|release|extension <name>]"
+        "Usage: cargo dist [debug|release|extension <name>|extension-debug <name>]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
@@ -79,7 +79,11 @@ fn main() -> Result<()> {
     if let Some(name) = standalone {
         validate_marketplace_extension(workspace, name)?;
     }
-    let (executable, manifests) = build(workspace, mode.as_deref() != Some("debug"), standalone)?;
+    let (executable, manifests) = build(
+        workspace,
+        !matches!(mode.as_deref(), Some("debug" | "extension-debug")),
+        standalone,
+    )?;
     if let Some(name) = standalone {
         let out = workspace.join("dist").join(name);
         fs::create_dir_all(&out)?;
@@ -101,7 +105,7 @@ fn main() -> Result<()> {
     stage_package(platform, workspace, &executable, &package, &licenses)?;
     if platform == Platform::Macos {
         let status = Command::new("codesign")
-            .args(["--force", "--deep", "--sign", "-"])
+            .args(["--force", "--sign", "-"])
             .arg(package.join(platform.artifact()))
             .status()
             .context("Could not run codesign")?;
@@ -123,16 +127,26 @@ fn validate_marketplace_extension(workspace: &Path, name: &str) -> Result<()> {
         "Invalid Marketplace extension name"
     );
     let root = workspace.join("extensions/marketplace").join(name);
-    let manifest: Value = serde_json::from_slice(
-        &fs::read(root.join("package.json"))
-            .with_context(|| format!("Unknown Marketplace extension {name}"))?,
-    )?;
+    let manifest: Value = serde_saphyr::from_slice(&fs::read(root.join("extension.yaml"))?)?;
+    let package: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
+    if root.join("package.json").is_file() {
+        let node: Value = serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
+        ensure!(node["private"] == true, "Ambiguous extension manifests");
+    }
     ensure!(
-        manifest["publisher"] == "dotdirfm"
-            && manifest["name"] == name
-            && manifest["dotdirNative"]["protocol"] == 1
-            && root.join("Cargo.toml").is_file(),
-        "{name} does not declare a native Marketplace package"
+        manifest["format"] == 1
+            && manifest["api_version"] == 1
+            && manifest["id"] == format!("dotdirfm.{name}")
+            && manifest["runtime"] == "native"
+            && manifest["native"]["protocol"] == 1
+            && manifest["native"].get("platforms").is_none()
+            && manifest["version"].is_string()
+            && manifest["version"].as_str()
+                == package
+                    .get("package")
+                    .and_then(|p| p.get("version"))
+                    .and_then(toml::Value::as_str),
+        "Invalid native manifest"
     );
     Ok(())
 }
@@ -149,12 +163,18 @@ fn build(
         "--locked",
         "--package",
         &target,
-        "--bins",
+        if standalone == Some("tree-sitter") {
+            "--lib"
+        } else {
+            "--bins"
+        },
         "--message-format=json-render-diagnostics",
     ]);
     if release {
         cargo.arg("--release");
-    } else if env::var_os("DOTDIR_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("pre")) {
+    } else if standalone.is_none()
+        && env::var_os("DOTDIR_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("pre"))
+    {
         cargo.args(["--features", "fast-ui"]);
     }
     let mut child = cargo
@@ -170,6 +190,17 @@ fn build(
             continue;
         };
         if message["reason"] == "compiler-artifact" {
+            if standalone == Some("tree-sitter")
+                && message["target"]["name"] == "dotdir_tree_sitter"
+            {
+                executable = message["filenames"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .find(|f| f.ends_with(std::env::consts::DLL_SUFFIX))
+                    .map(PathBuf::from);
+            }
             manifests.insert(PathBuf::from(
                 message["manifest_path"]
                     .as_str()
@@ -308,6 +339,8 @@ mod tests {
                 "sample notices"
             );
             assert!(docs.join("RUST-STD-NOTICES.html").is_file());
+            assert!(!docs.join("vscode-adapter").exists());
+            assert!(!docs.join("providers").exists());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
             let helper = if platform == Platform::Windows {
                 "dotdir-typescript.exe"

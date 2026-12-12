@@ -76,6 +76,9 @@ test-support = [
 ]
 tree-sitter = [
     "dep:tree-sitter",
+]
+tree-sitter-json = [
+    "tree-sitter",
     "dep:tree-sitter-json",
 ]
 tree-sitter-astro = [
@@ -410,6 +413,9 @@ features = [
     "test-support",
 ]
 package = "gpui-fast"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.tree-sitter-json]
+version = "0.24.8"
 
 [dev-dependencies.indoc]
 version = "2"

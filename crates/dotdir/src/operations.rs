@@ -1,10 +1,13 @@
+mod selection;
+pub(crate) use selection::SourceRevisions;
+pub(crate) mod moves;
 use crate::{
     archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
+    document::{ContentHash, ExternalChange},
     filesystems::Filesystems,
     lsp::{FileChange, MovePreparation, PreparedRename},
     remote_transfer,
-    text_file::{ContentHash, ExternalChange},
 };
 use anyhow::{Context, bail};
 use dotdir_archive_api::{ArchiveFormat, CreationOptions};
@@ -63,6 +66,15 @@ pub enum OperationEvent {
     RemovedSource(Location),
     PrepareChange(FileChange, PathBuf, mpsc::Sender<MovePreparation>),
     Committed(FileChange, PathBuf, Vec<PreparedRename>),
+    PrepareLocalBatch {
+        paths: moves::Paths,
+        ready: mpsc::Sender<MovePreparation>,
+    },
+    LocalBatchCommitted {
+        paths: moves::Paths,
+        edits: Option<Vec<PreparedRename>>,
+        reconciled: mpsc::Sender<()>,
+    },
     PrepareLocalMove {
         source: PathBuf,
         destination: PathBuf,
@@ -72,6 +84,7 @@ pub enum OperationEvent {
         source: PathBuf,
         destination: PathBuf,
         edits: Vec<PreparedRename>,
+        reconciled: mpsc::Sender<()>,
     },
     Progress(CopyEvent),
     Conflict {
@@ -131,7 +144,19 @@ impl TransferManager {
                 OperationEvent::Settled(Err(anyhow::anyhow!("The operation stopped unexpectedly")))
             }
         };
+        // Dropping the preparation sender releases the worker immediately.
+        // Committed moves still retarget editors and notify file watchers.
+        if !op.update_imports
+            && matches!(
+                event,
+                OperationEvent::PrepareLocalMove { .. } | OperationEvent::PrepareLocalBatch { .. }
+            )
+        {
+            return None;
+        }
         match &event {
+            OperationEvent::LocalMoveCommitted { .. } => op.outcome.moved += 1,
+            OperationEvent::LocalBatchCommitted { paths, .. } => op.outcome.moved += paths.len(),
             OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p.clone()),
             OperationEvent::Progress(CopyEvent::Error { message }) => {
                 op.progress.clone_from(message)
@@ -140,12 +165,20 @@ impl TransferManager {
         }
         Some((op.id, event))
     }
+    pub fn failed_imports(&mut self) {
+        if let Some(op) = &mut self.active {
+            op.outcome.failed_edits = true;
+        }
+    }
+
     pub fn settle(&mut self, id: u64) -> Option<Operation> {
         self.active.take_if(|op| op.id == id)
     }
 }
 
 pub struct Operation {
+    pub outcome: moves::Outcome,
+    update_imports: bool,
     pub id: u64,
     pub kind: OperationKind,
     pub token: CancelToken,
@@ -173,6 +206,11 @@ fn prepare_change(
     edits
 }
 impl Operation {
+    pub fn with_import_updates(mut self, enabled: bool) -> Self {
+        self.update_imports = enabled;
+        self
+    }
+
     #[cfg(target_os = "macos")]
     pub fn remove_quarantine(id: u64, paths: Vec<PathBuf>) -> Self {
         Self::spawn(
@@ -198,7 +236,7 @@ impl Operation {
         )
     }
 
-    pub fn rename(id: u64, source: PathBuf, name: String) -> Self {
+    pub fn rename(id: u64, revisions: SourceRevisions, source: PathBuf, name: String) -> Self {
         Self::spawn_located(
             id,
             OperationKind::Rename,
@@ -206,6 +244,7 @@ impl Operation {
                 if cancel.is_cancelled() {
                     return Ok(None);
                 }
+                revisions.check(&source)?;
                 emit(CopyEvent::PreparingMove {
                     source: source.clone(),
                     destination: source.with_file_name(&name),
@@ -213,6 +252,7 @@ impl Operation {
                 if cancel.is_cancelled() {
                     return Ok(None);
                 }
+                revisions.check(&source)?;
                 let destination = move_op::rename_item(&source, &name)?;
                 if source != destination {
                     emit(CopyEvent::Moved {
@@ -346,11 +386,13 @@ impl Operation {
 
     pub fn copy(
         id: u64,
+        revisions: SourceRevisions,
         sources: Vec<PathBuf>,
         destinations: Vec<PathBuf>,
         options: CopyOptions,
     ) -> Self {
         Self::spawn(id, OperationKind::Copy, move |cancel, emit, conflict| {
+            revisions.check_all()?;
             copy::copy_to_directories(&sources, &destinations, &options, cancel, emit, conflict)?;
             Ok(())
         })
@@ -358,12 +400,14 @@ impl Operation {
 
     pub fn start(
         id: u64,
+        revisions: SourceRevisions,
         kind: OperationKind,
         sources: Vec<PathBuf>,
         destination: PathBuf,
         options: CopyOptions,
     ) -> Self {
         Self::spawn_located(id, kind, move |cancel, emit, conflict, events| {
+            revisions.check_all()?;
             for p in &sources {
                 if p.parent().is_none() || p.file_name().is_none() {
                     anyhow::bail!("Filesystem roots cannot be transferred or removed");
@@ -398,6 +442,7 @@ impl Operation {
                             break;
                         }
                         let delete = || -> anyhow::Result<()> {
+                            revisions.check(path)?;
                             if matches!(kind, OperationKind::Trash) {
                                 trash::delete(path)?;
                             } else {
@@ -436,6 +481,7 @@ impl Operation {
 
     pub fn transfer(
         id: u64,
+        revisions: SourceRevisions,
         kind: OperationKind,
         sources: Vec<Location>,
         destination: Location,
@@ -483,15 +529,13 @@ impl Operation {
                         let version = filesystems.upload_version(path, cancel)?;
                         if let Some(version) = version {
                             version.directory
-                        } else if path.scheme() == "s3" {
-                            // Object storage can list a directory without a directory marker.
+                        } else {
+                            // Some providers expose directories without a marker object.
                             let parent = path.parent().context("Missing destination parent")?;
                             filesystems
                                 .read_directory_cancellable(&parent, cancel)?
                                 .iter()
                                 .any(|e| e.directory && Some(e.name.as_str()) == path.name())
-                        } else {
-                            false
                         }
                     }
                     Location::Provider(_) => true,
@@ -505,6 +549,7 @@ impl Operation {
                         .context("Choose a destination with a parent folder")?;
                 }
             }
+            revisions.check_all()?;
             if let Location::Local(path) = &directory {
                 if !remote && sources.iter().all(|s| s.local().is_some()) {
                     let paths = sources
@@ -513,9 +558,9 @@ impl Operation {
                         .collect::<Vec<_>>();
                     let name = root_name.as_deref().map(std::ffi::OsStr::new);
                     if moving {
-                        let result =
-                            move_op::move_to(&paths, path, name, &options, cancel, emit, conflict)?;
-                        return Ok(result.first_destination.map(Location::from));
+                        return moves::run(
+                            &paths, path, name, &options, cancel, emit, conflict, events,
+                        );
                     }
                     copy::copy_to(
                         &paths,
@@ -615,8 +660,14 @@ impl Operation {
         )
     }
 
-    pub fn delete_entries(id: u64, sources: Vec<Location>, filesystems: Filesystems) -> Self {
+    pub fn delete_entries(
+        id: u64,
+        revisions: SourceRevisions,
+        sources: Vec<Location>,
+        filesystems: Filesystems,
+    ) -> Self {
         Self::spawn(id, OperationKind::DeleteEntries, move |cancel, _, _| {
+            revisions.check_all()?;
             let filesystems = filesystems.archive_operation();
             let Some(Location::Archive { archive, .. }) = sources.first() else {
                 bail!("Expected an archive source");
@@ -737,11 +788,22 @@ impl Operation {
                     destination,
                 } = event
                 {
+                    // Preparing another move against the same importer before
+                    // these edits land would capture a stale revision.
+                    let (reconciled, wait) = mpsc::channel();
+                    let edits = staged.take();
+                    let needs_edits = !edits.is_empty();
                     let _ = tx.send(OperationEvent::LocalMoveCommitted {
                         source,
                         destination,
-                        edits: staged.take(),
+                        edits,
+                        reconciled,
                     });
+                    if needs_edits {
+                        // Closing the window drops the reply and releases us.
+                        // A cancelled transfer still owes edits for committed files.
+                        let _ = wait.recv();
+                    }
                 } else {
                     let _ = tx.send(OperationEvent::Progress(event));
                 }
@@ -774,6 +836,8 @@ impl Operation {
             kind,
             token,
             events,
+            outcome: Default::default(),
+            update_imports: true,
             progress: "Working…".into(),
             fraction: None,
         }
@@ -884,12 +948,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabling_imports_skips_preparation_but_keeps_move_notification() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("types.ts");
+        std::fs::write(&source, "").unwrap();
+        let mut manager = TransferManager::default();
+        manager
+            .start(|| {
+                Operation::rename(
+                    1,
+                    SourceRevisions::capture([source.clone()]).unwrap(),
+                    source.clone(),
+                    "renamed.ts".into(),
+                )
+                .with_import_updates(false)
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(std::time::Instant::now() < deadline);
+            match manager.poll() {
+                Some((
+                    _,
+                    OperationEvent::LocalMoveCommitted {
+                        destination, edits, ..
+                    },
+                )) => {
+                    assert!(edits.is_empty());
+                    assert!(destination.exists());
+                    break;
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+                _ => panic!("expected only a committed move"),
+            }
+        }
+    }
+
+    #[test]
     fn foreground_worker_rejects_overlap_and_stale_settlement() {
         let mut manager = TransferManager::default();
         let (tx, events) = mpsc::channel();
         manager
             .start(|| Operation {
                 id: 2,
+                outcome: Default::default(),
+                update_imports: true,
                 kind: OperationKind::Copy,
                 token: CancelToken::new(),
                 events,
@@ -914,6 +1017,54 @@ mod tests {
     }
 
     #[test]
+    fn move_waits_for_importer_before_next_preparation_and_settlement() {
+        let operation = Operation::spawn(1, OperationKind::Move, |_, emit, _| {
+            for name in ["types.ts", "other.ts"] {
+                let source = PathBuf::from(name);
+                let destination = PathBuf::from("model").join(name);
+                emit(CopyEvent::PreparingMove {
+                    source: source.clone(),
+                    destination: destination.clone(),
+                });
+                emit(CopyEvent::Moved {
+                    source,
+                    destination,
+                });
+            }
+            Ok(())
+        });
+        let event = || {
+            operation
+                .events
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+        };
+        for index in 0..2 {
+            let OperationEvent::PrepareLocalMove { ready, .. } = event() else {
+                panic!("expected preparation")
+            };
+            ready.send(MovePreparation::Listening).unwrap();
+            ready
+                .send(MovePreparation::Edits(PreparedRename::empty_for_test()))
+                .unwrap();
+            drop(ready);
+            let OperationEvent::LocalMoveCommitted { reconciled, .. } = event() else {
+                panic!("expected commit")
+            };
+            assert!(matches!(
+                operation.events.recv_timeout(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            if index == 0 {
+                reconciled.send(()).unwrap();
+            } else {
+                drop(reconciled);
+            }
+        }
+        assert!(matches!(event(), OperationEvent::Settled(Ok(_))));
+    }
+
+    #[test]
     fn move_events_report_only_committed_paths_after_conflict_resolution() {
         let temp = tempfile::tempdir().unwrap();
         let dest = temp.path().join("dest");
@@ -930,6 +1081,7 @@ mod tests {
             .collect();
         let operation = Operation::transfer(
             1,
+            Default::default(),
             OperationKind::Move,
             sources,
             dest.clone().into(),
@@ -990,6 +1142,7 @@ mod tests {
         let transfer = |kind, source: &Path, dest: &Path, named| {
             let operation = Operation::transfer(
                 1,
+                Default::default(),
                 kind,
                 vec![source.into()],
                 dest.into(),
@@ -1141,6 +1294,47 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
     #[test]
+    fn delete_rechecks_after_extension_preparation() {
+        for kind in [OperationKind::Trash, OperationKind::DeletePermanently] {
+            let temp = tempfile::tempdir().unwrap();
+            let source = temp.path().join("selected");
+            std::fs::write(&source, "selected").unwrap();
+            let revisions = SourceRevisions::capture([source.clone()]).unwrap();
+            let operation = Operation::start(
+                1,
+                revisions,
+                kind,
+                vec![source.clone()],
+                PathBuf::new(),
+                CopyOptions::default(),
+            );
+            let mut prepared = false;
+            loop {
+                match operation
+                    .events
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                {
+                    OperationEvent::PrepareChange(_, path, ready) => {
+                        assert_eq!(path, source);
+                        std::fs::rename(&source, temp.path().join("original")).unwrap();
+                        std::fs::write(&source, "replacement").unwrap();
+                        prepared = true;
+                        drop(ready);
+                    }
+                    OperationEvent::Committed(..) => panic!("stale deletion committed"),
+                    OperationEvent::Settled(result) => {
+                        assert!(prepared && result.is_err());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(std::fs::read(source).unwrap(), b"replacement");
+        }
+    }
+
+    #[test]
     fn permanent_deletion_removes_selected_files_and_folder_contents() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("file");
@@ -1154,6 +1348,7 @@ mod tests {
         std::os::unix::fs::symlink(temp.path(), folder.join("link")).unwrap();
         let op = Operation::start(
             1,
+            SourceRevisions::capture([file.clone(), folder.clone()]).unwrap(),
             OperationKind::DeletePermanently,
             vec![file.clone(), folder.clone()],
             PathBuf::new(),
@@ -1181,6 +1376,7 @@ mod tests {
         std::fs::write(dest.join("a"), "old").unwrap();
         let op = Operation::start(
             1,
+            Default::default(),
             OperationKind::Copy,
             vec![source],
             dest.clone(),
@@ -1210,6 +1406,7 @@ mod tests {
         std::fs::write(dest.join("a"), "old").unwrap();
         let op = Operation::start(
             1,
+            Default::default(),
             OperationKind::Copy,
             vec![source],
             dest.clone(),
@@ -1228,5 +1425,293 @@ mod tests {
         }
         assert!(pending_reply.is_some());
         assert_eq!(std::fs::read_to_string(dest.join("a")).unwrap(), "old");
+    }
+}
+
+#[cfg(test)]
+mod remote_transfer_tests {
+    use super::*;
+    use crate::extension_logs::ExtensionLogs;
+    use crate::filesystems::ProviderPath;
+    use dotdir_core::copy::{CancelToken, ConflictPolicy, CopyOptions};
+    use std::fs;
+
+    #[test]
+    #[ignore = "requires local writable servers configured in DOTDIR_TEST_LOCAL_TRANSFERS"]
+    fn transfers_and_deletes_between_local_protocol_servers() {
+        let config = std::env::var_os("DOTDIR_TEST_LOCAL_TRANSFERS").unwrap();
+        let profiles: Vec<dotdir_remote::Profile> =
+            serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+        for profile in &profiles {
+            assert!(
+                profile
+                    .endpoint()
+                    .split_once("://")
+                    .unwrap()
+                    .1
+                    .starts_with("127.0.0.1:")
+            );
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let mut filesystems = Filesystems::new(ExtensionLogs::default());
+        filesystems.set_remote_profiles(&profiles, &scratch.path().join("settings.json"));
+        filesystems
+            .use_test_remote_credentials(&profiles, "local-test-only")
+            .unwrap();
+        let local = scratch.path().join("workspace");
+        fs::create_dir(&local).unwrap();
+        let bytes = b"DotDir streaming transfer fixture";
+        fs::write(local.join("example.txt"), bytes).unwrap();
+        fs::write(local.join("empty.txt"), []).unwrap();
+        let wait = |operation: Operation| loop {
+            match operation
+                .events
+                .recv_timeout(Duration::from_secs(40))
+                .unwrap()
+            {
+                OperationEvent::Settled(result) => break result.map(|_| ()),
+                OperationEvent::Conflict { .. } => panic!("Unexpected conflict prompt"),
+                _ => {}
+            }
+        };
+        let transfer = |kind, from: Location, to: Location, policy| {
+            wait(Operation::transfer(
+                1,
+                Default::default(),
+                kind,
+                vec![from],
+                to,
+                CopyOptions {
+                    conflict_policy: policy,
+                    ..Default::default()
+                },
+                filesystems.clone(),
+                false,
+            ))
+        };
+        let cancel = CancelToken::new();
+        let root = |profile: &dotdir_remote::Profile| {
+            ProviderPath::root(&profile.protocol).child(profile.name.clone())
+        };
+        let read = |file: &ProviderPath| filesystems.read_file(file, bytes.len(), &cancel).unwrap();
+
+        for profile in &profiles {
+            let root = root(profile);
+            let base = root.child(format!(
+                "transfer-{}-{}",
+                profile.name,
+                scratch.path().file_name().unwrap().to_string_lossy()
+            ));
+            transfer(
+                OperationKind::Copy,
+                local.clone().into(),
+                Location::Provider(base.clone()),
+                ConflictPolicy::Ask,
+            )
+            .unwrap_or_else(|e| panic!("{} upload: {e:#}", profile.name));
+            let source = base.child("workspace".into()).child("example.txt".into());
+            let first = base.child("first".into());
+            let second = base.child("second".into());
+            transfer(
+                OperationKind::Copy,
+                Location::Provider(source.clone()),
+                Location::Provider(first.clone()),
+                ConflictPolicy::Ask,
+            )
+            .unwrap_or_else(|e| panic!("{} copy: {e:#}", profile.name));
+            let copied = first.child("example.txt".into());
+            assert_eq!(read(&copied), bytes);
+            transfer(
+                OperationKind::Move,
+                Location::Provider(source.clone()),
+                Location::Provider(first.clone()),
+                ConflictPolicy::Skip,
+            )
+            .unwrap();
+            assert_eq!(read(&source), bytes);
+            assert!(
+                transfer(
+                    OperationKind::Move,
+                    Location::Provider(copied.clone()),
+                    Location::Provider(first),
+                    ConflictPolicy::Overwrite
+                )
+                .is_err()
+            );
+            transfer(
+                OperationKind::Move,
+                Location::Provider(copied.clone()),
+                Location::Provider(second.clone()),
+                ConflictPolicy::Ask,
+            )
+            .unwrap_or_else(|e| panic!("{} move: {e:#}", profile.name));
+            assert!(
+                filesystems
+                    .upload_version(&copied, &cancel)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(read(&second.child("example.txt".into())), bytes);
+            wait(Operation::delete_remote(
+                1,
+                vec![Location::Provider(second.clone())],
+                filesystems.clone(),
+            ))
+            .unwrap_or_else(|e| panic!("{} delete: {e:#}", profile.name));
+            assert!(
+                filesystems
+                    .upload_version(&second, &cancel)
+                    .unwrap()
+                    .is_none()
+            );
+            if profile.protocol == "webdav" {
+                let folder = base.child("workspace".into());
+                let destination = base.child("folder-move".into());
+                transfer(
+                    OperationKind::Move,
+                    Location::Provider(folder.clone()),
+                    Location::Provider(destination.clone()),
+                    ConflictPolicy::Ask,
+                )
+                .unwrap();
+                assert!(
+                    filesystems
+                        .upload_version(&folder, &cancel)
+                        .unwrap()
+                        .is_none()
+                );
+                assert_eq!(
+                    read(
+                        &destination
+                            .child("workspace".into())
+                            .child("example.txt".into())
+                    ),
+                    bytes
+                );
+            }
+            println!("{} upload, copy, move, and delete passed", profile.name);
+        }
+
+        let pairs: Vec<_> = profiles
+            .windows(2)
+            .map(|pair| [&pair[0], &pair[1]])
+            .collect();
+        for pair in pairs {
+            let first = root(&pair[0]).child(format!(
+                "stream-{}",
+                scratch.path().file_name().unwrap().to_string_lossy()
+            ));
+            let second = root(&pair[1]).child(format!(
+                "stream-{}",
+                scratch.path().file_name().unwrap().to_string_lossy()
+            ));
+            // Adjacent profiles may target the same fixture on distinct protocols.
+            let second = second.child(pair[1].name.clone());
+            let file = local.join("example.txt");
+            transfer(
+                OperationKind::Copy,
+                file.into(),
+                Location::Provider(first.clone()),
+                ConflictPolicy::Ask,
+            )
+            .unwrap();
+            let source = first.child("example.txt".into());
+            transfer(
+                OperationKind::Move,
+                Location::Provider(source.clone()),
+                Location::Provider(second.clone()),
+                ConflictPolicy::Overwrite,
+            )
+            .unwrap_or_else(|e| panic!("{} to {}: {e:#}", pair[0].name, pair[1].name));
+            assert!(
+                filesystems
+                    .upload_version(&source, &cancel)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(read(&second.child("example.txt".into())), bytes);
+            println!("{} to {} streamed move passed", pair[0].name, pair[1].name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use crate::remote_transfer::transfer;
+    use crate::{
+        extension_logs::ExtensionLogs,
+        filesystems::{Filesystems, ProviderPath},
+    };
+    use anyhow::Result;
+    use dotdir_core::copy::{CancelToken, ConflictPolicy, ConflictResolution};
+    use std::io::{Read, Seek, SeekFrom};
+
+    fn download(
+        sources: Vec<Location>,
+        destination: &Path,
+        policy: ConflictPolicy,
+        ctx: &TransferContext<'_>,
+    ) -> Result<()> {
+        transfer(sources, &Location::from(destination), false, policy, ctx)
+    }
+
+    #[test]
+    #[ignore = "requires the anonymous test WebDAV server in DOTDIR_TEST_WEBDAV"]
+    fn previews_and_downloads_a_remote_folder() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile: dotdir_remote::Profile = serde_json::from_value(serde_json::json!({
+            "protocol": "webdav",
+            "name": "fixture",
+            "endpoint": std::env::var("DOTDIR_TEST_WEBDAV").unwrap(),
+        }))
+        .unwrap();
+        let mut filesystems = Filesystems::new(ExtensionLogs::default());
+        filesystems.set_remote_profiles(&[profile], &scratch.path().join("settings.json"));
+        let folder = ProviderPath::root("webdav")
+            .child("fixture".into())
+            .child("folder".into());
+        let file = Location::Provider(folder.child("sample.bin".into()));
+        let cancel = CancelToken::new();
+        let ctx = TransferContext {
+            removed: &|_| {},
+            moved: &|_| {},
+            root_name: None,
+            remove_quarantine: false,
+            filesystems: &filesystems,
+            cancel: &cancel,
+            emit: &|_| {},
+            conflict: &|_, _| ConflictResolution::Overwrite,
+        };
+        let mut preview = file.open_seekable(&filesystems, &cancel).unwrap();
+        preview.seek(SeekFrom::End(-17)).unwrap();
+        let mut suffix = [0; 17];
+        preview.read_exact(&mut suffix).unwrap();
+
+        let expected: Vec<_> = (0..2 * 1024 * 1024 + 17).map(|i| (i % 251) as u8).collect();
+        assert_eq!(suffix, expected[expected.len() - 17..]);
+        let download_folder = || vec![Location::Provider(folder.clone())];
+        download(download_folder(), scratch.path(), ConflictPolicy::Ask, &ctx).unwrap();
+        let output = scratch.path().join("folder/sample.bin");
+        assert_eq!(std::fs::read(&output).unwrap(), expected);
+
+        std::fs::write(&output, "existing file").unwrap();
+        download(
+            download_folder(),
+            scratch.path(),
+            ConflictPolicy::Skip,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"existing file");
+        cancel.cancel();
+        download(
+            download_folder(),
+            scratch.path(),
+            ConflictPolicy::Overwrite,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"existing file");
     }
 }

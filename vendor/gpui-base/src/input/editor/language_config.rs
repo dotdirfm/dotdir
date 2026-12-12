@@ -78,6 +78,10 @@ impl IndentationRules {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LanguageConfig {
+    pub word_pattern: Option<Arc<Regex>>,
+    pub enter_rules: Vec<EnterRule>,
+    pub line_comment: Option<String>,
+    pub block_comment: Option<(String, String)>,
     pub brackets: Vec<BracketPair>,
     pub auto_closing_pairs: Option<Vec<AutoClosingPair>>,
     /// Automatic insertion is allowed before these characters, whitespace, or EOF.
@@ -112,6 +116,10 @@ impl Default for LanguageConfig {
             auto_closing_pairs: Some(pairs),
             auto_close_before: ";:.,=}])>".into(),
             indentation_rules: None,
+            word_pattern: None,
+            enter_rules: vec![],
+            line_comment: None,
+            block_comment: None,
         }
     }
 }
@@ -171,4 +179,158 @@ impl LanguageConfig {
             .and_then(|r| r.decrease_indent_pattern.as_ref())
             .is_some_and(|r| r.is_match(text))
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct EnterRule {
+    pub before: Arc<Regex>,
+    pub after: Option<Arc<Regex>>,
+    pub previous: Option<Arc<Regex>>,
+    pub indent: u64,
+    pub append: String,
+    pub remove: usize,
+}
+impl LanguageConfig {
+    pub fn enter(
+        &self,
+        before: &str,
+        after: &str,
+        previous: &str,
+        unit: &str,
+    ) -> Option<(String, usize)> {
+        let rule = self.enter_rules.iter().find(|r| {
+            r.before.is_match(before)
+                && r.after.as_ref().is_none_or(|p| p.is_match(after))
+                && r.previous.as_ref().is_none_or(|p| p.is_match(previous))
+        })?;
+        let mut base: String = before
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect();
+        base.truncate(base.len().saturating_sub(rule.remove));
+        let mut inner = base.clone();
+        match rule.indent {
+            1 | 2 => inner.push_str(unit),
+            3 => {
+                if inner.ends_with('\t') {
+                    inner.pop();
+                } else {
+                    inner.truncate(inner.len().saturating_sub(unit.len()))
+                }
+            }
+            _ => {}
+        }
+        let mut text = format!("\n{inner}{}", rule.append);
+        let caret = text.len();
+        if rule.indent == 2 {
+            text.push('\n');
+            text.push_str(&base)
+        }
+        Some((text, caret))
+    }
+
+    // Bounded lexical fallback for buffers without a synchronous grammar.
+    // A slash after an expression is division. Inside a regex, escaped slashes
+    // and character classes do not end the literal.
+    pub fn lexical_context(&self, mut text: &str) -> SyntaxContext {
+        let line = self.line_comment.as_deref().unwrap_or("//");
+        let (open, close) = self
+            .block_comment
+            .as_ref()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .unwrap_or(("/*", "*/"));
+        let mut can_regex = true;
+        while let Some(c) = text.chars().next() {
+            if !line.is_empty() && text.starts_with(line) {
+                let Some((_, tail)) = text.split_once('\n') else {
+                    return SyntaxContext::Comment;
+                };
+                text = tail;
+                can_regex = true;
+                continue;
+            }
+            if !open.is_empty() && !close.is_empty() && text.starts_with(open) {
+                let Some((_, tail)) = text[open.len()..].split_once(close) else {
+                    return SyntaxContext::Comment;
+                };
+                text = tail;
+                continue;
+            }
+            text = &text[c.len_utf8()..];
+            let regex = c == '/' && can_regex;
+            if regex || matches!(c, '\'' | '"' | '`') {
+                let mut class = false;
+                loop {
+                    let Some(next) = text.chars().next() else {
+                        return if regex {
+                            SyntaxContext::Regex
+                        } else {
+                            SyntaxContext::String
+                        };
+                    };
+                    text = &text[next.len_utf8()..];
+                    if next == '\\' {
+                        if let Some(escaped) = text.chars().next() {
+                            text = &text[escaped.len_utf8()..]
+                        }
+                        continue;
+                    }
+                    if next == '\n' && c != '`' {
+                        break;
+                    }
+                    if regex {
+                        if next == '[' {
+                            class = true
+                        } else if next == ']' {
+                            class = false
+                        }
+                    }
+                    if next == c && !class {
+                        break;
+                    }
+                }
+                can_regex = false;
+            } else if c.is_alphanumeric() || matches!(c, '_' | '$') {
+                let n = text
+                    .find(|x: char| !x.is_alphanumeric() && !matches!(x, '_' | '$'))
+                    .unwrap_or(text.len());
+                can_regex = matches!(
+                    (c, &text[..n]),
+                    ('r', "eturn") | ('t', "hrow") | ('c', "ase")
+                );
+                text = &text[n..];
+            } else if !c.is_whitespace() {
+                can_regex = "=(:,!&|?;[{".contains(c)
+            }
+        }
+        SyntaxContext::Code
+    }
+}
+
+#[test]
+fn configured_context_and_enter() {
+    let mut c = LanguageConfig::default();
+    for (prefix, expected) in [
+        ("let x = /[a/b]", SyntaxContext::Regex),
+        ("return /a\\/", SyntaxContext::Regex),
+        ("x / y", SyntaxContext::Code),
+        ("/* x\ny", SyntaxContext::Comment),
+        ("x = '//", SyntaxContext::String),
+        ("/abc/;", SyntaxContext::Code),
+    ] {
+        assert_eq!(c.lexical_context(prefix), expected, "{prefix}")
+    }
+    c.enter_rules.push(EnterRule {
+        before: Arc::new(Regex::new("BEGIN$").unwrap()),
+        after: Some(Arc::new(Regex::new("^END").unwrap())),
+        previous: None,
+        indent: 2,
+        append: "// ".into(),
+        remove: 0,
+    });
+    assert_eq!(
+        c.enter("  BEGIN", "END", "", "  "),
+        Some(("\n    // \n  ".into(), 8))
+    );
+    assert_eq!(c.enter("  BEGIN", "other", "", "  "), None);
 }

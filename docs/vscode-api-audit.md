@@ -8,9 +8,41 @@ The public 1.148 and 1.149 declarations have the same SHA-256. The audit
 retains 1.105 as its historical comparison point. The advertised version
 identifies the API revision DotDir targets. It does not imply complete VS Code
 parity. Notebook execution, debugging and test runners remain deferred.
-Language providers run in the language host. Some command-host registrations
-are placeholders. Consult the per-host table below before relying on an API.
+Both hosts can register editor providers. Coverage varies by provider. Consult the per-host table below before relying on an API.
 Proposed APIs and VS Code workbench commands have separate coverage.
+
+## Adapter development
+
+See the [TypeScript build and test instructions](../extensions/marketplace/vscode-adapter/DEVELOPMENT.md). The adapter and this audit share the reviewed declaration hash in `scripts/vscode-declarations.mjs`.
+
+## Adapter compatibility
+
+Adapter 1.0.1 requires protocol 3, introduced in DotDir 2.13.0. DotDir now manages persistent extension state in Rust. Older desktops reject this override and retain their bundled implementation. The shared service envelope remains version 1. The advertised VS Code API version is unchanged.
+
+Run `python3 scripts/test-vscode-adapter.py` with Node 24, OpenSSL and PyYAML. It signs disposable packages, installs into temporary profiles, checks policy, trust changes, disablement, upgrades, tampering and rollback, and runs both transports against the selected program. The signed upgrade runs with the fallback unavailable. Two concurrent workspaces activate providers in opposite orders, then one restarts. The probe checks the digest and process identities. Marketplace builds repeat the transport test on every target OS.
+
+## Local filesystem mutations
+
+When the desktop advertises `DOTDIR_LOCAL_MUTATIONS=1`, both Node hosts send
+local `workspace.fs` mutations to the desktop worker. It requires an active
+trusted folder and resolves both paths inside it. Writes follow in-folder
+links. Transfers and deletion act on the leaf entry itself. Recursive copies
+reject links and special files. Like QuickJS, copies stage the entire tree
+before publication, while writes preserve existing regular-file metadata and
+reject hard-linked files. A disconnected host or changed scope cancels staged
+publication at the next check. A running system call cannot be interrupted.
+
+The service cannot make a cross-device rename atomic. It reports failure.
+Watchers still observe filesystem events. Custom providers keep their own
+capabilities, errors and file-change notifications. Older desktops use the
+previous Node filesystem implementation. Node extensions can also call Node
+APIs directly, outside this service.
+
+## Publishing an adapter update
+
+Release a compatible desktop first. Dispatch the Package Marketplace extension workflow on main with provider `vscode-adapter`. Signing requires the stable desktop and new adapter to share a protocol. Once mirrored, run `python3 scripts/verify-published-adapter.py` from the release checkout. It checks registry advertisements, both download suffixes, GitHub artifacts, signed digests and the exact program bytes for each platform.
+
+To exercise the real publisher key, set `DOTDIR_PUBLIC_ADAPTER` to the downloaded package for your platform and run `cargo test --locked -p dotdir --lib install_published_adapter -- --ignored`. This uses a temporary profile. Disabling the marketplace adapter stops VSIX execution until you enable a compatible adapter. Existing VSIX extensions retain their individual enablement and policy settings.
 
 ## Run locally
 
@@ -32,12 +64,20 @@ Pass a local declaration file as the first argument to compare another release o
 - **Missing** means lookup failed. **Placeholder** identifies shared no-op implementations by function identity. **Partial** records manually reviewed gaps in comments and URI dispatch. **Dynamic** means a language proxy returned a registration function. **Unverified** includes other present exports, getters and possible stubs.
 - **Working (probe)** applies only to the exercised behavior. Checks cover version agreement, named localization arguments, Quick Pick resource labels, prompts, button placement and toggling, and semantic range refresh and disposal. A separate account fixture checks optional ID token preservation. These checks do not exercise native rendering.
 
+Both hosts expose the same numeric and reverse mappings for `UIKind`, `ExtensionMode`, `IndentAction` and `TextDocumentChangeReason`. An edit reports Undo or Redo only when the editor identifies a history replay. Ordinary edits and combined snapshots with an uncertain origin leave the reason undefined.
+
+Both hosts accept programmatic language configurations. Later registrations override individual fields and disposal restores earlier rules. Numeric token exclusions are normalized only for API registrations. JSON manifests retain string names. When no grammar identifies a string or comment, pairing uses a bounded lexical scan of the preceding 8 KiB. Regex literals are inferred from expression context. Nested interpolation, ambiguous division and longer multiline constructs may be misclassified. Native word selection and single-caret Enter rules use Rust regex syntax, which excludes JavaScript lookaround and backreferences.
+
+Both hosts participate in local create, rename and delete operations. Command listeners receive changes within their workspace and trust scope. When both hosts register for the same extension and root, the language host takes precedence. Call `waitUntil` during dispatch to propose text edits. The transfer worker waits up to 15 seconds and the editor checks content before applying edits after success. Filesystem watcher notifications do not trigger this protocol.
+
+Command-activated formatting, semantic tokens, inlay hints, inline completions, folding, highlights, colors, linked editing, selection ranges, navigation, symbol search, rename, hierarchy, signature help, hover, completion, CodeLens, code action and document link providers run in the process that registered them. The editor sends queries only for visible documents shared with that host. Lazy results and command arguments stay with the registration. Closing the document, disposing the registration or disconnecting the host retires the route.
+
 ## Review before raising the target
 
 1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir/issues/27).
 2. Add behavior probes for newly supported paths. Check both hosts and smoke-test representative extensions, including one outside the advertised engine range.
 3. Review `git diff --no-index docs/vscode-api-hosts.tsv target/vscode-audit/hosts.tsv`. Explain regressions and copy the new TSV into docs only after review.
-4. Update `crates/dotdir/src/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
+4. Update `extensions/marketplace/vscode-adapter/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
 
 Run this check locally on host changes. It uses no GitHub Actions minutes.
 
@@ -95,10 +135,9 @@ provider. A standalone participant can respond without one.
 
 ### CodeLens
 
-The language host displays CodeLens actions after the source text on each
+DotDir displays CodeLens actions after the source text on each
 line. These overlays leave line heights, selection and caret positions unchanged.
 Long lines can leave too little room for an action. Providers supply the document
 list once per revision or refresh. Only visible, unfolded rows are resolved.
 Commands retain their original arguments in the provider host. Set
-`editor.codeLens` to false to hide the actions. The command-only host exposes
-the constructor but does not render providers.
+`editor.codeLens` to false to hide the actions.

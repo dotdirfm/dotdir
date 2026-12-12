@@ -49,6 +49,16 @@ exports.activate = context => {
     fire();
     assert.deepEqual(seen, ['/a.bin','deleted /a.bin']);
     const local = v.window.activeTextEditor.document.uri;
+    const dest = v.Uri.joinPath(local, '..', 'preserve.bin');
+    const absent = v.Uri.joinPath(local, '..', 'missing.bin');
+    const bytes = Buffer.from([255, 0, 42]);
+    await v.workspace.fs.writeFile(dest, bytes);
+    for (const method of ['copy', 'rename']) {
+      await assert.rejects(v.workspace.fs[method](absent, dest, {overwrite:true}), {code:'FileNotFound'});
+      await assert.rejects(v.workspace.fs[method](local, dest), {code:'FileExists'});
+      assert.deepEqual([...await v.workspace.fs.readFile(dest)], [...bytes]);
+    }
+    await v.workspace.fs.delete(dest);
     const localPattern = new v.RelativePattern(v.Uri.joinPath(local,'..'), '*');
     assert.ok((await v.workspace.findFiles(localPattern)).some(u => u.path === local.path));
   }
@@ -68,7 +78,19 @@ exports.activate = context => {
     edit.renameFile(before, after);
     edit.replace(after, new v.Range(0, 0, 0, 5), 'updated');
     edit.deleteFile(sibling('remove'));
-    assert.equal(await v.workspace.applyEdit(edit), true);
+    const status = v.window.createStatusBarItem()
+    status.text = 'Editing'
+    status.show()
+    try {
+      await v.window.withProgress({location: v.ProgressLocation.Window, title: 'Edit'}, async progress => {
+        progress.report({message: 'Inserting', increment: 50})
+        assert.equal(await v.workspace.applyEdit(edit), true)
+        await context.globalState.update('last', path.toString())
+        assert.equal(context.globalState.get('last'), path.toString())
+      })
+    } finally {
+      status.dispose()
+    }
     assert.equal((await v.workspace.fs.readFile(after)).toString(), 'updated second');
     const log = v.Uri.parse('ext-logs://fixture/output.log');
     assert.match((await v.workspace.fs.readFile(log)).toString(), /hello from DotDir/);

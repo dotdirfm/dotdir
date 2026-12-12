@@ -78,6 +78,64 @@
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick', 'QuickInputButtonLocation']);
   {
+    for (const [name, members, first] of [
+      ['UIKind',['Desktop','Web'],1],
+      ['ExtensionMode',['Production','Development','Test'],1],
+      ['IndentAction',['None','Indent','IndentOutdent','Outdent'],0],
+      ['TextDocumentChangeReason',['Undo','Redo'],1],
+    ]) {
+      members.forEach((member,i)=>{
+        assert.equal(v[name][member],first+i);
+        assert.equal(v[name][first+i],member);
+      });
+      verified.add(name);
+    }
+    const dir=fs.mkdtempSync(join((await import('node:os')).tmpdir(),'dotdir-activation-'));
+    const uri=v.Uri.file(join(dir,'probe.txt')).toString();
+    let loaded;
+    try {
+      fs.writeFileSync(join(dir,'entry.cjs'),`
+        const vscode=require('vscode');
+        exports.activate=context=>{
+          const reasons=[];
+          context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(e=>reasons.push(e.reason)));
+          return {mode:context.extensionMode,ui:vscode.env.uiKind,reasons};
+        };
+      `);
+      const context=extensionStorageContext(dir,'audit.fixture',()=>undefined);
+      const originalRequest=windowRequest;
+      windowRequest=async event=>{assert.equal(event.kind,'storage');assert.equal(event.data.action,'snapshot');};
+      try {loaded=await commandLog.run('audit.fixture',()=>loadExtension({
+        request:{root:dir,main:'entry.cjs',extension:'audit.fixture'},
+        metadata:{extensionUri:v.Uri.file(dir)},context
+      }));
+      } finally {windowRequest=originalRequest;}
+      assert.equal(loaded.exports.mode,v.ExtensionMode.Production);
+      assert.equal(loaded.exports.ui,v.UIKind.Desktop);
+      const snapshot={uri,fileName:'probe.txt',languageId:'plaintext',version:1,revision:'1',text:'a'};
+      const document=documentFromSnapshot(snapshot);
+      languageSession?.documents.set(uri,document);
+      for(const [version,text,action] of [[2,'ab'],[3,'a','undo'],[4,'ab','redo'],[5,'abc','unknown']]){
+        if(languageSession) await languageSession.handle('textDocument/didChange',{
+          textDocument:{uri,version},contentChanges:[{text}],dotdirHistory:action
+        });
+        else documentFromSnapshot({...snapshot,version,text,revision:String(version),
+          history:{from:String(version-1),action}},document);
+      }
+      assert.deepEqual(loaded.exports.reasons,[undefined,1,2,undefined]);
+      if(!languageSession){
+        documentFromSnapshot({...snapshot,version:7,revision:'7',text:'combined',
+          history:{from:'6',action:'undo'}},document);
+        assert.equal(loaded.exports.reasons.at(-1),undefined);
+      }
+      process.stderr.write((languageSession?'Language':'Command')+' host activation passed. Desktop, Production, edit, Undo, Redo, unknown reason verified.\n');
+    } finally {
+      languageSession?.documents.delete(uri);
+      await loaded?.deactivate();
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
+  }
+  {
     const data = v.LanguageModelDataPart;
     const bytes = Uint8Array.of(0, 255);
     const parts = [data.image(bytes, 'image/png'), data.text('hé'), data.json({ok:true})];
@@ -183,6 +241,311 @@
   };
   assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
   const doc = documentFromSnapshot(snapshot);
+  {
+    const s=languageSession, saved=s?.send, previous=liveEditors, original=windowEvent;
+    const uri=doc.uri.toString(),before=documentRevisions.get(doc),events=[],regs=[];
+    const register=(language,rules)=>{
+      const reg=commandLog.run('audit.fixture',()=>v.languages.setLanguageConfiguration(language,rules));
+      regs.push(reg);
+      return reg;
+    };
+    const current=()=>s?events.at(-1).params.languageConfiguration:
+      Object.assign({},...events.filter(e=>e.kind==='editorRegistrations').at(-1).docs.map(r=>r.providers.languageConfiguration));
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc}]};
+      documentRevisions.set(doc,'42:1');
+      if(s){s.send=e=>events.push(e);s.documents.set(uri,doc);}
+      const t=v.SyntaxTokenType;
+      assert.deepEqual([t.Other,t.Comment,t.String,t.RegEx],[0,1,2,3]);
+      const first=register(doc.languageId,{
+        comments:{lineComment:'//'},brackets:[['[',']']],wordPattern:/const unsaved/g,
+        autoClosingPairs:[{open:'[',close:']',notIn:[t.Comment,t.String,t.RegEx]}],
+        indentationRules:{increaseIndentPattern:/begin$/i,decreaseIndentPattern:/^end/i},
+        onEnterRules:[{beforeText:/begin$/,action:{indentAction:v.IndentAction.Indent}}]
+      });
+      register('unmatched',{comments:{lineComment:'!'}});
+      const override=register(doc.languageId,{comments:{lineComment:'#'}});
+      assert.equal(current().comments.lineComment,'#');
+      override.dispose();
+      assert.equal(current().comments.lineComment,'//');
+      assert.deepEqual(current().autoClosingPairs[0].notIn,['comment','string','regex']);
+      assert.deepEqual(current().brackets,[['[',']']]);
+      assert.equal(current().indentationRules.increaseIndentPattern,'(?i)begin$');
+      assert.equal(current().onEnterRules[0].beforeText,'begin$');
+      assert.equal(doc.getText(doc.getWordRangeAtPosition(new v.Position(0,2))),'const unsaved');
+      const language=doc.languageId;
+      try {
+        doc.languageId='unmatched';
+        if(s)s.publishEditorProviders();else publishCommandProviders();
+        assert.equal(current().comments.lineComment,'!');
+      } finally {
+        doc.languageId=language;
+        if(s)s.publishEditorProviders();else publishCommandProviders();
+      }
+      assert.equal(current().comments.lineComment,'//');
+      first.dispose();
+      assert.equal(current()?.comments,undefined);
+      assert.equal(doc.getText(doc.getWordRangeAtPosition(new v.Position(0,2))),'const');
+      verified.add('SyntaxTokenType');verified.add('languages.setLanguageConfiguration');
+    } finally {
+      for(const r of regs)r.dispose();
+      if(s){s.documents.delete(uri);s.send=saved;}
+      documentRevisions.set(doc,before);liveEditors=previous;windowEvent=original;
+    }
+  }
+
+  // Drive the same provider callbacks through both production transports.
+  {
+    const s=languageSession, saved=s?.send, previous=liveEditors, original=windowEvent;
+    const uri=doc.uri.toString(), revision='42:1', before=documentRevisions.get(doc);
+    const events=[], regs=[], range=new v.Range(0,0,0,5), position=range.start;
+    const location=new v.Location(doc.uri,range);
+    let serial=0;
+    function register(kind,provider,...args) {
+      const name='register'+kind+'Provider';
+      regs.push(commandLog.run('audit.fixture',()=>kind==='WorkspaceSymbol'
+        ? v.languages[name](provider) : v.languages[name](doc.languageId,provider,...args)));
+      verified.add('languages.'+name);
+      const handle=nextProvider;
+      return async (method,extra={})=>{
+        const params={textDocument:{uri},position,...extra};
+        if(s)return s.handle(method,params,new CancellationTokenSource().token);
+        const id='provider-'+(++serial);
+        await receiveWindow({kind:'editorRequest',id,handle,uri,revision,method,params});
+        const reply=events.find(e=>e.id===id);
+        assert.ok(reply,method);
+        assert.ifError(reply.error);
+        return reply.result;
+      };
+    }
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc,selection:{active:position},setDecorations(){}}]};
+      documentRevisions.set(doc,revision);
+      if(s){s.send=()=>{};s.documents.set(uri,doc);}
+      for(const kind of ['Definition','Implementation','Declaration','TypeDefinition','Reference']){
+        const action=kind==='Reference'?'References':kind;
+        const query=register(kind,{['provide'+action](d){assert.equal(d.getText(),snapshot.text);return [location];}});
+        assert.equal((await query('textDocument/'+action[0].toLowerCase()+action.slice(1)))[0].uri,uri);
+      }
+      const edit=v.TextEdit.replace(range,'formatted');
+      for(const [kind,method,provide] of [
+        ['DocumentFormattingEdit','formatting','provideDocumentFormattingEdits'],
+        ['DocumentRangeFormattingEdit','rangeFormatting','provideDocumentRangeFormattingEdits'],
+        ['OnTypeFormattingEdit','onTypeFormatting','provideOnTypeFormattingEdits']
+      ]){
+        const query=register(kind,{[provide](d){assert.equal(d.getText(),snapshot.text);return [edit];}},';');
+        const result=await query('textDocument/'+method,{range:method==='rangeFormatting'?range:undefined,ch:';',options:{}});
+        assert.equal(result[0].newText,'formatted');
+      }
+      const linked=register('LinkedEditingRange',{provideLinkedEditingRanges:()=>new v.LinkedEditingRanges([range,range],/abc/)});
+      assert.equal((await linked('textDocument/linkedEditingRange')).ranges.length,2);
+      const selection=register('SelectionRange',{provideSelectionRanges:()=>[new v.SelectionRange(range)]});
+      assert.equal((await selection('dotdir/selectionRanges'))[0].end.character,5);
+      const hints=register('InlayHints',{provideInlayHints:()=>[new v.InlayHint(position,'hint')]});
+      assert.equal((await hints('textDocument/inlayHint',{range}))[0].label,'hint');
+      const inline=register('InlineCompletionItem',{provideInlineCompletionItems:()=>[new v.InlineCompletionItem('suggested')]});
+      assert.equal((await inline('textDocument/inlineCompletion',{context:{triggerKind:1}}))[0].insertText,'suggested');
+      for(const mode of ['full','range']){
+        const legend=new v.SemanticTokensLegend(['variable']);
+        let resolved=false;
+        const build=()=>{const b=new v.SemanticTokensBuilder(legend);b.push(0,0,5,0,0);return b.build('first');};
+        const query=mode==='full'?register('DocumentSemanticTokens',{
+          provideDocumentSemanticTokens:build,
+          provideDocumentSemanticTokensEdits(d,id){assert.equal(id,'first');resolved=true;return build();}
+        },legend):register('DocumentRangeSemanticTokens',{provideDocumentRangeSemanticTokens:build},legend);
+        const session=s??commandProviders.get(nextProvider).session;
+        const params={range,generation:session.semanticGeneration,version:s?doc.version:987};
+        assert.deepEqual((await query('dotdir/semanticTokens',params)).data,[0,0,5,0,0]);
+        if(mode==='full'){await query('dotdir/semanticTokens',params);assert.ok(resolved);}
+        regs.pop().dispose();
+      }
+      const marks=[],changes=[];
+      const editor=liveEditors.visible[0];
+      editor.setDecorations=(_,ranges)=>marks.push(ranges);
+      editor.edit=fn=>fn({replace:(_,text)=>changes.push(text)});
+      register('DocumentHighlight',{provideDocumentHighlights:()=>[new v.DocumentHighlight(range)]});
+      register('FoldingRange',{provideFoldingRanges:()=>[new v.FoldingRange(0,2)]});
+      const colors=register('Color',{provideDocumentColors:()=>[new v.ColorInformation(range,new v.Color(1,0,0,1))],
+        provideColorPresentations:()=>[new v.ColorPresentation('red')]});
+      await new Promise(resolve=>setTimeout(resolve,130));
+      assert.ok(marks.some(items=>items[0]===range));
+      assert.ok(events.some(e=>e.kind==='folds'&&e.ranges[0]?.[1]===2));
+      const pick=showQuickPick;
+      try{
+        showQuickPick=async choices=>choices[0];
+        if(s)await chooseColor(editor,{});
+        else await colors('dotdir/executeCommand',{command:'dotdir.colorPresentation',active:position});
+        assert.deepEqual(changes,['red']);
+      }finally{showQuickPick=pick;}
+      for(const name of ['DocumentHighlight','FoldingRange','SelectionRange','LinkedEditingRanges','SemanticTokensLegend','SemanticTokensBuilder'])verified.add(name);
+      const hover=register('Hover',{provideHover(){return {contents:['details']};}});
+      assert.equal((await hover('textDocument/hover')).contents.value,'details');
+      const rename=register('Rename',{prepareRename:()=>range,provideRenameEdits(d,p,name){
+        const edit=new v.WorkspaceEdit();edit.replace(d.uri,range,name);return edit;
+      }});
+      assert.equal(await rename('textDocument/prepareRename'),'const');
+      assert.equal((await rename('dotdir/renameSymbol',{newName:'let'}))[0].edits[0].newText,'let');
+      const symbols=register('DocumentSymbol',{provideDocumentSymbols:()=>[{name:'local',range}]});
+      assert.equal((await symbols('dotdir/documentSymbols'))[0].name,'local');
+      const opaque={name:'remote',location:{uri:doc.uri}};
+      const workspace=register('WorkspaceSymbol',{provideWorkspaceSymbols:()=>[opaque],resolveWorkspaceSymbol(item){
+        assert.equal(item,opaque);return {location};
+      }});
+      const [row]=await workspace('dotdir/workspaceSymbols',{textDocument:undefined,query:'remote'});
+      assert.equal((await workspace('dotdir/resolveWorkspaceSymbol',{id:row.resolve})).uri,uri);
+      const signature=register('SignatureHelp',{provideSignatureHelp:()=>({signatures:[{label:'run()'}]})},'(');
+      assert.equal((await signature('textDocument/signatureHelp')).label,'run()');
+      for(const [kind,direction,expand] of [['CallHierarchy','incoming-calls','CallHierarchyIncomingCalls'],['TypeHierarchy','supertypes','TypeHierarchySupertypes']]){
+        const item=new v[kind+'Item'](1,'local','',doc.uri,range,range);
+        let expanded=false;
+        const query=register(kind,{['prepare'+kind]:()=>[item],['provide'+expand](original){assert.equal(original,item);expanded=true;return [];}});
+        const pick=showQuickPick;
+        try {
+          showQuickPick=async rows=>rows[0];
+          if(s)s.commandRequest={};
+          const result=await query('dotdir/executeCommand',{command:'dotdir.hierarchy.'+direction,anchor:position,active:position});
+          assert.ok(expanded);
+          assert.equal(result.location.uri,uri);
+          verified.add(kind+'Item');
+        } finally {showQuickPick=pick;if(s)s.commandRequest=undefined;}
+      }
+    } finally {
+      for(const reg of regs)reg.dispose();
+      if(s){s.documents.delete(uri);s.send=saved;}
+      documentRevisions.set(doc,before);liveEditors=previous;windowEvent=original;
+    }
+  }
+
+  {
+    const owner='audit.fixture', saved=windowEvent, replies=[], subscriptions=[];
+    const closed=join(root,'closed-participant.txt');
+    await (await import('node:fs/promises')).writeFile(closed,'closed');
+    await new Promise(resolve=>setTimeout(resolve,5));
+    const uri=doc.uri.toString(), next=v.Uri.file(closed).toString();
+    windowEvent=e=>replies.push(e);
+    const send=async(method,files,id)=>{
+      if (!languageSession) {
+        await receiveWindow({kind:'fileOperation',owner,id,method:'dotdir/'+method,files});
+        return replies.find(e=>e.id===id && e.kind==='fileEdits')?.files;
+      }
+      const previous = languageSession.documents;
+      languageSession.documents = new Map([[uri, doc]]);
+      try {
+        return await messageContext.run({command: 1}, () =>
+          languageSession.handle(`dotdir/${method}`, {files}));
+      } finally {
+        languageSession.documents = previous;
+      }
+    };
+    try {
+      for(const kind of ['Create','Rename','Delete']){
+        const files=kind==='Rename'?[{oldUri:uri,newUri:next},{oldUri:next,newUri:uri}]:[uri,next];
+        const seen=[];
+        let late;
+        for(const phase of ['Will','Did']){
+          const name='on'+phase+kind+'Files';
+          commandLog.run(owner,()=>v.workspace[name](event=>{
+            seen.push(event.files.map(f=>f.oldUri?{oldUri:f.oldUri.toString(),newUri:f.newUri.toString()}:f.toString()));
+            if(phase==='Will'){
+              late=event.waitUntil;
+              event.waitUntil((async()=>{
+                await new Promise(resolve=>setTimeout(resolve,2));
+                const edit=new v.WorkspaceEdit();
+                for(const target of [doc.uri,v.Uri.file(closed)])edit.insert(target,new v.Position(0,0),'prefix');
+                return edit;
+              })());
+            }
+          },undefined,subscriptions));
+          verified.add('workspace.'+name);
+        }
+        const edits=await send('prepare'+kind,files,kind);
+        assert.deepEqual(seen,[files]);
+        assert.throws(()=>late(null),/dispatch/);
+        assert.deepEqual(edits.map(e=>e.uri),[uri,next]);
+        assert.deepEqual(edits[0].digest,[...createHash('sha256').update(snapshot.text).digest()]);
+        await send('did'+kind+(kind==='Rename'?'Files':''),files);
+        assert.deepEqual(seen,[files,files]);
+        for(const s of subscriptions.splice(0))s.dispose();
+        assert.deepEqual(await send('prepare'+kind,files,'disposed'+kind),[]);
+        assert.equal(commandFileInterest.size,0);
+      }
+    } finally {for(const s of subscriptions)s.dispose();windowEvent=saved;}
+  }
+
+  if (!languageSession) {
+    const original=windowEvent,previous=liveEditors,events=[],regs=[];
+    const uri=doc.uri.toString(),revision='42:1',textDocument={uri};
+    const position={line:0,character:0},range={start:position,end:position};
+    const register=(kind,provider,selector=doc.languageId)=>{
+      const name='register'+kind+'Provider';
+      regs.push(commandLog.run('audit.fixture',()=>v.languages[name](selector,provider)));
+      return nextProvider;
+    };
+    let serial=0;
+    async function query(handle,method,params={}) {
+      const id=String(++serial);
+      await receiveWindow({kind:'editorRequest',id,handle,uri,revision,method,params:{textDocument,position,...params}});
+      const reply=events.find(e=>e.id===id);
+      assert.ok(reply);
+      if(reply.error)throw Error(reply.error);
+      return reply.result;
+    }
+    const before=documentRevisions.get(doc);
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc,selection:{active:new v.Position(0,0)},setDecorations(){}}]};
+      documentRevisions.set(doc,revision);
+      const completion=register('CompletionItem',{
+        provideCompletionItems(d){assert.equal(d,doc);return [new v.CompletionItem('example')]},
+        resolveCompletionItem(item){item.detail='resolved';return item}
+      });
+      register('CompletionItem',{},'never-match');
+      const list=await query(completion,'textDocument/completion');
+      assert.equal(list.items[0].label,'example');
+      assert.equal((await query(completion,'completionItem/resolve',list.items[0])).detail,'resolved');
+      let runs=0;
+      regs.push(v.commands.registerCommand('fixture.providerRun',()=>{runs++}));
+      const command={title:'Run',command:'fixture.providerRun'};
+      const lens=register('CodeLens',{provideCodeLenses:()=>[new v.CodeLens(new v.Range(0,0,0,0),command)]});
+      const generation=commandProviders.get(lens).session.lensGeneration;
+      const [action]=await query(lens,'dotdir/visibleLenses',{generation,version:981,rows:[0]});
+      assert.equal(action.version,981);
+      await query(lens,'dotdir/executeCommand',{command:'dotdir.runLens',lens:action});
+      const actions=register('CodeActions',{provideCodeActions:()=>[{title:'Fix',command}]});
+      const [fix]=await query(actions,'textDocument/codeAction',{range});
+      await query(actions,'dotdir/performCodeAction',{action:fix.data});
+      assert.equal(runs,2);
+      const links=register('DocumentLink',{provideDocumentLinks:()=>[new v.DocumentLink(new v.Range(0,0,0,1),v.Uri.file('/linked'))]});
+      await new Promise(resolve=>setTimeout(resolve,200));
+      const [link]=await query(links,'textDocument/definition');
+      assert.equal(link.targetUri,v.Uri.file('/linked').toString());
+      const rows=events.filter(e=>e.kind==='editorRegistrations').at(-1).docs;
+      assert.deepEqual(rows.map(r=>r.handle),[completion,lens,actions,links]);
+      for(const name of ['CompletionItem','CodeLens','CodeActions','DocumentLink'])verified.add('languages.register'+name+'Provider');
+      let cancelled=false;
+      const slow=register('CompletionItem',{provideCompletionItems(d,p,token){
+        return new Promise(resolve=>token.onCancellationRequested(()=>{cancelled=true;resolve([])}));
+      }});
+      const waiting=receiveWindow({kind:'editorRequest',id:'cancel',handle:slow,uri,revision,
+        method:'textDocument/completion',params:{textDocument,position}});
+      await new Promise(resolve=>setImmediate(resolve));
+      await receiveWindow({kind:'editorRequest',id:'cancel',cancel:true});
+      await waiting;
+      assert.ok(cancelled);
+      assert.ok(!events.some(e=>e.id==='cancel'));
+      documentRevisions.set(doc,'42:2');
+      await assert.rejects(query(completion,'textDocument/completion'),/expired/);
+    } finally {
+      for(const reg of regs)reg.dispose();
+      documentRevisions.set(doc,before);
+      liveEditors=previous;
+      windowEvent=original;
+    }
+    assert.equal(commandProviders.size,0);
+    assert.deepEqual(events.filter(e=>e.kind==='editorRegistrations').at(-1).docs,[]);
+  }
   const lifecycle = [];
   const close = v.workspace.onDidCloseTextDocument((d) => lifecycle.push('close ' + d.languageId));
   const open = v.workspace.onDidOpenTextDocument((d) => lifecycle.push('open ' + d.languageId));
@@ -848,10 +1211,6 @@
     if (value === unsupportedRegistration || value === inactiveEvent ||
         path === 'debug.startDebugging' || path === 'debug.breakpoints') return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
-    if (
-      path === 'languages.setLanguageConfiguration' && !languageSession
-    )
-      return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
       return 'dynamic (unverified)';
     return 'unverified';

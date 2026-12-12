@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+serde-saphyr = "1.3"
 anyhow.workspace = true
 serde_json.workspace = true
 tempfile = "3"

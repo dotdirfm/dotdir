@@ -1,53 +1,23 @@
-use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
-use serde::Deserialize;
-use std::{path::Path, sync::OnceLock};
+#[path = "grammar_library.rs"]
+mod library;
+pub(crate) use library::publish;
+#[cfg(test)]
+pub(crate) use library::register;
+use std::path::Path;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConfigLanguage {
-    pub id: String,
-    pub parser: Option<String>,
-    pub scope_name: Option<String>,
-    extensions: Vec<String>,
+// Recognition is independent of installed coloring engines. In particular,
+// configuration files must not be claimed by the JSON schema fallback.
+pub(crate) fn configuration_language(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "yaml" | "yml" => Some("yaml"),
+        "toml" => Some("toml"),
+        "ini" | "conf" => Some("ini"),
+        _ => None,
+    }
 }
 
-pub(crate) fn configuration_language(path: &Path) -> Option<&'static ConfigLanguage> {
-    static LANGUAGES: OnceLock<Vec<ConfigLanguage>> = OnceLock::new();
-    let extension = path.extension()?.to_str()?;
-    LANGUAGES
-        .get_or_init(|| {
-            let manifest: serde_json::Value = serde_json::from_str(include_str!(
-                "../../../extensions/embedded/config-languages/extension.json"
-            ))
-            .expect("embedded configuration language manifest");
-            serde_json::from_value(manifest["languages"].clone())
-                .expect("embedded configuration languages")
-        })
-        .iter()
-        .find(|language| {
-            language
-                .extensions
-                .iter()
-                .any(|suffix| suffix.eq_ignore_ascii_case(extension))
-        })
-}
-
-pub(crate) fn register_perl() {
-    LanguageRegistry::singleton().register(
-        "perl",
-        &GrammarConfig::new(
-            "perl",
-            ts_parser_perl::LANGUAGE.into(),
-            vec![],
-            ts_parser_perl::HIGHLIGHTS_QUERY,
-            "",
-            "",
-        ),
-    );
-}
-
-/// VS Code language and scope for bundled TextMate grammars.
-pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static str)> {
+/// Conventional language IDs and scopes, even when no grammar is installed.
+pub(crate) fn textmate_hint(path: &Path) -> Option<(&'static str, &'static str)> {
     let name = path.file_name()?.to_str()?;
     match name {
         "COMMIT_EDITMSG" | "MERGE_MSG" | "SQUASH_MSG" => {
@@ -66,10 +36,8 @@ pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static st
         }
         _ => {}
     }
-    if let Some(language) = configuration_language(path)
-        && let Some(scope) = &language.scope_name
-    {
-        return Some((language.id.as_str(), scope.as_str()));
+    if configuration_language(path) == Some("ini") {
+        return Some(("ini", "source.ini"));
     }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "jsx" => Some(("javascriptreact", "source.js.jsx")),
@@ -81,7 +49,7 @@ pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static st
 
 pub(crate) fn language_for(path: &Path) -> &'static str {
     if let Some(language) = configuration_language(path) {
-        return language.parser.as_deref().unwrap_or("text");
+        return if language == "ini" { "text" } else { language };
     }
     let extension = path.extension().and_then(|extension| extension.to_str());
     match extension.map(str::to_ascii_lowercase).as_deref() {
@@ -109,10 +77,91 @@ mod tests {
     };
 
     #[test]
+    fn configuration_files_keep_language_ids_without_packages() {
+        for (file, id) in [
+            ("a.YAML", "yaml"),
+            ("a.yml", "yaml"),
+            ("Cargo.toml", "toml"),
+            ("a.ini", "ini"),
+            ("a.CONF", "ini"),
+        ] {
+            assert_eq!(crate::extension_adapter::language_id(Path::new(file)), id);
+        }
+    }
+
+    #[test]
+    fn disabled_package_does_not_require_an_install() {
+        let root = tempfile::tempdir().unwrap();
+        register(root.path(), &[]).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a signed platform package and a fresh output directory"]
     fn reported_file_types_produce_syntax_styles() {
-        register_perl();
+        let root = std::env::var("DOTDIR_TEST_FRESH_OUTPUT").unwrap();
+        let root = Path::new(&root);
+        std::fs::create_dir(root).unwrap();
+        let pkg = crate::open_vsx::install_from_vsix(
+            Path::new(&std::env::var("DOTDIR_TEST_GRAMMARS").unwrap()),
+            root,
+        )
+        .unwrap();
+        assert!(pkg.requires_enablement);
+        let enabled = [pkg.entry.id()];
+        let available = || {
+            gpui_kit::component::highlighter::LanguageRegistry::singleton()
+                .language("rust")
+                .is_some_and(|c| c.has_grammar())
+        };
+        register(root, &enabled).unwrap();
+        assert!(available());
+        let mut old = SyntaxHighlighter::new("rust");
+        old.update(None, &Rope::from("fn old() {}"), None);
+        register(root, &[]).unwrap();
+        assert!(!available());
+        assert!(!old.tree().unwrap().root_node().has_error());
+        register(root, &enabled).unwrap();
+        assert!(available());
+        for id in [
+            "json",
+            "markdown",
+            "markdown_inline",
+            "js",
+            "ts",
+            "css",
+            "rs",
+            "sh",
+            "perl",
+            "toml",
+            "yml",
+            "py",
+            "c",
+            "go",
+        ] {
+            let mut h = SyntaxHighlighter::new(id);
+            h.update(None, &Rope::from("sample"), None);
+            assert!(h.tree().is_some(), "{id}");
+        }
+        let mut first = SyntaxHighlighter::new("typescript");
+        let mut second = SyntaxHighlighter::new("ts");
+        let type_decl = "type A = string;";
+        let binding = "const b = 3;";
+        assert!(first.update(None, &Rope::from(type_decl), None));
+        assert!(second.update(None, &Rope::from(binding), None));
+        assert_eq!(
+            first.tree().unwrap().root_node().end_byte(),
+            type_decl.len()
+        );
+        assert_eq!(second.tree().unwrap().root_node().end_byte(), binding.len());
+        let mut modified = gpui_kit::component::highlighter::LanguageRegistry::singleton()
+            .language("typescript")
+            .unwrap();
+        modified.highlights = "(".into();
+        assert!(modified.prepare_queries().is_err());
+
         let theme = HighlightTheme::default_dark();
         for (file, language, code) in [
+            ("types.ts", "typescript", "export type Name = string;\n"),
             ("main.c", "c", "int main(void) { return 42; }\n"),
             ("api.h", "c", "int square(int value);\n"),
             (
@@ -151,5 +200,8 @@ mod tests {
                 "{file}"
             );
         }
+        std::fs::write(pkg.root.join("queries/rust/highlights.scm"), "changed").unwrap();
+        assert!(register(root, &enabled).is_err());
+        assert!(!available());
     }
 }

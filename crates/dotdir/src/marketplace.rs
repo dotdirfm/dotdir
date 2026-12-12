@@ -178,24 +178,19 @@ impl DotDir {
                 return reply.error("Extension installation cancelled");
             }
             let _ = this.update_in(cx, |this, _, cx| {
-                if this.market.installing.is_some() {
+                if this.market.operations.busy() {
                     return reply.error("Another extension operation is in progress");
                 }
                 this.refresh_market_installed();
                 if this.market.installed.contains_key(&id) {
                     return reply.send(serde_json::Value::Null);
                 }
-                this.market.install_reply = Some(reply);
-                this.start_extension_install(
-                    InstallSource::OpenVsx(id),
-                    InstallRequest::Marketplace(entry),
-                    cx,
-                );
+                this.install_with_options(false, InstallRequest::Marketplace(entry), Some(reply), cx);
             });
         }).detach();
     }
 
-    fn open_market_query(
+    pub(crate) fn open_market_query(
         &mut self,
         query: &str,
         entry: Option<Entry>,
@@ -360,6 +355,15 @@ impl DotDir {
                     || package.entry.title().to_lowercase().contains(&query)
             })
             .map(|package| package.entry.clone())
+            .chain(
+                crate::bundled::all()
+                    .filter(|m| {
+                        !self.market.updates_only
+                            && m.available
+                            && (m.id().contains(&query) || m.name().to_lowercase().contains(&query))
+                    })
+                    .map(Entry::bundled),
+            )
             .collect()
     }
 
@@ -465,6 +469,22 @@ impl DotDir {
         self.market.detail = None;
         self.market.detail_error = None;
         self.market.details_scroll.set_offset(point(px(0.), px(0.)));
+        if self.market.installed_only
+            && let Some(m) = crate::bundled::find(&entry.id())
+        {
+            self.market.detail_request = None;
+            self.market.features = Some(Ok(open_vsx::ManifestDetails {
+                services: Vec::new(),
+                groups: crate::open_vsx_features::bundled(m),
+                node: None,
+            }));
+            self.market.detail = Some(Detail {
+                release: entry,
+                readme: None,
+            });
+            cx.notify();
+            return;
+        }
         if self.market.installed_only
             && self
                 .market
@@ -609,7 +629,24 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.market.installing.is_some() {
+        if self.market.operations.busy() {
+            return;
+        }
+        if id == crate::extension_adapter::adapter::ID {
+            let message = "Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility.";
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "Remove VS Code Compatibility update?",
+                Some(message),
+                &["Cancel", "Remove Update"],
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                if matches!(answer.await, Ok(1)) {
+                    let _ = this.update(cx, |a, cx| a.uninstall_extension(id, cx));
+                }
+            })
+            .detach();
             return;
         }
         let dependents = open_vsx::dependents(&self.extensions_directory(), &id);
@@ -645,7 +682,7 @@ impl DotDir {
     }
 
     fn uninstall_extension(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.market.installing.is_some() {
+        if self.market.operations.busy() {
             return;
         }
         let enabled = self.settings.vscode.enabled(&id);
@@ -655,18 +692,32 @@ impl DotDir {
                 return;
             }
         }
-        self.market.installing = Some(InstallSource::Uninstall(id.clone(), enabled));
+        let Some(ticket) = self.market.operations.remove(id.clone(), enabled) else {
+            return;
+        };
         let directory = self.extensions_directory();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = open_vsx::uninstall(&directory, &id);
-            let _ = tx.send(Message::Market(Event::Uninstalled(id, result)));
+            let _ = tx.send(Message::Market(Event::Uninstalled(ticket, result)));
         });
         cx.notify();
     }
 
-    fn install_market_entry(&mut self, cx: &mut Context<Self>) {
-        if self.market.installing.is_some() {
+    pub(crate) fn runtime_install_hint(&self) -> String {
+        let source = self
+            .settings
+            .vscode
+            .node_mirror
+            .as_deref()
+            .unwrap_or(crate::node_runtime::OFFICIAL);
+        format!(
+            "Install with runtime reuses installed tools. If needed, it downloads the signed VS Code adapter from the marketplace and Node.js from {source}."
+        )
+    }
+
+    fn install_market_entry(&mut self, runtime: bool, cx: &mut Context<Self>) {
+        if self.market.operations.busy() {
             return;
         }
         let Some(entry) = self
@@ -683,11 +734,7 @@ impl DotDir {
             return;
         }
         self.market.install_error = None;
-        self.start_extension_install(
-            InstallSource::OpenVsx(entry.id()),
-            InstallRequest::Marketplace(entry),
-            cx,
-        );
+        self.install_with_options(runtime, InstallRequest::Marketplace(entry), None, cx);
     }
 
     pub(super) fn poll_extension_package(
@@ -699,7 +746,7 @@ impl DotDir {
         if window.is_window_active() {
             crate::callback::note_active(window_id);
         }
-        if self.market.installing.is_some() || self.has_dialog() {
+        if self.market.operations.busy() || self.has_dialog() {
             return;
         }
         if let Some(path) = crate::callback::take_package(window_id) {
@@ -713,7 +760,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.market.installing.is_some()
+        if self.market.operations.busy()
             || matches!(self.modal, Some(Modal::InstallExtensionPackage(_)))
         {
             return;
@@ -727,8 +774,13 @@ impl DotDir {
         self.show_modal(Modal::InstallExtensionPackage(path), window, cx);
     }
 
-    pub(crate) fn install_opened_package(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.market.installing.is_some() || !self.error_messages.is_empty() {
+    pub(crate) fn install_opened_package(
+        &mut self,
+        runtime: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.market.operations.busy() || !self.error_messages.is_empty() {
             return;
         }
         let Some(Modal::InstallExtensionPackage(path)) = &self.modal else {
@@ -737,18 +789,20 @@ impl DotDir {
         let request = InstallRequest::Vsix(path.clone());
         self.open_marketplace(window, cx);
         self.market.vsix_result = None;
-        self.start_extension_install(InstallSource::Vsix, request, cx);
+        self.install_with_options(runtime, request, None, cx);
     }
 
     pub(crate) fn choose_vsix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.market.installing.is_some() {
+        if self.market.operations.busy() {
             return;
         }
         if let Err(error) = crate::policy::current().check_local() {
             self.report_error("Installation blocked", &error, cx);
             return;
         }
-        self.market.installing = Some(InstallSource::Vsix);
+        let Some(ticket) = self.market.operations.pick() else {
+            return;
+        };
         self.market.vsix_result = None;
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -758,44 +812,45 @@ impl DotDir {
         });
         cx.spawn_in(window, async move |this, cx| {
             let selection = selection.await;
-            let _ = this.update_in(cx, |this, _, cx| match selection {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
-                    let path = paths.remove(0);
-                    this.start_extension_install(
-                        InstallSource::Vsix,
-                        InstallRequest::Vsix(path),
-                        cx,
-                    );
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.market.operations.finish_picker(ticket) {
+                    return;
                 }
-                Ok(Err(error)) => {
-                    this.handle_marketplace(
-                        Event::Installed(InstallSource::Vsix, Err(error), vec![]),
-                        cx,
-                    );
+                match selection {
+                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                        this.confirm_extension_package(paths.remove(0), window, cx);
+                    }
+                    Ok(Err(error)) => {
+                        this.market.vsix_result = Some(Err(format!("{error:#}")));
+                        this.report_error("Could Not Select Extension Package", &error, cx);
+                    }
+                    _ => {}
                 }
-                _ => {
-                    this.market.installing = None;
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
         cx.notify();
     }
 
-    fn start_extension_install(
+    fn install_with_options(
         &mut self,
-        source: InstallSource,
+        runtime: bool,
         request: InstallRequest,
+        reply: Option<crate::extension_window::Reply>,
         cx: &mut Context<Self>,
     ) {
-        self.market.installing = Some(source.clone());
+        let Some(ticket) = self.market.operations.install(&request, reply) else {
+            return;
+        };
+        let settings = runtime.then(|| self.settings.vscode.clone());
         let tx = self.tx.clone();
         let directory = self.extensions_directory();
         std::thread::spawn(move || {
-            let (result, enable) = open_vsx::install_requested(&directory, request);
+            let (result, enable) =
+                open_vsx::install_with_runtime(&directory, request, settings.as_ref());
             let _ = tx.send(Message::Market(Event::Installed(
-                source,
+                ticket,
                 result.map(Box::new),
                 enable,
             )));
@@ -832,9 +887,10 @@ impl DotDir {
                 self.market.feature_request = None;
                 self.market.features = Some(result.map_err(|e| format!("{e:#}")));
             }
-            Event::Uninstalled(id, result) => {
-                let was_enabled = self.market.installing.take()
-                    == Some(InstallSource::Uninstall(id.clone(), true));
+            Event::Uninstalled(ticket, result) => {
+                let Some((id, was_enabled)) = self.market.operations.finish_removal(ticket) else {
+                    return;
+                };
                 match result {
                     Ok(roots) => {
                         let removed = |path: &Path| roots.iter().any(|root| path.starts_with(root));
@@ -852,15 +908,7 @@ impl DotDir {
                         {
                             let shared = self.workspace.updates();
                             let mut s = shared.borrow_mut();
-                            s.cache.available.remove(&id);
-                            s.cache.needs_node.remove(&id);
-                            s.cache.deferred.remove(&id);
-                            s.queue.retain(|j| j.entry.id() != id);
-                            s.ready.retain(|p| p.job.entry.id() != id);
-                            s.prompts.retain(|p| p.job.entry.id() != id);
-                            s.staged.remove(&id);
-                            s.remember = false;
-                            s.revision += 1;
+                            s.forget_uninstalled(&id);
                             if let Err(e) = self.workspace.save_updates(&s.cache) {
                                 s.status = e.to_string();
                             }
@@ -883,14 +931,23 @@ impl DotDir {
                     self.load_market_features(cx);
                 }
             }
-            Event::Installed(source, result, mut enable) => {
-                self.market.installing = None;
+            Event::Installed(ticket, result, mut enable) => {
+                let Some((source, reply)) = self.market.operations.finish_install(ticket) else {
+                    return;
+                };
                 let mut enable_error = None;
-                if enable.iter().any(|id| id == crate::native_package::ID) {
-                    enable.retain(|id| id != crate::native_package::ID);
-                    enable_error =
-                        crate::native_package::set_disabled(&self.extensions_directory(), false)
-                            .err();
+                if !enable.is_empty() {
+                    let dir = self.extensions_directory();
+                    let installed = crate::open_vsx::installed(&dir);
+                    enable.retain(|id| {
+                        if !installed.get(id).is_some_and(|p| p.projected) {
+                            return true;
+                        }
+                        if let Err(e) = crate::native_package::set_disabled(&dir, id, false) {
+                            enable_error = Some(e);
+                        }
+                        false
+                    });
                 }
                 if !enable.is_empty()
                     && let Err(error) = self.workspace.update_settings(|settings| {
@@ -904,7 +961,7 @@ impl DotDir {
                     enable_error = Some(error);
                 }
                 // Reply before a registry reload retires the requesting host.
-                if let Some(reply) = self.market.install_reply.take() {
+                if let Some(reply) = reply {
                     match (&result, &enable_error) {
                         (Err(e), _) | (_, Some(e)) => reply.error(format!("{e:#}")),
                         _ => reply.send(serde_json::Value::Null),
@@ -939,7 +996,6 @@ impl DotDir {
                                 self.market.install_error = Some((id, message.clone()));
                                 self.error(format!("Extension install: {message}"), cx);
                             }
-                            InstallSource::Uninstall(..) => unreachable!(),
                             InstallSource::Vsix => {
                                 self.market.vsix_result = Some(Err(message.clone()));
                                 self.error(format!("Extension package install: {message}"), cx);
@@ -1128,7 +1184,9 @@ impl DotDir {
         for entry in entries {
             let id = entry.id();
             let is_selected = selected.as_ref() == Some(&id);
-            let row_status = if self.market.installing_open_vsx(&id) {
+            let row_status = if self.market.installed_only && crate::bundled::find(&id).is_some() {
+                Some("Bundled")
+            } else if self.market.operations.installing(&id) {
                 Some("Installing…")
             } else if self
                 .workspace
@@ -1206,7 +1264,11 @@ impl DotDir {
             .marketplace
             .is_some();
         let subtitle = if self.market.installed_only {
-            format!("{} installed", self.market.installed.len())
+            format!(
+                "{} installed · {} bundled",
+                self.market.installed.len(),
+                crate::bundled::all().filter(|m| m.available).count()
+            )
         } else if self.market.search_request.is_some() {
             "Searching…".into()
         } else if self.market.query.is_empty() {
@@ -1323,12 +1385,12 @@ impl DotDir {
                             .text_size(px(11.))
                             .child(self.workspace.updates().borrow().status.clone()),
                     )
-                    .when(!self.workspace.updates().borrow().ready.is_empty(), |d| {
+                    .when(self.workspace.updates().borrow().ready.is_some(), |d| {
                         d.child(self.button(
                             "apply-updates",
                             "Apply and Restart Extensions",
                             |a, _, cx| {
-                                a.workspace.updates().borrow_mut().apply_now = true;
+                                a.workspace.updates().borrow_mut().apply_batch();
                                 cx.notify()
                             },
                             cx,
@@ -1487,16 +1549,17 @@ impl DotDir {
         let external = page.clone();
         let local_vsix =
             self.market.installed_only && installed.is_some_and(|package| package.local_vsix);
-        let mut actions =
-            self.market_install_controls(release, installed, cx)
-                .when(!local_vsix, |actions| {
-                    actions.child(self.button(
-                        "open-vsx-page",
-                        "Registry page ↗",
-                        move |_, _, cx| cx.open_url(&external),
-                        cx,
-                    ))
-                });
+        let mut actions = self.market_install_controls(release, installed, cx).when(
+            !local_vsix && crate::bundled::find(&id).is_none(),
+            |actions| {
+                actions.child(self.button(
+                    "open-vsx-page",
+                    "Registry page ↗",
+                    move |_, _, cx| cx.open_url(&external),
+                    cx,
+                ))
+            },
+        );
         if let Some(package) = installed {
             if package.color_theme {
                 let root = package.root.clone();
@@ -1701,8 +1764,10 @@ impl DotDir {
     fn render_market_features(&self, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let pane = div().flex().flex_1().min_h_0().min_w_0();
-        let groups = match self.market.features.as_ref() {
-            Some(Ok(details)) if !details.groups.is_empty() => &details.groups,
+        let details = match self.market.features.as_ref() {
+            Some(Ok(details)) if !details.groups.is_empty() || !details.services.is_empty() => {
+                details
+            }
             Some(Ok(_)) => {
                 return pane
                     .p(px(16.))
@@ -1739,8 +1804,15 @@ impl DotDir {
                     .into_any_element();
             }
         };
+        let availability = self.service_availability(&details.services);
+        let service_title = String::from("Service availability");
+        let groups = (!availability.is_empty())
+            .then_some((&service_title, &availability))
+            .into_iter()
+            .chain(details.groups.iter())
+            .collect::<Vec<_>>();
         let index = self.market.feature_group.min(groups.len() - 1);
-        let (name, rows) = groups.iter().nth(index).unwrap();
+        let (name, rows) = groups[index];
         let mut nav = div()
             .id("feature-groups")
             .overflow_y_scroll()
@@ -1751,7 +1823,7 @@ impl DotDir {
             .border_r_1()
             .border_color(p.inactive_outline())
             .p(px(6.));
-        for (i, (name, rows)) in groups.iter().enumerate() {
+        for (i, (name, rows)) in groups.into_iter().enumerate() {
             let unsupported = rows.iter().all(|r| r.support == Support::Unsupported);
             nav = nav.child(
                 div()
@@ -1831,10 +1903,12 @@ impl DotDir {
                             .gap(px(8.))
                             .child(row.label.clone())
                             .when(row.support != Support::Supported, |s| {
-                                let (label, color) = if row.support == Support::Unsupported {
-                                    ("Unsupported", p.error)
-                                } else {
-                                    ("Partial support", p.accent)
+                                let (label, color) = match row.support {
+                                    Support::Unsupported => ("Unsupported", p.error),
+                                    Support::Blocked => ("Blocked", p.error),
+                                    Support::Available => ("Available", p.accent),
+                                    Support::Declared => ("Declared", p.muted),
+                                    _ => ("Partial support", p.accent),
                                 };
                                 s.child(
                                     div()
@@ -1881,11 +1955,34 @@ impl DotDir {
             .items_center()
             .gap(px(6.))
             .text_size(px(12.));
+        if crate::bundled::find(&id).is_some() {
+            return actions.child(
+                text("Bundled with DotDir · Updated with the application").text_color(p.muted),
+            );
+        }
         let approvals = crate::policy::current();
+        if self.vscode_extensions.iter().any(|e| e.id == id) {
+            let adapter = crate::extension_adapter::adapter::ID;
+            let label = if self.config_catalog.vscode_adapter.is_some() {
+                "VS Code Compatibility · Installed"
+            } else {
+                "VS Code Compatibility · Setup required"
+            };
+            actions = actions.child(self.button(
+                "manage-vscode-adapter",
+                label,
+                move |app, window, cx| {
+                    let entry = app.market.installed.get(adapter).map(|p| p.entry.clone());
+                    app.open_market_query(adapter, entry, window, cx);
+                },
+                cx,
+            ));
+        }
         if let Some(deps) = self.config_catalog.native_requirements.get(&id) {
             for (name, range) in deps {
                 let key = name.clone();
-                let installed = self.market.installed.contains_key(name);
+                let installed = self.market.installed.contains_key(name)
+                    || crate::bundled::find(name).is_some_and(|m| m.available);
                 actions = actions.child(self.button(
                     SharedString::from(format!("dependency-{name}")),
                     format!(
@@ -1900,7 +1997,9 @@ impl DotDir {
                             .map_or(key.as_str(), |(_, name)| name)
                             .to_owned();
                         a.marketplace_tab(installed, w, cx);
-                        if let Some(pkg) = a.market.installed.get(&key) {
+                        if let Some(m) = crate::bundled::find(&key).filter(|m| m.available) {
+                            a.select_market_entry(Entry::bundled(m), cx);
+                        } else if let Some(pkg) = a.market.installed.get(&key) {
                             a.select_market_entry(pkg.entry.clone(), cx);
                         }
                     },
@@ -1934,6 +2033,10 @@ impl DotDir {
                 Some(
                     "Package verification failed. Check the approved version and SHA-256, then uninstall and reinstall the approved package.",
                 )
+            } else if package.incompatible {
+                Some(
+                    "This version uses an incompatible provider. Update the extension to activate it.",
+                )
             } else if let Some(extension) = self.vscode_extensions.iter().find(|e| e.id == id) {
                 if !self.settings.vscode.enabled(&id) {
                     Some("Disabled in this profile. Choose Enable to activate it.")
@@ -1951,7 +2054,7 @@ impl DotDir {
                 actions = actions.child(div().w_full().text_color(p.muted).child(message));
             }
         }
-        if self.market.installing_open_vsx(&id) {
+        if self.market.operations.installing(&id) {
             return actions.child(text("Installing…").text_color(p.accent));
         }
         if let Some(current) = installed {
@@ -1975,8 +2078,8 @@ impl DotDir {
             if let Some(e) = state.cache.available.get(&id).or_else(|| {
                 (release.installable()
                     && release.pre_release == current.entry.pre_release
-                    && crate::vscode::version_key(&release.version)
-                        > crate::vscode::version_key(&current.entry.version))
+                    && crate::extension_adapter::version_key(&release.version)
+                        > crate::extension_adapter::version_key(&current.entry.version))
                 .then_some(release)
             }) {
                 let e = e.clone();
@@ -2068,23 +2171,37 @@ impl DotDir {
             actions = actions.child(div().text_color(p.error).child(reason.to_string()));
         } else if self.market.detail.is_some()
             && release.installable()
-            && self.market.installing.is_none()
+            && !self.market.operations.busy()
         {
             actions = actions.child(self.primary_button(
                 "open-vsx-install",
                 "Install",
-                |a, _, cx| a.install_market_entry(cx),
+                |a, _, cx| a.install_market_entry(false, cx),
                 cx,
             ));
+            if !id.starts_with("dotdirfm.") {
+                actions = actions
+                    .child(self.button(
+                        "install-runtime",
+                        "Install with runtime",
+                        |a, _, cx| a.install_market_entry(true, cx),
+                        cx,
+                    ))
+                    .child(text(self.runtime_install_hint()).text_color(p.muted));
+            } else if id == crate::extension_adapter::adapter::ID {
+                actions = actions.child(
+                    text("This signed update runs VS Code extensions with your user permissions.")
+                        .text_color(p.muted),
+                );
+            }
         } else if self.market.detail.is_some() && !release.installable() {
             actions = actions.child(text("Unavailable for this platform").text_color(p.muted));
         }
-        if matches!(&self.market.installing, Some(InstallSource::Uninstall(current, _)) if current == &id)
-        {
+        if self.market.operations.removing(&id) {
             return actions.child(text("Uninstalling…").text_color(p.muted));
         }
         if let Some(current) = installed {
-            if self.market.installing.is_none() {
+            if !self.market.operations.busy() {
                 let package_id = id.clone();
                 actions = actions.child(self.button(
                     "open-vsx-uninstall",
@@ -2095,13 +2212,16 @@ impl DotDir {
                     cx,
                 ));
             }
-            if id == crate::native_package::ID {
-                let disabled = crate::native_package::disabled(&self.extensions_directory());
+            if current.projected {
+                let service = id.clone();
+                let disabled =
+                    crate::native_package::disabled(&self.extensions_directory(), &service);
                 actions = actions.child(self.button(
                     "toggle-native",
                     if disabled { "Enable" } else { "Disable" },
                     move |a, _, cx| match crate::native_package::set_disabled(
                         &a.extensions_directory(),
+                        &service,
                         !disabled,
                     ) {
                         Ok(()) => a.reload_shared_extensions(cx),
@@ -2112,22 +2232,11 @@ impl DotDir {
             }
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
-            if self
-                .vscode_extensions
-                .iter()
-                .any(|extension| extension.id.eq_ignore_ascii_case(&id))
-                || self.config_catalog.viewers.values().any(|v| v.0 == id)
-                || self
-                    .config_catalog
-                    .projections
-                    .get(&id)
-                    .is_some_and(|(_, rules)| {
-                        rules.as_array().is_some_and(|rs| {
-                            rs.iter()
-                                .any(|r| r["script"].is_string() || r["native"] == true)
-                        })
-                    })
-            {
+            if id == crate::extension_adapter::adapter::ID {
+                actions =
+                    actions.child(text("Keep this adapter enabled to run VS Code extensions."));
+            }
+            if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {
                     "Disable"
                 } else {

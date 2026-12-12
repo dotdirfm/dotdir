@@ -171,9 +171,9 @@ impl Toast {
 mod tests {
     use super::{Severity, Toast};
     use crate::{
+        extension_adapter,
         extension_logs::ExtensionLogs,
         lsp::{LanguageServers, Notice},
-        vscode,
     };
     use anyhow::{Result, bail};
     use gpui_kit::component::input::Rope;
@@ -265,6 +265,7 @@ mod tests {
         use crate::{app::extension_documents::Request, extension_window::Event};
         use serde_json::json;
         let Event::Document {
+            owner: _,
             id,
             request:
                 Request::PickPaths {
@@ -306,7 +307,7 @@ mod tests {
         fs::write(extension.join("main.cjs"), source)?;
         let path = root.join("source.ts");
         fs::write(&path, "")?;
-        let settings = vscode::Settings {
+        let settings = extension_adapter::Settings {
             enabled: vec!["fixture.messages".into()],
             ..Default::default()
         };
@@ -320,7 +321,7 @@ mod tests {
                 "name":"messages","publisher":"fixture","version":"1.0.0","main":"main.cjs",
                 "activationEvents":events,"contributes":{"commands":[{"command":"fixture.messages","title":"Messages"}]}
             }).to_string())?;
-            let extensions = vscode::discover(&root, &settings);
+            let extensions = extension_adapter::discover(&root, &settings);
             let ext = &extensions[0];
             let text = Rope::from("");
             let mut answers = Answers {
@@ -362,7 +363,7 @@ mod tests {
                 }
             } else {
                 let (tx, rx) = mpsc::channel();
-                let mut host = vscode::Host::new(
+                let mut host = extension_adapter::Host::new(
                     root.join("cache"),
                     root.join("state.sqlite3"),
                     ExtensionLogs::default(),
@@ -371,7 +372,7 @@ mod tests {
                     },
                 );
                 host.set_workspace(Some(root.to_owned()), true, &settings)?;
-                let editor = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
+                let editor = extension_adapter::editor_snapshot(&path, 1, &text, 0..0, false);
                 host.run(
                     &settings,
                     &extensions,
@@ -383,19 +384,19 @@ mod tests {
                     let event =
                         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
                     match event.reply? {
-                        vscode::Reply::Window { event } => {
+                        extension_adapter::Reply::Window { event } => {
                             answer_picker(host.window_peer().unwrap(), event, &root)
                         }
-                        vscode::Reply::Prompt { request } => {
+                        extension_adapter::Reply::Prompt { request } => {
                             if let Some(update) = host.prompt(request) {
                                 crate::prompts::tests::answer(update)
                             }
                         }
-                        vscode::Reply::ShowMessage { request } => {
+                        extension_adapter::Reply::ShowMessage { request } => {
                             answers.answer(host.notification(request).unwrap())?
                         }
-                        vscode::Reply::Done { error: None, .. } => break,
-                        vscode::Reply::Done {
+                        extension_adapter::Reply::Done { error: None, .. } => break,
+                        extension_adapter::Reply::Done {
                             error: Some(error), ..
                         } => return Err(error.into()),
                         _ => {}

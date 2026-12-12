@@ -30,7 +30,7 @@ tomorrow, or copy the whole set to another folder.
 **Work across machines.** Put a local folder beside an S3 bucket, FTP server,
 WebDAV location, or SMB share. Use the same copy and move commands on both sides.
 
-**Ship from here.** Review Git changes, stage individual hunks, and commit.
+**Ship from here.** Install Git from the .dir marketplace in F11 to review changes, stage individual hunks, and commit.
 Open the integrated terminal for everything else.
 
 ## Already know the keys?

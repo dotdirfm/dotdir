@@ -21,8 +21,51 @@ pub struct FormatInfo {
     pub name: &'static str,
     pub version: &'static str,
     /// Filename suffixes without their leading dot, such as "zip" or "tar.gz".
-    pub suffixes: &'static [&'static str],
+    pub suffixes: Cow<'static, [&'static str]>,
     pub writable: bool,
+}
+
+impl FormatInfo {
+    /// Borrow strings directly from the embedded declaration. The session key
+    /// remains independent of the package ID for saved archive locations.
+    pub fn from_manifest(raw: &'static str) -> Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct Manifest<'a> {
+            name: &'a str,
+            version: &'a str,
+            #[serde(borrow)]
+            contributes: Groups<'a>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Groups<'a> {
+            #[serde(rename = "archiveFormat", borrow)]
+            format: Format<'a>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Format<'a> {
+            #[serde(rename = "sessionId")]
+            id: &'a str,
+            suffixes: Vec<&'a str>,
+            writable: bool,
+        }
+        let m: Manifest<'static> = serde_saphyr::from_str(raw)?;
+        let f = m.contributes.format;
+        ensure!(
+            !f.id.is_empty()
+                && !f.suffixes.is_empty()
+                && f.suffixes
+                    .iter()
+                    .all(|s| !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\'])),
+            "Invalid archive format"
+        );
+        Ok(Self {
+            id: f.id,
+            name: m.name,
+            version: m.version,
+            suffixes: Cow::Owned(f.suffixes),
+            writable: f.writable,
+        })
+    }
 }
 
 pub trait ArchiveFormat: Debug + Send + Sync {
@@ -47,12 +90,14 @@ pub trait ArchiveFormat: Debug + Send + Sync {
     }
 }
 
+#[derive(Debug)]
 pub struct Creation {
     pub name: &'static str,
     pub suffix: &'static str,
     pub fields: &'static [OptionField],
 }
 
+#[derive(Debug)]
 pub struct OptionField {
     pub id: &'static str,
     pub label: &'static str,
@@ -60,12 +105,14 @@ pub struct OptionField {
     pub kind: OptionKind,
 }
 
+#[derive(Debug)]
 pub enum OptionKind {
     Choice(&'static [Choice]),
     Text,
     Secret,
 }
 
+#[derive(Debug)]
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
@@ -211,6 +258,8 @@ pub trait ArchiveReader: Debug + Send + Sync {
     }
 }
 
+pub mod worker;
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// Relative UTF-8 entry name with forward slashes. The host validates it
     /// before exposing it or using it as an extraction path.
@@ -401,3 +450,6 @@ impl Seek for VirtualFile {
         Ok(self.position)
     }
 }
+
+mod creation;
+pub use creation::CreationSpec;

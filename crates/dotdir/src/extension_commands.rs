@@ -10,6 +10,8 @@ use std::{
 pub(crate) struct Catalog {
     #[serde(default)]
     pub extensions: BTreeSet<String>,
+    #[serde(default, rename = "fileListeners")]
+    pub files: HashMap<String, crate::lsp::command_files::Interest>,
     commands: BTreeSet<String>,
     documents: BTreeSet<String>,
     root: Option<PathBuf>,
@@ -17,6 +19,10 @@ pub(crate) struct Catalog {
     trusted: bool,
 }
 impl Catalog {
+    pub fn authorized_by(&self, endpoint: &super::extension_window::Endpoint) -> bool {
+        endpoint.allows_catalog(self.language, self.trusted, &self.extensions)
+    }
+
     pub fn history_matches(&self, path: &std::path::Path, trusted: bool) -> bool {
         self.trusted == trusted
             && self
@@ -269,6 +275,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
     fn catalog(root: Option<&str>, commands: &[&str]) -> Catalog {
         Catalog {
+            files: Default::default(),
             extensions: Default::default(),
             commands: commands.iter().map(|s| s.to_string()).collect(),
             documents: Default::default(),

@@ -1,0 +1,8 @@
+[package]
+name = "dotdir-iso"
+version = "1.0.2"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dotdir-archive-api = { path = "../../../crates/dotdir-archive-api" }

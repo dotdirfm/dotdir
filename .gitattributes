@@ -1,0 +1,2 @@
+# The signed adapter must be byte-identical across target checkouts.
+extensions/marketplace/vscode-adapter/extension.yaml text eol=lf

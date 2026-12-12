@@ -42,8 +42,8 @@ impl Hint {
             _ => None,
         }
     }
-    pub fn image(&self) -> Option<gpui_kit::ImageFormat> {
-        crate::media::image_extension(self.extension)
+    pub fn image(&self) -> Option<dotdir_image_viewer::StillFormat> {
+        dotdir_image_viewer::image_extension(self.extension)
     }
 }
 fn signature(b: &[u8]) -> Option<(&'static str, &'static str)> {
@@ -323,7 +323,7 @@ pub fn user_language(path: &Path, associations: &Value) -> Option<String> {
 
 use crate::{
     archive::Location,
-    archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    archive_formats::ARCHIVE_FORMATS,
     hex_file::{HexFile, OpenedFile},
     media::image_format,
     viewer_presentation::Presentation as ViewerPresentation,
@@ -333,6 +333,7 @@ impl Hint {
         &self,
         path: &Location,
         file: &HexFile,
+        sample: &[u8],
         mode: ViewerPresentation,
         media: bool,
     ) -> anyhow::Result<Option<OpenedFile>> {
@@ -367,6 +368,26 @@ impl Hint {
                     || actual.is_some()
                     || self.mime.starts_with("video/"))
             {
+                if let Some(format) = actual
+                    && matches!(path, Location::Provider(_))
+                {
+                    anyhow::ensure!(
+                        len <= crate::archive::PREVIEW_LIMIT,
+                        "Image exceeds the preview limit"
+                    );
+                    let bytes = if sample.len() as u64 == len {
+                        sample.to_vec()
+                    } else {
+                        let mut bytes = sample.to_vec();
+                        bytes.extend(
+                            file.source
+                                .read(sample.len() as u64, len - sample.len() as u64)?,
+                        );
+                        anyhow::ensure!(bytes.len() as u64 == len, "Incomplete image read");
+                        bytes
+                    };
+                    return Ok(Some(OpenedFile::Media(format, bytes)));
+                }
                 return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Media)));
             }
             if let Some(format) =
@@ -376,7 +397,7 @@ impl Hint {
                     len <= crate::archive::PREVIEW_LIMIT,
                     "Image exceeds the preview limit"
                 );
-                return Ok(Some(OpenedFile::Image(format, file.source.read(0, len)?)));
+                return Ok(Some(OpenedFile::Media(format, file.source.read(0, len)?)));
             }
         }
         Ok(None)
@@ -421,17 +442,46 @@ mod tests {
  "languages":[{"id":"demo","firstLine":"^#!demo$","mimetypes":["text/xml"]},{"id":"invalid","firstLine":"["}],
  "dotdirViewer":{"label":"Example","firstLine":"^DEMO","mimetypes":["application/pdf"]}}});
         std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
-        let settings = crate::vscode::Settings {
+        let settings = crate::extension_adapter::Settings {
             enabled: vec!["test.example".into()],
             ..Default::default()
         };
-        let (ext, c) = crate::vscode::discover_with_catalog(dir.path(), &settings);
+        let (ext, c) = crate::extension_adapter::discover_with_catalog(dir.path(), &settings);
         let path = Path::new("unknown");
         for text in ["\u{feff}#!demo\r\nbody", "<doc/>"] {
             let id = c.associations.language(path, text).unwrap();
             assert_eq!(id, "demo");
-            assert!(ext[0].match_id(&id).is_some());
+            assert!(ext[0].match_id(&id, &Default::default()).is_some());
         }
+        assert!(
+            c.hint(path, b"DEMO", true, &settings.enabled)
+                .viewer
+                .is_none()
+        );
+        let mut viewer = crate::native_package::inventory_fixture(include_str!(
+            "../../../extensions/marketplace/pdf/extension.yaml"
+        ))
+        .unwrap();
+        viewer["contributes"]["dotdirViewer"]["firstLine"] = json!("^DEMO");
+        let settings = crate::extension_adapter::Settings {
+            enabled: vec!["dotdirfm.pdf".into()],
+            ..Default::default()
+        };
+        let approved = [(
+            String::from("dotdirfm.pdf"),
+            (
+                crate::extension_inventory::version_key("1.0.0"),
+                root,
+                viewer,
+            ),
+        )]
+        .into();
+        let (_, c, _, _) = crate::extension_adapter::discover_inventory(
+            dir.path(),
+            &settings,
+            (approved, Default::default()),
+            &crate::policy::current(),
+        );
         for data in [b"%PDF-1.7\n".as_slice(), b"DEMO\nbody"] {
             assert!(c.hint(path, data, true, &[]).viewer.is_none());
             assert_eq!(
@@ -439,7 +489,7 @@ mod tests {
                     .viewer
                     .unwrap()
                     .2,
-                "Example"
+                "PDF"
             );
         }
     }
@@ -475,5 +525,57 @@ mod tests {
             .as_deref(),
             Some("json")
         );
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+    use crate::{
+        archive::VirtualFile,
+        filesystems::ProviderPath,
+        hex_file::{ByteSource, HexFile},
+    };
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    struct Unreadable;
+
+    impl Read for Unreadable {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("the detection sample should be reused")
+        }
+    }
+
+    impl Seek for Unreadable {
+        fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+            panic!("the detection sample should be reused")
+        }
+    }
+
+    #[test]
+    fn complete_remote_image_samples_are_not_read_again() {
+        let bytes = vec![b'\x89', b'P', b'N', b'G', 0, 0, 0, 0];
+        let file = HexFile {
+            source: ByteSource::Virtual(VirtualFile::streaming(Unreadable, bytes.len() as u64)),
+            stamp: None,
+        };
+        let path = Location::Provider(
+            ProviderPath::parse("ftp://server/image.png")
+                .unwrap()
+                .unwrap(),
+        );
+        let hint = Hint {
+            mime: "image/png",
+            extension: "png",
+            viewer: None,
+        };
+        let opened = hint
+            .open(&path, &file, &bytes, ViewerPresentation::Auto, true)
+            .unwrap()
+            .unwrap();
+        let OpenedFile::Media(_, media) = opened else {
+            panic!("expected the media viewer");
+        };
+        assert_eq!(media, bytes);
     }
 }

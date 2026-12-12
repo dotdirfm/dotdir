@@ -1,33 +1,9 @@
 //! HTTPS downloads for the extension registry, Node distributions and README media.
-use anyhow::{Context, Result, ensure};
-use reqwest::{Client, Response, StatusCode};
-use std::{io::Write, sync::OnceLock, time::Duration};
+use anyhow::{Result, ensure};
+use reqwest::{Response, StatusCode};
+use std::{io::Write, time::Duration};
 
-// Existing callers run on synchronous background workers. Keep the reactor alive
-// between requests so pooled connections and DNS tasks can continue to run.
-pub fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    static RUNTIME: OnceLock<std::io::Result<tokio::runtime::Runtime>> = OnceLock::new();
-    let runtime = RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("dotdir-downloads")
-            .enable_all()
-            .build()
-    });
-    runtime
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("Starting downloads: {e}"))?
-        .block_on(future)
-}
-
-pub fn client() -> reqwest::ClientBuilder {
-    // Match the remote extension even when it is disabled or has not started yet.
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
-    Client::builder().https_only(true).referer(false)
-}
-
+pub use dotdir_http::{client, copy, run};
 async fn response(
     url: &str,
     allowed: impl Fn() -> Result<()> + Send + Sync + 'static,
@@ -47,26 +23,6 @@ async fn response(
         }))
         .build()?;
     Ok(client.get(url).send().await?)
-}
-
-pub async fn copy(mut response: Response, limit: u64, mut output: impl Write) -> Result<()> {
-    let response_status = response.status();
-    ensure!(
-        response_status.is_success(),
-        "Download failed ({response_status})"
-    );
-    ensure!(
-        response.content_length().is_none_or(|n| n <= limit),
-        "Download exceeds the size limit"
-    );
-    let mut remaining = limit;
-    while let Some(chunk) = response.chunk().await? {
-        remaining = remaining
-            .checked_sub(chunk.len() as u64)
-            .context("Download exceeds the size limit")?;
-        output.write_all(&chunk)?;
-    }
-    Ok(())
 }
 
 pub fn download(

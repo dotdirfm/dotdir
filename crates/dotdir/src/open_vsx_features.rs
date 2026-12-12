@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Support {
+    Declared,
+    Available,
+    Blocked,
     Supported,
     Partial,
     Unsupported,
@@ -19,9 +22,67 @@ pub(crate) struct Feature {
     pub markdown: bool,
 }
 
+use dotdir_extension_api::{access::Permission, providers::Capability};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuestService {
+    Native(Capability),
+    Access(Permission),
+    QuickJs,
+    VsCode,
+    Adapter,
+    Browser,
+    Unknown,
+}
+pub(crate) fn services(manifest: &Value) -> Vec<(String, GuestService)> {
+    use GuestService::*;
+    let mut list = Vec::new();
+    if let Some(native) = manifest.get("dotdirNative") {
+        if let Ok(roles) =
+            dotdir_extension_api::providers::Providers::parse(native, &manifest["contributes"])
+        {
+            for role in roles.iter() {
+                list.push((format!("{role:?} · {:?}", role.execution()), Native(role)))
+            }
+        } else {
+            list.push(("Invalid native declaration".into(), Unknown))
+        }
+    }
+    for (field, label, service) in [
+        ("dotdirQuickJs", "QuickJS", QuickJs),
+        ("dotdirAdapter", "Extension adapter", Adapter),
+        ("main", "VS Code · Node", VsCode),
+    ] {
+        if manifest.get(field).is_some_and(|v| !v.is_null()) {
+            list.push((label.into(), service))
+        }
+    }
+    if manifest["browser"].is_string() && !manifest["main"].is_string() {
+        list.push(("VS Code · Browser".into(), Browser))
+    }
+    for p in manifest["dotdirPermissions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = p.as_str() {
+            list.push((
+                words(name),
+                serde_json::from_value(p.clone())
+                    .map(Access)
+                    .unwrap_or(Unknown),
+            ));
+        }
+    }
+    list
+}
+
 pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
 
 fn words(key: &str) -> String {
+    if key == "treeSitterGrammars" {
+        return "Tree-sitter Grammars".into();
+    }
     let mut result = String::new();
     for c in key.chars() {
         if result.is_empty() {
@@ -53,7 +114,14 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "dotdirShellPrompts"
+        "guestCommands"
+        | "processPanel"
+        | "remoteProtocols"
+        | "languageServices"
+        | "dotdirShellPrompts"
+        | "adapterApis"
+        | "dotdirSourceControl"
+        | "archiveFormat"
         | "dotdirViewer"
         | "dotdirVirtualDocuments"
         | "configurationDefaults"
@@ -62,7 +130,10 @@ fn support(key: &str, section: &str) -> Support {
         | "semanticTokenScopes"
         | "themes"
         | "iconThemes"
+        | "languageService"
+        | "fileRecommendations"
         | "jsonValidation"
+        | "treeSitterGrammars"
         | "grammars"
         | "commands"
         | "extensionDependencies" => Supported,
@@ -118,11 +189,84 @@ fn describe(item: &Value) -> (String, String) {
     )
 }
 
+pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
+    let mut groups = Features::new();
+    for (key, value) in &m.contributions {
+        if key == "configuration" {
+            groups.extend(features(&serde_json::json!({"name":m.id(),"displayName":m.name(),"contributes":{"configuration":value}})));
+            continue;
+        }
+        let mut add = |label: String, detail: String| {
+            groups.entry(words(key)).or_default().push(Feature {
+                section: String::new(),
+                label,
+                detail,
+                support: Support::Supported,
+                setting_id: None,
+                markdown: false,
+            })
+        };
+        let list = |key: &str| {
+            value[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match key.as_str() {
+            "archiveFormat" => add(
+                if value["writable"] == true {
+                    "Read and write"
+                } else if value["creation"].is_object() {
+                    "Read and create"
+                } else {
+                    "Read only"
+                }
+                .into(),
+                list("suffixes"),
+            ),
+            "remoteProtocols" => {
+                for (scheme, protocol) in value.as_object().into_iter().flatten() {
+                    add(
+                        protocol["label"].as_str().unwrap_or(scheme).into(),
+                        scheme.clone(),
+                    )
+                }
+            }
+            "mediaViewer" => {
+                add("Images".into(), list("images"));
+                add("Videos".into(), list("videos"));
+                if cfg!(any(windows, target_os = "linux")) {
+                    add("Additional mpv formats".into(), list("mpvVideos"));
+                }
+            }
+            "processPanel" => {
+                for col in value["columns"].as_array().into_iter().flatten() {
+                    add(col[0].as_str().unwrap_or_default().into(), "Column".into())
+                }
+            }
+            "languageService" => {
+                for (suffix, lang) in value["extensions"].as_object().into_iter().flatten() {
+                    add(
+                        format!("*.{suffix}"),
+                        lang.as_str().unwrap_or_default().into(),
+                    )
+                }
+            }
+            _ => {}
+        }
+    }
+    groups
+}
+
 pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
-            "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
+            "guestCommands" | "processPanel" | "remoteProtocols" | "languageServices"
+            | "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
             "themes" => ("Themes".into(), "Color Themes".into()),
             "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
             "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),
@@ -167,7 +311,21 @@ pub(crate) fn features(manifest: &Value) -> Features {
             });
         };
         for item in items(value) {
-            if key == "semanticTokenScopes"
+            if key == "fileRecommendations" {
+                for field_name in ["extensions", "filenames", "mimetypes"] {
+                    for pattern in items(&item[field_name])
+                        .into_iter()
+                        .filter_map(Value::as_str)
+                    {
+                        add(
+                            &words(field_name),
+                            pattern.into(),
+                            field(item, "kind").unwrap_or_default().into(),
+                            support(key, ""),
+                        );
+                    }
+                }
+            } else if key == "semanticTokenScopes"
                 && let Some(scopes) = item["scopes"].as_object()
             {
                 for (selector, values) in scopes {
@@ -216,6 +374,25 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 }
             } else {
                 let (mut label, mut detail) = describe(item);
+                if key == "dotdirSourceControl" {
+                    label = field(item, "label").unwrap_or("Source control").to_owned();
+                    detail = field(item, "marker").unwrap_or_default().to_owned();
+                }
+                if key == "archiveFormat" {
+                    label = if item["writable"] == true {
+                        "Read and write"
+                    } else if item["creation"].is_object() {
+                        "Read and create"
+                    } else {
+                        "Read-only archive"
+                    }
+                    .into();
+                    detail = items(&item["suffixes"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                }
                 if key == "jsonValidation" {
                     label = items(&item["fileMatch"])
                         .iter()
@@ -236,7 +413,25 @@ pub(crate) fn features(manifest: &Value) -> Features {
                         .collect::<Vec<_>>()
                         .join(" · ");
                 }
-                let status = support(key, &label);
+                let status = if key == "languages"
+                    && field(item, "id").is_some()
+                    && item.as_object().is_some_and(|fields| {
+                        fields.keys().all(|k| {
+                            matches!(
+                                k.as_str(),
+                                "id" | "extensions"
+                                    | "aliases"
+                                    | "filenames"
+                                    | "filenamePatterns"
+                                    | "firstLine"
+                                    | "mimetypes"
+                            )
+                        })
+                    }) {
+                    Support::Supported
+                } else {
+                    support(key, &label)
+                };
                 add(&default_section, label, detail, status);
             }
         }
@@ -258,7 +453,7 @@ pub(crate) fn features(manifest: &Value) -> Features {
         }
     }
     if let Some(required) = manifest["engines"]["vscode"].as_str() {
-        let target = crate::vscode::API_VERSION;
+        let target = crate::extension_adapter::API_VERSION;
         let version = node_semver::Version::parse(target).expect("valid bundled API version");
         let (support, detail) = match node_semver::Range::parse(required) {
             Ok(range) if version.satisfies(&range) => (
@@ -300,6 +495,27 @@ pub(crate) fn features(manifest: &Value) -> Features {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grammar_badges_follow_declared_language_features() {
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/tree-sitter/extension.yaml"
+        ))
+        .unwrap();
+        let catalog = features(&manifest);
+        for section in ["Languages", "Tree-sitter Grammars"] {
+            assert_eq!(catalog[section].len(), 14);
+            assert!(
+                catalog[section]
+                    .iter()
+                    .all(|row| row.support == Support::Supported)
+            );
+        }
+        let unknown = features(
+            &serde_json::json!({"contributes":{"languages":[{"id":"demo","unknown":true}]}}),
+        );
+        assert_eq!(unknown["Languages"][0].support, Support::Partial);
+    }
+
     #[test]
     fn engine_requirements_warn_without_blocking() {
         for (range, status) in [

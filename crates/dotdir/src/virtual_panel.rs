@@ -44,7 +44,7 @@ struct Filter {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
-    Process(dotdir_processes::Identity),
+    Process(dotdir_provider_api::processes::Identity),
     File(Location),
     Guest(String),
 }
@@ -107,7 +107,7 @@ impl Render for Resize {
 #[derive(Clone)]
 pub(crate) struct Listing {
     pub tree: bool,
-    pub parents: std::collections::HashMap<dotdir_processes::Identity, u32>,
+    pub parents: std::collections::HashMap<dotdir_provider_api::processes::Identity, u32>,
     pub depths: Vec<usize>,
     pub collection_id: Option<i64>,
     filter: Filter,
@@ -411,6 +411,13 @@ impl Listing {
     }
     fn visible(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.columns.len()).filter(|i| !self.layout.hidden.contains(i))
+    }
+    pub(crate) fn apply_process_columns(&mut self, layout: &crate::native_package::ProcessLayout) {
+        if self.columns != layout.columns {
+            self.columns = layout.columns.clone();
+            self.layout = Default::default();
+            self.hide_columns(layout.visible..self.columns.len());
+        }
     }
     pub(crate) fn hide_columns(&mut self, indices: impl Iterator<Item = usize>) {
         self.layout.hidden.extend(indices)

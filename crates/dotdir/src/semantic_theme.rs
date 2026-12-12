@@ -105,6 +105,19 @@ impl ThemeRules {
                 .map(|(key, v)| (Selector::new(key), v.clone())),
         );
     }
+
+    pub fn extend_colors(
+        &mut self,
+        enabled: Option<bool>,
+        colors: impl IntoIterator<Item = (String, Value)>,
+    ) {
+        self.enabled = enabled.or(self.enabled);
+        self.colors.extend(
+            colors
+                .into_iter()
+                .map(|(key, value)| (Selector::new(&key), value)),
+        );
+    }
 }
 
 impl gpui_kit::Global for ThemeRules {}
@@ -313,6 +326,36 @@ mod tests {
             "semanticTokenModifiers":[{"id":"public"},{"id":"private"}],
             "semanticTokenScopes":[{"language":"java","scopes":{"annotationMember":["entity.name.annotationMember.java","constant.other.key.java"]}}]
         }));
+    }
+
+    #[test]
+    fn yaml_property_keeps_the_string_key_color() {
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/yaml/extension.yaml"
+        ))
+        .unwrap();
+        let mut contributions = Contributions::default();
+        contributions.register(&manifest["contributes"]);
+        let textmate = irosashi::Theme::parse(include_bytes!("../assets/midnight.json")).unwrap();
+        let resolver = Resolver {
+            contributions: contributions.into(),
+            rules: ThemeRules::default(),
+            textmate: Some(textmate.into()),
+            editor: HighlightTheme::default_dark(),
+        };
+        let property = resolver.resolve("property", &[], "yaml").unwrap();
+        assert_eq!(property.color, parse_color("#92e4bf"));
+
+        let mut builtin = Contributions::default();
+        builtin.register(&manifest["contributes"]);
+        let resolver = Resolver {
+            contributions: builtin.into(),
+            rules: ThemeRules::default(),
+            textmate: None,
+            editor: HighlightTheme::default_dark(),
+        };
+        let property = resolver.resolve("property", &[], "yaml").unwrap();
+        assert_eq!(property.color, parse_color("#A3E09F"));
     }
 
     #[test]

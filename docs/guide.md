@@ -129,7 +129,7 @@ Original files stay in place.
 
 ## Processes
 
-Open **Processes** from F1, F11 or the panel location menu. Click a column
+Install and enable **Processes** from the .dir marketplace in F11. Open **Processes** from F1 or the panel location menu. Click a column
 heading to sort. CPU and resident memory refresh about once a second while
 the panel is visible. CPU can exceed 100% for a multithreaded process.
 
@@ -257,7 +257,7 @@ diffs. DotDir checks these providers periodically and compares edits locally.
 
 ## Git source control
 
-The bundled Git extension shows the active local branch, change count and
+Install and enable **Git** in the .dir marketplace (F11). The Git extension shows the active local branch, change count and
 ahead/behind counts even in Restricted Mode. Reading status does not grant
 workspace trust or run repository hooks. It uses libgit2 and works without
 Node.js or a Git executable. File panels mark untracked (U), added (A), modified
@@ -311,7 +311,7 @@ unsaved editors in the current window before changing the working tree.
 
 If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
-The bundled Git integration works without Node.js. When a JavaScript extension
+The Git marketplace extension works without Node.js. When a JavaScript extension
 requests `vscode.git` or `vscode.git-base`, each host prefers the enabled package
 loaded in that host and otherwise supplies a built-in version 1 compatibility API.
 Disable the Microsoft packages to use both built-ins. Disabling
@@ -325,7 +325,7 @@ and provider actions. Staging, unstaging, staged commits and local branch checko
 require a trusted workspace containing the repository root. Commit and checkout
 use system Git and can run hooks. Extensions needing other Git methods should
 use the Microsoft packages. Commit messages, interactive rebase plans and ignore
-files have bundled syntax highlighting.
+files get syntax highlighting from TextMate Languages.
 
 ## Extension editors and views
 
@@ -333,7 +333,7 @@ Extensions that depend on other enabled extensions share their JavaScript APIs
 in the command host, including dependencies that also contribute languages.
 Sidebar webviews open as reusable tabs. Extension walkthroughs offer their
 declared, argument-free command links in a picker. This supports GitStudio's
-getting-started and commit graph commands with the bundled Git APIs.
+getting-started and commit graph commands with the Git extension APIs.
 Some optional VS Code registrations allow activation without a corresponding
 DotDir UI, including CodeLens, timelines, file badges and inline review threads.
 
@@ -779,8 +779,30 @@ search available languages. This choice overrides file associations for that
 path and survives restarts. Choose **Automatic** to forget it, or **Plain Text**
 to turn off syntax highlighting. Presentation remains a separate choice.
 
-DotDir includes [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
-languages. Installed grammars take precedence. You can also select a bundled
+The editor recognizes common filenames without installing a parser. For incremental
+parsing and structural highlighting, install and enable **Tree-sitter Languages**
+in F11. Package changes refresh open documents automatically. Both language packs are optional and can be used together.
+Without a matching grammar, files remain readable and editable.
+
+### Extension suggestions
+
+The file panel and binary viewer can suggest viewers and archive support.
+The editor also checks for language tools, formatting and highlighting.
+Click a suggestion to review the package in Extensions. Right-click for
+alternatives, to hide it in this window or to dismiss that package permanently.
+Installation, enablement and Workspace Trust remain separate decisions.
+
+DotDir refreshes public matching rules alongside extension update checks and
+keeps the last successful index locally. It matches names, compound suffixes,
+language IDs and already detected MIME types on your computer. Browsing a folder
+does not upload paths or read file contents for recommendations. The two official
+grammar packs also have offline matching rules. Explicit Plain Text suppresses
+editor suggestions. Installed packages and disallowed versions are skipped.
+
+Install the archive formats you use from **F11 → .dir**. For nested archives, enable a provider for each format.
+
+Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
+languages. Individual grammar extensions take precedence. You can also select an installed
 grammar by language ID in `files.associations`.
 
 Both VS Code and .dir packages can declare `firstLine` and `mimetypes` in
@@ -816,11 +838,11 @@ Three optional signed .dir extensions add presentations.
 
 ## Archives
 
-The bundled **Disk Images** extension opens ISO and DMG files as read-only
+Install and enable **ISO Images** or **DMG Images** from the .dir Marketplace in **F11**. These extensions open disk images as read-only
 folders. Press **Enter** (or **Right** in Columns) to browse and copy files
 without mounting the image. **F3** opens the raw bytes in Dump view.
 
-- ISO works out of the box with single-extent ISO 9660 files, Joliet names
+- ISO works with single-extent ISO 9660 files, Joliet names
   and basic Rock Ridge names. UDF-only images are unsupported.
 - Compressed and uncompressed UDIF DMGs require a recent **7-Zip** executable
   (`7zz` or `7z`). On macOS, install it with `brew install sevenzip`.
@@ -828,8 +850,8 @@ without mounting the image. **F3** opens the raw bytes in Dump view.
   temporary copy of the image, so allow space for it. Encrypted images,
   symbolic links and alternate streams are unsupported.
 
-The bundled **ZIP**, **7-Zip**, and **TAR** providers use DotDir's shared archive
-API and appear under **F11 → Extension Tools**. TAR browsing includes plain TAR and
+Install **ZIP Archives**, **7-Zip Archives** or **TAR Archives** from **F11 → .dir**.
+ZIP and 7-Zip support editing. TAR supports browsing and creating plain TAR and
 gzip, bzip2, xz, and Zstandard tarballs.
 
 Press **Enter** to browse an archive like a folder, or **Right** in Columns view.
@@ -868,17 +890,21 @@ ranges. Hex previews read data on demand, and local binary files can exceed
 the text editor's 16 MiB limit.
 
 ZIP, 7z, and TAR support browsing, previews, extraction, and creation. ZIP
-also supports editing existing archives.
+and 7z also support editing existing archives. Editing 7z needs no external tool.
+DotDir copies untouched compressed blocks and recompresses the remaining files
+in a changed solid block. Large solid archives can take time to save. Encrypted
+archives keep their protection. Archives with mixed encryption, multiple
+passwords or executable wrappers cannot be edited.
 
-Press **F4** to edit text inside a local ZIP and **⌘S** to save it back.
+Press **F4** to edit text inside a local ZIP or 7z and **⌘S** to save it back.
 Saving checks for external changes and replaces the archive only after the
-rewrite succeeds. Nested saves rebuild inner ZIPs in memory with the same
+rewrite succeeds. Nested saves rebuild inner archives in memory with the same
 64 MiB limit.
 
-With **TypeScript 7** enabled in **F11**, editing TypeScript or JavaScript in
-a ZIP enables diagnostics, completion, hover, and Go to Definition. The
-adapter serves source files and unsaved edits from memory and the archive.
-The workspace is never unpacked to disk.
+With the native **TypeScript** extension enabled in **F11**, editing TypeScript
+or JavaScript in a ZIP enables diagnostics, completion, hover, and Go to
+Definition. The server reads source files and unsaved edits from memory and the
+archive. The workspace is never unpacked to disk.
 
 Use **F5** to copy and **F6** to move files or folders between a local directory
 and a writable archive, or between archive directories. Open the destination
@@ -886,9 +912,9 @@ in the opposite pane before transferring. **F5 → Extract** also works from
 read-only archives. A move removes a source only after its destination has
 been written. A folder with skipped conflicts stays at the source.
 
-Inside a writable ZIP, use **Shift+F4** to open or create a file, **F7** to make
+Inside a writable ZIP or 7z, use **Shift+F4** to open or create a file, **F7** to make
 a folder, or **F8** to permanently delete the selected entries. These operations
-also work in nested ZIPs.
+also work in nested writable archives.
 
 To pack a selection, open **F1 → Create Archive…** and choose a format and
 local output path. ZIP offers storage and three DEFLATE levels. 7z offers
@@ -962,9 +988,11 @@ Folder** to enable project tools. To trust sibling projects too, select the
 parent-folder checkbox and review the displayed path before confirming.
 
 Reopen the editor from **F1 → Workspaces: Manage Workspace Trust** or click
-**Restricted Mode** in the editor status bar. The trusted folders list is shared
-across windows. Remove a folder there to revoke its grant. A folder still
-inherits trust from any remaining trusted ancestor.
+**Restricted Mode** in the editor status bar. Trust decisions are stored in the
+profile's `state.sqlite3` rather than `settings.json`. The trusted folders list
+is shared across windows. Remove a folder there to revoke its grant. A folder
+still inherits trust from any remaining trusted ancestor. Existing grants in
+`settings.json` from older versions are imported automatically.
 
 Trust expires after 180 days without use. DotDir keeps up to 500 recently used
 grants across windows. Existing grants without a usage date start their clock
@@ -1049,12 +1077,14 @@ For **JavaScript and TypeScript**, including JSX and TSX, install **TypeScript**
 completion, signature help, hover and navigation without Node.js. DotDir reuses
 the server per project for 30 seconds after the last editor closes.
 
-In **F9 → Text Editor → TypeScript Provider** (`editor.typescriptProvider`),
-choose **auto** (prefer an enabled matching extension), **native** (installed tsrs provider),
-**external** (require an extension), or **disabled**. The editor status shows
-the active providers. Changes apply to open editors, including unsaved buffers.
-Trusted projects can override the choice in `.vscode/settings.json`, including
-language overrides such as `[typescriptreact]`.
+In **F9 → TypeScript and JavaScript for .dir → TypeScript Provider**
+(`editor.typescriptProvider`), choose **auto** (prefer an enabled matching
+extension), **native** (installed tsrs provider), **external** (require an
+extension), or **disabled**. The extension contributes this setting and the
+language associations it owns. The editor status shows the active providers.
+Changes apply to open editors, including unsaved buffers. Trusted projects can
+override the choice in `.vscode/settings.json`, including language overrides
+such as `[typescriptreact]`.
 
 Several providers can serve the same document. For example, Svelte can listen
 to changes in a TypeScript file while native TypeScript handles navigation.
@@ -1086,12 +1116,12 @@ across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
 
 Local moves through F6, Shift+F6 and drag-and-drop can update imports after
-the move succeeds. Use **TypeScript: Show Project Status** to see the project
-configuration and open document count, or **TypeScript: Restart Native Server**
-to reconnect the editors with their current contents. Configure parameter
-and type hints under `js/ts.inlayHints` in F9.
+the move succeeds. Use **Native Language Server: Show Project Status** to see
+the project configuration and open document count, or **Native Language
+Server: Restart** to reconnect the editors with their current contents.
+Configure parameter and type hints under `js/ts.inlayHints` in F9.
 
-The **F1 → TypeScript** import commands are
+The import commands are
 
 - **Organize Imports** sorts imports and removes unused ones.
 - **Sort Imports** keeps unused imports.
@@ -1099,13 +1129,13 @@ The **F1 → TypeScript** import commands are
 
 Place the cursor on a diagnostic and open the lightbulb for available quick
 fixes, such as adding a missing import. These actions use the current editor
-contents and support Undo. Actions that require a VS Code command still need
-the external TypeScript extension.
-In editable archives, **auto** keeps the TypeScript 7 archive adapter when
-enabled and otherwise uses the installed native server. Select **native** to use it
-explicitly. The helper reads configs, declarations and unsaved imports through
-DotDir, including nested archives. No project files are extracted. Cross-file
-workspace edits still require local files.
+contents and support Undo.
+
+In editable archives, the installed native TypeScript server reads configs,
+declarations and unsaved imports through DotDir, including nested archives.
+No project files are extracted. **auto** and **native** use the native server;
+**external** and **disabled** turn off TypeScript services in archives and
+remote mounts. Cross-file workspace edits still require local files.
 
 On remote connections the installed native server reads through the selected mount.
 S3 editors can use unsaved imports. Read-only protocols can use navigation
@@ -1118,21 +1148,6 @@ cached file contents, 256 directory listings and 32,768 entries. Dependencies
 outside those limits may appear unresolved. Run
 `python3 scripts/test-native-typescript-remote.py target/debug/dotdir` after
 building to exercise both protocols on loopback.
-
-**TypeScript 7** runs the JavaScript client from an unpacked
-`TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
-`js/ts.experimental.useTsgo` to `true` in `vscode.configuration`. Use a VSIX
-that matches Node.js's architecture, or point `js/ts.tsdk.path` to the directory
-containing the SDK's `tsc` executable. On Apple Silicon this setting can point
-to an Intel SDK that runs under Rosetta. Edit supports diagnostics for unsaved
-changes, hovers, completions (**Ctrl+Space**), and Go to Definition
-(**⌘⌥↓**, **⌘-click**, or **F1**). To follow a definition in a preview tab,
-**Cmd-click** on macOS or **Ctrl-click** on Windows and Linux. Hold **Shift**
-as well to pin the source tab first. Hold **Option** (macOS) or **Alt**
-(Windows/Linux) to open the definition in the opposite panel. You can combine
-both modifiers. Highlight a completion to see its detail and
-documentation excerpt in the editor status line. Accepting an auto-import
-applies the import and the completion together so one Undo removes both.
 
 Right-click a symbol and choose **Find All References**, or press **Shift+F12**.
 The opposite panel groups matches by file. Click a match to open its source,
@@ -1158,9 +1173,6 @@ until you save. Closed importers are updated on disk.
 
 The editor lightbulb opens Code Actions. A quick fix can edit several local
 text files, run an extension command, or apply edits and then run its command.
-In a TypeScript 7 editor, **F1 → TypeScript: Sort Imports** keeps unused imports.
-**F1 → TypeScript: Remove Unused Imports** removes them. Each command edits
-the current buffer and can be undone in one step.
 
 Commands can also submit text changes through `vscode.workspace.applyEdit`.
 DotDir checks each target before writing, including unsaved buffers in other
@@ -1244,14 +1256,19 @@ Click a diagnostic marker on the editor scrollbar to jump to the issue. Go to
 Definition reuses an italic preview tab for definitions in other files.
 Double-click its header to keep the tab.
 
-**rust-analyzer** runs the JavaScript client from an unpacked
-`rust-lang.rust-analyzer` VSIX when enabled through **F11**. The package should
-include its native server, or you can set `rust-analyzer.server.path` in
-`vscode.configuration`. If DotDir starts from Finder and Cargo is outside the
-app's PATH, set `rust-analyzer.server.extraEnv` to an object with a `PATH` entry
-that includes Cargo's bin directory.
-Rust projects use the same diagnostics, hover, completion, and definition
-features as TypeScript. [rust-analyzer releases](https://github.com/rust-lang/rust-analyzer/releases)
+Install **Rust for .dir** (`dotdirfm.rust`) from F11. It uses the installed
+rust-analyzer without Node.js. Install the server and standard-library sources
+with `rustup component add rust-analyzer rust-src`, then open a Cargo project.
+The **Tree-sitter Languages** dependency provides syntax highlighting, while
+rust-analyzer adds diagnostics, completion, hover, inlay hints, semantic
+highlighting and navigation. If DotDir starts from Finder and Cargo is outside
+the app's PATH, the extension adds Cargo's bin directory and the analyzer's
+directory to the server environment. Set `rust-analyzer.server.path` in **F9**
+or a workspace setting when the analyzer is elsewhere.
+Choose **native**, **external**, or **disabled** under **Rust Provider** in F9.
+The external option uses an enabled `rust-lang.rust-analyzer` VSIX through the
+VS Code extension host. Rust projects use the same features as TypeScript.
+[rust-analyzer releases](https://github.com/rust-lang/rust-analyzer/releases)
 
 **Red Hat YAML** runs through the VS Code extension host. Unpack
 `redhat.vscode-yaml` into the extensions directory, enable **YAML** through
@@ -1321,21 +1338,42 @@ An invalid file keeps the last valid settings active until corrected. Existing
 profile workspace overrides supply fallback values. Restricted Mode filters
 restricted settings from the workspace layer, including language overrides.
 
+For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → .dir**. Installing **JSON and JSON5** also brings it in. Settings in F9 work without it.
+
 In the editor, **Ctrl+Space** completes setting names and values from the same
 catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
 values as you type. Installed extensions can associate schemas with other files
 through `contributes.jsonValidation`, including extensionless files like
-`.prettierrc`. The embedded Rust JSON language service supports JSON and JSONC,
+`.prettierrc`. The JSON language service supports JSON and JSONC,
 including document `$schema` declarations and relative `$ref` references. In Restricted
-Mode it uses built-in and packaged schemas. Trusted workspaces can also load
-project schemas and fetch remote schemas over HTTPS.
+Mode it uses built-in, packaged and already cached schemas. Trusted workspaces
+can also load project schemas and fetch remote schemas over HTTPS. DotDir
+refreshes the Schema Store catalog in the background and caches it and fetched
+schemas, so JSON, YAML and TOML language services share one download cache.
+Schema Store associations do not override `$schema` or extension-contributed
+associations.
+
+Install **JSON and JSON5** from **F11 → .dir** for native JSON5 diagnostics,
+completion, hover, document symbols, semantic tokens and folding. Choose
+**JSON Provider** in **F9** to use the native server, an installed JSON5 VS
+Code extension, or no JSON5 services. **TextMate Grammars** supplies JSON5
+syntax highlighting and is installed as a dependency.
 
 DotDir provides highlighting for YAML (`.yaml`, `.yml`), TOML (`.toml`),
-and INI-style files (`.ini`, `.conf`). An enabled language extension can still
-provide completion, schema validation, and other editor features. For YAML,
-install Red Hat YAML from **F11 → Open VSX** and configure its `yaml.schemas`
-setting or use a `# yaml-language-server: $schema=…` directive. Red Hat YAML
-uses the VS Code extension host and requires Node.js.
+and INI-style files (`.ini`, `.conf`). Install **YAML** from **F11 → .dir** for
+native schema validation, completion, hover, formatting, navigation and Schema
+Store associations. Install **TOML** for the same features in TOML files,
+including `Cargo.toml` schema completion and formatting. Both servers run
+without Node.js. Use **YAML Provider** or **TOML Provider** in **F9** to choose
+the native server, an installed VS Code extension, or no language services.
+Red Hat YAML remains available from **F11 → Open VSX** for setups that prefer
+the VS Code extension host.
+
+YAML and TOML settings such as `yaml.schemas` and
+`toml.schema.associations` live in **F9** and workspace settings. A
+`# yaml-language-server: $schema=…` modeline still selects a schema for one
+YAML document, including relative local schema paths. Local YAML schemas also
+provide enum value completion and schema hover.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call
@@ -1427,6 +1465,12 @@ stream through DotDir without storing local copies. A streamed move
 removes each source file after the destination write completes. Empty
 WebDAV source folders can remain after a streamed move or a folder merge.
 
+Archives up to the configured size are copied into a disposable local cache
+when opened from a remote connection, so later files in the same archive open
+without another remote read. The cache is validated against remote modification
+metadata and bounded on disk. Change the limit in Settings under **Remote
+archive cache**, or set it to 0 to disable caching.
+
 For S3 text files up to 16 MiB, use **F4** to edit and **Save** to write
 back. Saving requires `s3:PutObject` and uses the ETag from the opened
 or last saved object. If the object has changed, your edits stay open
@@ -1435,9 +1479,7 @@ and unsaved.
 S3 saves preserve content headers and custom metadata. Object attributes
 such as tags, ACLs, and storage class may reset on replacement.
 
-The default build bundles all four providers. Custom builds can select
-`ftp-extension`, `webdav-extension`, `smb-extension`, and `s3-extension`
-individually.
+Install and enable **Remote Connections** from the .dir marketplace in F11 for all four protocols. Saved profiles and credential references remain available across installs.
 
 The bundled **Image & Video Viewer** is a native port of the original 1.1.6
 extension. Press **F3** on an image or video, then use **Left/Right** to browse the
@@ -1464,16 +1506,16 @@ JSONC, or TextMate theme file, or an unpacked VS Code extension directory.
 Choose a variant when the extension includes several. DotDir restores the
 selected theme on startup and maps its syntax styles to Tree-sitter captures.
 
-For file types without a built-in highlighter, **F3 View** and **F4 Edit**
+**F3 View** and **F4 Edit** can
 use TextMate grammars from installed VS Code extensions. For example, installing
 the VS Code HTML language pack enables highlighting for `.html` and `.htm`.
-DotDir includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
+TextMate Languages includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
 JSX and TSX use TextMate component-tag scopes for syntax colors, including
 when a language server supplies no semantic token for a tag.
 Use **F11 → Extension Tools → Reload Extensions** after unpacking a grammar manually. Grammar-only
 extensions work without Node.js. VS Code themes style the grammar’s scope
 names directly, including rules for nested scopes. Installed grammars can reference
-bundled grammars by scope, so Svelte script blocks and template expressions
+other installed grammars by scope, so Svelte script blocks and template expressions
 can use JavaScript and TypeScript highlighting.
 
 With the Svelte extension enabled, open a `.svelte` file and choose **Svelte:
@@ -1497,7 +1539,7 @@ theme when the extension rewrites its icon manifest.
 Use **F1 → Selection: Show Summary** for the selected item count.
 
 DotDir loads JavaScript extensions from
-`<config>/extensions/<extension-name>/extension.json`. For an interactive table, copy
+`<config>/extensions/<extension-name>/extension.yaml`. For an interactive table, copy
 [`examples/virtual-panel`](../examples/virtual-panel) into the same extensions
 directory, restart, select files and run **Review selected files** from F1.
 Press Enter to toggle review marks. **Clear review marks** refreshes the open table.

@@ -53,7 +53,7 @@ replaces this value entirely. Workspace settings cannot grant exceptions.
 
 DotDir selects the newest permitted installed version. Blocked packages stay
 on disk so you can uninstall them. Built-in features remain available. Legacy
-`extension.json` packages lack a VSIX publisher identity and are skipped when
+`extension.yaml` packages lack a VSIX publisher identity and are skipped when
 an approval list is set. Use publisher IDs directly. Marketplace organization
 aliases are not resolved.
 

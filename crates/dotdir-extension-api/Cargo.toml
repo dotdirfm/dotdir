@@ -1,0 +1,13 @@
+[package]
+name = "dotdir-extension-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64 = "0.22"
+serde-saphyr = "1.3"
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+node-semver = { version = "2", default-features = false }
+lsp-types = "0.97"

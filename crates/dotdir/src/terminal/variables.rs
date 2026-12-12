@@ -9,7 +9,7 @@ pub(crate) struct LastCommand {
 
 #[derive(Default)]
 pub(super) struct Variables<'a> {
-    pub repo: Option<&'a dotdir_git::Snapshot>,
+    pub repo: Option<&'a crate::git_client::Snapshot>,
     pub last: LastCommand,
     pub now: Option<DateTime<Local>>,
 }

@@ -4,7 +4,7 @@ See the current branch and changed files as you browse a repository. Open a diff
 
 ## Read the working tree
 
-The bundled Git integration reads status with libgit2. It works in Restricted Mode without Node.js or a Git executable. Directory badges summarize changes below them.
+Install and enable **Git** from the .dir marketplace in F11. The extension reads status with libgit2. It works in Restricted Mode without Node.js or a Git executable. Directory badges summarize changes below them.
 
 Click the branch indicator or run **Git: Open Source Control** from **F1**. Select a changed file to compare its saved contents against the index. Select a staged file to see what the next commit will include.
 

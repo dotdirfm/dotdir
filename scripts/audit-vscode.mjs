@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { pinned, reviewed } from './vscode-declarations.mjs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
@@ -11,36 +11,6 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dir = path.join(root, 'target', 'vscode-audit');
 fs.mkdirSync(dir, { recursive: true });
 const ts = createRequire(path.join(dir, 'audit.cjs'))(process.env.TYPESCRIPT_PATH || 'typescript');
-// Advance only after the review in docs/vscode-api-audit.md.
-const reviewed = '1.149.0';
-assert.equal(
-  fs.readFileSync(path.join(root, 'crates/dotdir/src/vscode-version.txt'), 'utf8').trim(),
-  reviewed,
-  'Review host compatibility before changing the advertised version',
-);
-const pins = {
-  '1.105.0': '58a555fc1e70f9c881159c59a18ae35fbbcc9a96123d63c321580f111ea13c29',
-  '1.149.0': '1100202846278445e33f466d04d98378408da78cb9a4ec0c941ccecba75b769a',
-};
-async function pinned(tag) {
-  const file = path.join(dir, tag + '.d.ts');
-  let bytes;
-  if (fs.existsSync(file)) bytes = fs.readFileSync(file);
-  else {
-    const response = await fetch(
-      'https://raw.githubusercontent.com/microsoft/vscode/' + tag + '/src/vscode-dts/vscode.d.ts',
-    );
-    if (!response.ok) throw Error(tag + ' download failed ' + response.status);
-    bytes = Buffer.from(await response.arrayBuffer());
-  }
-  assert.equal(
-    createHash('sha256').update(bytes).digest('hex'),
-    pins[tag],
-    file + ' checksum mismatch',
-  );
-  fs.writeFileSync(file, bytes);
-  return file;
-}
 function declarations(file) {
   const source = ts.createSourceFile(
     file,
@@ -116,29 +86,31 @@ const write = (name, value) =>
 write('changes', changes);
 const names = [...after.runtime].sort();
 write('exports', names);
-const run = (cmd, args) =>
+const run = (cmd, args, stdio = 'inherit') =>
   execFileSync(cmd, args, {
     cwd: root,
-    stdio: 'inherit',
+    stdio,
+    encoding: 'utf8',
     env: { ...process.env, DOTDIR_API_AUDIT_DIR: dir },
   });
-run(process.execPath, ['--test', 'crates/dotdir/tests/accounts.test.mjs']);
+run(process.execPath, ['--test', 'crates/dotdir/node-tests/accounts.test.mjs']);
 for (const host of ['command', 'language'])
   fs.rmSync(path.join(dir, host + '.json'), { force: true });
-run('cargo', [
+const hostTests = path.join(dir, process.platform === 'win32' ? 'hosts.exe' : 'hosts');
+run('rustc', ['--edition=2024', '--test', 'scripts/test-vscode-hosts.rs', '-o', hostTests]);
+run(hostTests, []);
+const engine = run('cargo', [
   'test',
   '--locked',
   '-p',
   'dotdir',
-  '--bin',
-  'dotdir',
+  '--lib',
   ...(process.platform === 'darwin' ? ['--features', 'fast-ui'] : []),
-  '--',
-  '--include-ignored',
-  'audit_extension_hosts',
-  'engine_requirements_warn',
-  'editor_events_in_both_hosts',
-]);
+  'engine_requirements_warn_without_blocking',
+  '--', '--format', 'pretty',
+], ['ignore', 'pipe', 'inherit']);
+process.stdout.write(engine);
+assert.match(engine, /^test result: ok\. 1 passed;/m, 'Expected one passing engine check');
 const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name + '.json')));
 const command = read('command'),
   language = read('language');

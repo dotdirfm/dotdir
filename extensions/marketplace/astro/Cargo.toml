@@ -1,11 +1,11 @@
 [package]
 name = "dotdir-astro"
-version = "2.0.1"
+version = "2.0.4"
 edition.workspace = true
 license = "MIT"
 
 [dependencies]
 astro2tsx = { path = "vendor/astro2tsx" }
-dotdir-core = { path = "../../../crates/dotdir-core" }
+dotdir-core.workspace = true
 serde_json.workspace = true
 dotdir-component = { path = "../../../crates/dotdir-component" }

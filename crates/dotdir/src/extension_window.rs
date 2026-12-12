@@ -2,27 +2,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
-pub(crate) enum OutputAction {
-    Create {
-        name: String,
-        owner: String,
-    },
-    Append {
-        text: String,
-    },
-    Replace {
-        text: String,
-    },
-    Show {
-        #[serde(rename = "preserveFocus")]
-        preserve_focus: bool,
-    },
-    Hide,
-    Dispose,
-}
-
+pub(crate) use dotdir_extension_api::services::ui::{MarketAction, OutputAction};
 pub(crate) struct Channel {
     pub name: String,
     pub owner: String,
@@ -44,8 +24,65 @@ impl Channel {
 pub(crate) struct Endpoint(
     pub Box<dyn Fn(Value) + Send + Sync>,
     std::sync::atomic::AtomicUsize,
+    std::sync::OnceLock<Authority>,
+    pub crate::lsp::command_files::PendingFiles,
 );
+// Only the desktop grants identities. A catalog describes availability inside
+// that grant and cannot promote a restricted host or claim another host's IDs.
+struct Authority {
+    database: Option<std::path::PathBuf>,
+    language: bool,
+    trusted: bool,
+    owners: std::sync::RwLock<std::collections::BTreeSet<String>>,
+}
 impl Endpoint {
+    pub fn authorize(
+        &self,
+        language: bool,
+        trusted: bool,
+        database: Option<std::path::PathBuf>,
+        owners: impl IntoIterator<Item = String>,
+    ) {
+        assert!(
+            self.2
+                .set(Authority {
+                    database,
+                    language,
+                    trusted,
+                    owners: std::sync::RwLock::new(owners.into_iter().collect())
+                })
+                .is_ok()
+        );
+    }
+    pub fn storage_database(&self) -> Option<&std::path::Path> {
+        self.2.get()?.database.as_deref()
+    }
+    pub fn is_adapter(&self) -> bool {
+        self.2.get().is_some()
+    }
+    pub fn allow_dependency(&self, id: &str) {
+        if let Some(grant) = self.2.get().filter(|g| g.language) {
+            grant.owners.write().unwrap().insert(id.into());
+        }
+    }
+    pub fn owns(&self, id: &str) -> bool {
+        self.2
+            .get()
+            .is_some_and(|g| g.owners.read().unwrap().contains(id))
+    }
+    pub fn allows_catalog(
+        &self,
+        language: bool,
+        trusted: bool,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        self.2.get().is_some_and(|g| {
+            g.language == language
+                && (!trusted || g.trusted)
+                && ids.is_subset(&g.owners.read().unwrap())
+        })
+    }
+
     pub fn waiting_for_path(&self) -> bool {
         self.1.load(std::sync::atomic::Ordering::Relaxed) > 0
     }
@@ -91,14 +128,6 @@ impl Reply {
     }
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum MarketAction {
-    Search,
-    Open,
-    Install,
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
@@ -113,6 +142,19 @@ pub(crate) enum Event {
         extension: String,
         node: String,
     },
+    EditorRegistrations {
+        docs: Vec<crate::lsp::command::Registration>,
+    },
+    FileEdits {
+        id: String,
+        files: Value,
+    },
+    EditorResult {
+        id: String,
+        #[serde(default)]
+        result: Value,
+        error: Option<String>,
+    },
     TransferProviders {
         docs: Vec<crate::app::transfers::Registration>,
     },
@@ -123,7 +165,7 @@ pub(crate) enum Event {
     TransferResult {
         id: String,
         #[serde(default)]
-        files: Vec<crate::vscode::WorkspaceTextEdit>,
+        files: Vec<crate::extension_adapter::WorkspaceTextEdit>,
         error: Option<String>,
     },
     Review {
@@ -137,11 +179,6 @@ pub(crate) enum Event {
     Timeline {
         #[serde(flatten)]
         page: crate::app::timeline::Page,
-    },
-    CommentRule {
-        handle: u64,
-        language: String,
-        comments: Option<Value>,
     },
     FileDecorations {
         handle: u64,
@@ -164,6 +201,11 @@ pub(crate) enum Event {
         #[serde(flatten)]
         data: Value,
     },
+    Storage {
+        id: u64,
+        extension: String,
+        data: Value,
+    },
     Secret {
         id: u64,
         extension: String,
@@ -172,7 +214,7 @@ pub(crate) enum Event {
         value: Option<String>,
     },
     Terminal {
-        action: String,
+        action: dotdir_extension_api::services::ui::TerminalAction,
         data: Value,
     },
     Diagnostics {
@@ -192,6 +234,7 @@ pub(crate) enum Event {
     },
     Document {
         id: u64,
+        owner: Option<String>,
         #[serde(flatten)]
         request: crate::app::extension_documents::Request,
     },
@@ -349,6 +392,28 @@ fn registrations_isolate_reused_handles_and_expire_disconnected_hosts() {
 
 #[derive(Default)]
 pub(crate) struct Items(Registrations<Status>);
+impl Status {
+    pub fn guest(owner: &str, text: String, tooltip: String) -> Self {
+        Self {
+            extension: owner.into(),
+            optional: false,
+            repository_root: None,
+            session: None,
+            text,
+            tooltip,
+            markdown: false,
+            icons: true,
+            commands: Value::Null,
+            revision: 0,
+            alignment: 2,
+            priority: 0.,
+            selector: None,
+            severity: 0,
+            busy: false,
+            clickable: false,
+        }
+    }
+}
 impl Items {
     pub fn status(&mut self, peer: Peer, handle: u64, value: Option<Status>) {
         #[cfg(windows)]
@@ -543,5 +608,29 @@ mod tests {
     }
 }
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
-    Arc::new(Endpoint(Box::new(send), Default::default()))
+    Arc::new(Endpoint(
+        Box::new(send),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ))
+}
+
+#[test]
+fn catalog_cannot_grant_trust_change_role_or_borrow_another_hosts_identity() {
+    let a = endpoint(|_| {});
+    let b = endpoint(|_| {});
+    let ids = std::collections::BTreeSet::from(["example.a".to_string()]);
+    assert!(!a.allows_catalog(true, false, &ids));
+    a.authorize(true, false, None, ids.clone());
+    b.authorize(false, true, None, ["example.b".into()]);
+    assert!(a.allows_catalog(true, false, &ids));
+    assert!(!a.allows_catalog(true, true, &ids));
+    assert!(!a.allows_catalog(false, false, &ids));
+    assert!(!b.allows_catalog(false, true, &ids));
+    b.allow_dependency("example.a");
+    assert!(!b.owns("example.a"));
+    a.allow_dependency("example.optional");
+    assert!(a.owns("example.optional"));
+    assert!(!b.owns("example.optional"));
 }

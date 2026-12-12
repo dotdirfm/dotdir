@@ -1,6 +1,6 @@
 //! VS Code configuration declarations and contributed defaults, including packages
 //! that have no executable entry point. User values live in the existing profile.
-use crate::vscode::Settings;
+use crate::extension_adapter::Settings;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,11 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub declarations: Vec<Value>,
+    pub packaged_script_ids: std::collections::BTreeSet<String>,
+    pub script_actions: BTreeMap<String, crate::extension_actions::Actions>,
+    pub vscode_adapter: Option<PathBuf>,
+    pub portable_scripts: BTreeMap<String, PathBuf>,
     pub prompts: crate::terminal::presets::Presets,
     pub associations: crate::detection::Associations,
     pub viewers: BTreeMap<String, crate::detection::Viewer>,
@@ -85,6 +90,7 @@ pub(crate) struct Catalog {
     pub policy_blocks: BTreeMap<String, String>,
     pub registry: Vec<(bool, Value)>,
     pub languages: crate::app::comments::Registry,
+    pub native_languages: crate::native_language::Registry,
     pub json: crate::json_language::Associations,
     pub restricted: std::collections::BTreeSet<String>,
     pub properties: BTreeMap<String, Property>,
@@ -105,6 +111,16 @@ pub(crate) fn merge(base: &mut Value, next: &Value) {
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(crate) fn with_test_git() -> Self {
+        let mut catalog = Self::builtin();
+        let git = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/git/extension.yaml"
+        ))
+        .unwrap();
+        catalog.declare("git", "Git", &git["contributes"]["configuration"]);
+        catalog
+    }
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
         catalog.declare("files","Files",&json!({"properties":{
@@ -139,11 +155,6 @@ impl Catalog {
  "dotdir.updateIntervalHours":{"title":"Check Interval (hours)","scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
  "dotdir.updateNotifications":{"title":"Show Update Notifications","scope":"application","type":"boolean","default":true}
  }}));
-        catalog.declare("dotdir.git", "Git", &json!({"properties":{
-            "git.autofetch":{"title":"Auto Fetch","scope":"resource","enum":[false,true,"all"],"enumItemLabels":["Off","Default remote","All remotes"],"enumDescriptions":["Off","Fetch the default remote","Fetch all remotes"],"default":false,"restricted":true,"disallowConfigurationDefault":true,"description":"Automatically refresh incoming and outgoing commit counts by fetching remote changes in trusted repositories while DotDir is focused. Pauses on metered connections."},
-            "git.autofetchPeriod":{"title":"Auto Fetch Period","type":"number","scope":"resource","minimum":1,"default":180,"description":"Seconds between automatic Git fetches."},
-            "dotdir.git.enabled":{"title":"Bundled Git Status","type":"boolean","scope":"application","default":true,"description":"Show local Git changes on files and folders, including in Restricted Mode. Show the branch and change count when no extension supplies repository controls."}
-        }}));
         catalog.declare("scm", "Source Control", &json!({"properties":{
             "scm.diffDecorations":{"title":"Change Indicators","type":"string","scope":"resource","default":"all",
                 "enum":["all","gutter","overview","none"],
@@ -153,14 +164,7 @@ impl Catalog {
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
             "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
-            (crate::typescript::SETTING):{
-                "title":"TypeScript Provider","type":"string","scope":"language-overridable","restricted":true,
-                "disallowConfigurationDefault":true,"default":"auto",
-                "enum":["auto","native","external","disabled","bundled"],
-                "enumDescriptions":["Prefer an enabled matching extension, otherwise use the installed native TypeScript provider.","Use the native TypeScript extension from the DotDir Marketplace in trusted folders.","Require an enabled matching VS Code extension.","Turn off language services for local JavaScript and TypeScript editors.","Compatibility alias for Native."],
-                "description":"Choose the language server for local JavaScript and TypeScript files, including JSX and TSX. Changes apply to open editors. Workspace overrides require trust."
-            },
-            "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or dotdir.typescript for native TypeScript. Leave unset to use the first available formatter."},
+            "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or a native language provider ID. Leave unset to use the first available formatter."},
             "workbench.editorAssociations":{"type":"object","default":{},"additionalProperties":{"type":"string"},"description":"Map file patterns to custom editor view types. Use default for the built-in editor."},
             "editor.tabSize":{"type":"integer","minimum":1,"maximum":32,"scope":"language-overridable","default":2,"description":"Number of spaces displayed for a tab."},
             "editor.insertSpaces":{"type":"boolean","scope":"language-overridable","default":true,"description":"Insert spaces when indenting."},

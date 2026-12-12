@@ -371,12 +371,23 @@ impl Language {
     pub(super) fn config(&self) -> GrammarConfig {
         let (language, query, injection, locals) = match self {
             Self::Plain => return GrammarConfig::plain(self.name()),
-            Self::Json => (
-                tree_sitter_json::LANGUAGE,
-                include_str!("languages/json/highlights.scm"),
-                "",
-                "",
-            ),
+            Self::Json => {
+                // Engine-only builds register JSON through the same runtime API
+                // as other grammars. Keep the static parser for component tests.
+                #[cfg(any(feature = "tree-sitter-json", test))]
+                let json = Some((
+                    tree_sitter_json::LANGUAGE,
+                    include_str!("languages/json/highlights.scm"),
+                    "",
+                    "",
+                ));
+                #[cfg(not(any(feature = "tree-sitter-json", test)))]
+                let json = None;
+                let Some(config) = json else {
+                    return GrammarConfig::plain(self.name());
+                };
+                config
+            }
             #[cfg(feature = "tree-sitter-markdown")]
             Self::Markdown => (
                 tree_sitter_md::LANGUAGE,

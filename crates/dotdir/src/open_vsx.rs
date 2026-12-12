@@ -4,6 +4,7 @@ use crate::{
     vscode_nls::Locale,
 };
 use anyhow::{Context, Result, ensure};
+use dotdir_extension_api::package::{self, valid_name};
 use gpui_kit::ScrollHandle;
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -92,21 +93,18 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 
 #[path = "extension_install.rs"]
 mod extension_install;
-pub(super) use extension_install::{InstallRequest, dependents, install_requested};
+pub(crate) mod publication;
+pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
+
+mod operations;
+pub(crate) use operations::InstallSource;
 
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
     Features(u64, Result<ManifestDetails>),
-    Installed(InstallSource, Result<Box<Installed>>, Vec<String>),
-    Uninstalled(String, Result<Vec<PathBuf>>),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum InstallSource {
-    OpenVsx(String),
-    Uninstall(String, bool),
-    Vsix,
+    Installed(operations::Ticket, Result<Box<Installed>>, Vec<String>),
+    Uninstalled(operations::Ticket, Result<Vec<PathBuf>>),
 }
 
 #[derive(Clone, serde::Serialize, Deserialize)]
@@ -129,12 +127,30 @@ pub(crate) struct Entry {
 }
 
 pub(crate) struct ManifestDetails {
+    pub services: Vec<(String, crate::open_vsx_features::GuestService)>,
     pub groups: Features,
     pub node: Option<Vec<String>>,
 }
 impl Entry {
+    pub(crate) fn bundled(m: &crate::bundled::Linked) -> Self {
+        let (namespace, name) = m.id().split_once('.').expect("validated package ID");
+        Self {
+            namespace: namespace.into(),
+            name: name.into(),
+            display_name: Some(m.name().into()),
+            description: m.description.clone(),
+            version: m.version.clone(),
+            download_count: None,
+            average_rating: None,
+            pre_release: false,
+            target_platform: None,
+            repository: None,
+            files: Files::default(),
+        }
+    }
+
     pub fn id(&self) -> String {
-        format!("{}.{}", self.namespace, self.name).to_ascii_lowercase()
+        dotdir_extension_api::package_id(&self.namespace, &self.name)
     }
 
     pub fn icon(&self) -> Option<IconSource> {
@@ -146,10 +162,7 @@ impl Entry {
 
     pub fn features(&self, local: Option<&Path>, locale: Option<&str>) -> Result<ManifestDetails> {
         let manifest = if let Some(root) = local {
-            let mut manifest = serde_json::from_slice(&read_bytes(
-                File::open(root.join("package.json"))?,
-                4 * 1024 * 1024,
-            )?)?;
+            let mut manifest = dotdir_extension_host::discovery::inventory(root)?;
             Locale::detect(locale)
                 .manifest(root)
                 .localize(&mut manifest);
@@ -162,17 +175,16 @@ impl Entry {
                     .context("The registry did not provide a feature manifest for this release")?,
             )?
         };
-        let node = manifest["main"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|_| {
-                manifest["engines"]["node"]
-                    .as_str()
-                    .map(String::from)
-                    .into_iter()
-                    .collect()
+        let node = package::runtimes(&manifest)
+            .into_iter()
+            .find_map(|runtime| match runtime {
+                dotdir_extension_api::Runtime::Node { main, engine } if !main.is_empty() => {
+                    Some(engine.into_iter().collect())
+                }
+                _ => None,
             });
         Ok(ManifestDetails {
+            services: crate::open_vsx_features::services(&manifest),
             groups: features(&manifest),
             node,
         })
@@ -219,7 +231,9 @@ pub(crate) struct Detail {
 
 #[derive(Clone)]
 pub(crate) struct Installed {
+    pub projected: bool,
     pub verification_failed: bool,
+    pub incompatible: bool,
     pub entry: Entry,
     pub root: PathBuf,
     pub color_theme: bool,
@@ -231,6 +245,7 @@ pub(crate) struct Installed {
 
 #[derive(Default)]
 pub(crate) struct Market {
+    pub dismissed_suggestions: HashSet<String>,
     pub dotdir_only: bool,
     pub updates_only: bool,
     pub update_revision: u64,
@@ -248,8 +263,7 @@ pub(crate) struct Market {
     pub video: Option<crate::marketplace::MarketVideo>,
     pub search_request: Option<u64>,
     pub detail_request: Option<u64>,
-    pub installing: Option<InstallSource>,
-    pub install_reply: Option<crate::extension_window::Reply>,
+    pub operations: operations::Operations,
     pub search_error: Option<String>,
     pub detail_error: Option<String>,
     pub install_error: Option<(String, String)>,
@@ -259,8 +273,11 @@ pub(crate) struct Market {
 }
 
 impl Market {
-    pub fn installing_open_vsx(&self, id: &str) -> bool {
-        matches!(&self.installing, Some(InstallSource::OpenVsx(current)) if current == id)
+    pub fn reset_catalog(&mut self) {
+        *self = Self {
+            operations: std::mem::take(&mut self.operations),
+            ..Self::default()
+        };
     }
 }
 
@@ -376,21 +393,7 @@ pub(crate) fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
         .transpose()
 }
 
-pub(crate) fn target_platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("darwin-arm64"),
-        ("macos", "x86_64") => Some("darwin-x64"),
-        ("windows", "aarch64") => Some("win32-arm64"),
-        ("windows", "x86_64") => Some("win32-x64"),
-        ("windows", "x86") => Some("win32-ia32"),
-        ("linux", "aarch64") if cfg!(target_env = "musl") => Some("alpine-arm64"),
-        ("linux", "x86_64") if cfg!(target_env = "musl") => Some("alpine-x64"),
-        ("linux", "aarch64") => Some("linux-arm64"),
-        ("linux", "x86_64") => Some("linux-x64"),
-        ("linux", "arm") => Some("linux-armhf"),
-        _ => None,
-    }
-}
+include!("target_platform.rs");
 
 impl Entry {
     pub fn installable(&self) -> bool {
@@ -401,7 +404,7 @@ impl Entry {
 fn prefer_release(candidate: &Entry, previous: Option<&Entry>) -> bool {
     let rank = |e: &Entry| {
         (
-            crate::vscode::version_key(&e.version),
+            crate::extension_adapter::version_key(&e.version),
             e.target_platform
                 .as_deref()
                 .is_some_and(|p| p != "universal"),
@@ -413,14 +416,6 @@ fn prefer_release(candidate: &Entry, previous: Option<&Entry>) -> bool {
 
 fn supports_platform(target: Option<&str>) -> bool {
     target.is_none_or(|target| target == "universal" || Some(target) == target_platform())
-}
-
-fn valid_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 pub(crate) fn extension_id(query: &str) -> Option<(String, String)> {
@@ -473,7 +468,7 @@ fn check_replacement(dir: &Path, entry: &Entry) -> Result<()> {
         return Ok(());
     }
     for item in fs::read_dir(dir)? {
-        if let Some(old) = package_in(&item?.path())
+        if let Some(old) = maintained_package(&item?.path())
             && old.entry.id() == entry.id()
             && old.entry.version != entry.version
         {
@@ -713,9 +708,13 @@ fn install_package_with_dependencies(
         *policy() == *approvals && *initial == *approvals,
         "Extension policy changed during installation. Try again."
     );
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
-    if manifest["contributes"]["dotdirViewer"].is_object()
+    let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&root)?;
+    if manifest["contributes"]["languageService"].is_object()
+        || manifest["contributes"]["archiveFormat"].is_object()
+        || manifest["contributes"]["dotdirViewer"].is_object()
+        || manifest["contributes"]["treeSitterGrammars"].is_array()
+        || manifest["contributes"]["remoteProtocols"].is_object()
+        || manifest["contributes"]["processPanel"].is_object()
         || manifest["contributes"]["dotdirSourceControl"].is_object()
         || manifest["contributes"]["dotdirVirtualDocuments"]
             .as_array()
@@ -723,8 +722,8 @@ fn install_package_with_dependencies(
     {
         crate::native_package::check_provider(&root, &package.entry.id(), &package.entry.version)?;
     }
-    if package.entry.id() == crate::native_package::ID {
-        crate::native_package::probe(&root, &package.entry.version)?;
+    if package.projected {
+        crate::native_package::probe(&root, &package.entry.id(), &package.entry.version)?;
         ensure!(
             *policy() == *approvals,
             "Extension policy changed during provider validation"
@@ -974,17 +973,7 @@ pub(crate) fn allowed_manifest(
     root: &Path,
     manifest: &serde_json::Value,
 ) -> bool {
-    // This reserved provider is launched only via the verified native protocol.
-    if manifest["publisher"]
-        .as_str()
-        .is_some_and(|s| s.eq_ignore_ascii_case("dotdirfm"))
-        && manifest["name"]
-            .as_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case("typescript"))
-        && ["main", "browser", "contributes"]
-            .iter()
-            .any(|key| manifest.get(key).is_some())
-    {
+    if !crate::native_package::valid_projection_inventory(root, manifest) {
         return false;
     }
     if !policy.restricts_packages() {
@@ -1007,7 +996,7 @@ pub(crate) fn check_theme(path: &Path, policy: &crate::policy::Snapshot) -> Resu
     let path = path.canonicalize()?;
     let root = path
         .ancestors()
-        .find(|p| p.join("package.json").is_file())
+        .find(|p| p.join("package.json").is_file() || p.join("extension.yaml").is_file())
         .context("An extension approval list requires a theme with a package identity")?;
     verify_install(&read_installed(root)?, policy)
 }
@@ -1034,23 +1023,49 @@ fn theme_approval_checks_enclosing_package_and_version() {
 }
 
 fn read_installed(root: &Path) -> Result<Installed> {
-    read_package(root, true)
+    read_package(root, ReadFor::Activation).map(|(package, _)| package)
 }
 
-fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
-    let manifest: serde_json::Value =
-        serde_json::from_reader(File::open(root.join("package.json"))?)?;
-    let namespace = manifest["publisher"]
-        .as_str()
-        .filter(|name| valid_name(name))
-        .context("Missing VSIX publisher")?;
-    let name = manifest["name"]
-        .as_str()
-        .filter(|name| valid_name(name))
-        .context("Missing VSIX name")?;
-    let version = manifest["version"]
-        .as_str()
-        .context("Missing VSIX version")?;
+// Preserve the original manifest for localization and services still consuming
+// VS Code data. Inventory and activation must agree on the very same bytes.
+enum ReadFor {
+    Activation,
+    Maintenance,
+    Removal,
+}
+
+fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json::Value)> {
+    let verify_identity = !matches!(purpose, ReadFor::Removal);
+    let mut incompatible = false;
+    use dotdir_extension_host::discovery;
+    let manifest = discovery::inventory(root)?;
+    if verify_identity {
+        discovery::check_manifest(root, &manifest)?;
+        ensure!(
+            crate::native_package::valid_projection_inventory(root, &manifest),
+            "Invalid projected service identity or signature"
+        );
+        if !crate::native_package::projected_service(&manifest)
+            && manifest["dotdirManifestSha256"].is_string()
+            && manifest["dotdirNative"].is_object()
+        {
+            incompatible = !crate::native_package::inventory_compatible(root, &manifest)?;
+            ensure!(
+                !incompatible || matches!(purpose, ReadFor::Maintenance),
+                "Incompatible native provider"
+            );
+        }
+    }
+    let identity = dotdir_extension_api::package::identity(&manifest)?;
+    if verify_identity {
+        crate::bundled::check_external(&dotdir_extension_api::package_id(
+            &identity.publisher,
+            &identity.name,
+        ))?;
+    }
+    let namespace = identity.publisher;
+    let name = identity.name;
+    let version = identity.version;
     let contributes = &manifest["contributes"];
     let has = |name| {
         contributes[name]
@@ -1062,11 +1077,13 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
             .parent()
             .is_some_and(|p| p.join(VSIX_MANIFEST).is_file());
     let mut installed = Installed {
+        projected: crate::native_package::projected_service(&manifest),
         verification_failed: false,
+        incompatible,
         entry: Entry {
-            namespace: namespace.into(),
-            name: name.into(),
-            version: version.into(),
+            namespace,
+            name,
+            version,
             display_name: manifest["displayName"].as_str().map(str::to_owned),
             description: manifest["description"].as_str().map(str::to_owned),
             download_count: None,
@@ -1083,8 +1100,15 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: manifest["main"].is_string()
+        requires_enablement: manifest["dotdirAdapter"].is_object()
+            || manifest["main"].is_string()
+            || manifest["dotdirQuickJs"].is_string()
+            || contributes["languageService"].is_object()
+            || contributes["archiveFormat"].is_object()
             || contributes["dotdirViewer"].is_object()
+            || contributes["treeSitterGrammars"].is_array()
+            || contributes["remoteProtocols"].is_object()
+            || contributes["processPanel"].is_object()
             || contributes["dotdirSourceControl"].is_object()
             || contributes["dotdirVirtualDocuments"]
                 .as_array()
@@ -1093,7 +1117,10 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
                         .iter()
                         .any(|rule| rule["script"].is_string() || rule["native"] == true)
                 }),
-        icon: manifest["icon"].as_str().map(PathBuf::from),
+        icon: manifest["icon"].as_str().map(PathBuf::from).or_else(|| {
+            (root.join("extension.yaml").is_file() && root.join("icon.png").is_file())
+                .then(|| PathBuf::from("icon.png"))
+        }),
         local_vsix,
     };
     installed.entry.pre_release |=
@@ -1112,7 +1139,25 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
             apply_package_identity(&mut installed.entry, &xml)?;
         }
     }
-    Ok(installed)
+    if verify_identity && installed.entry.id() == crate::extension_adapter::adapter::ID {
+        crate::extension_adapter::adapter::verify(
+            root,
+            &manifest,
+            installed.entry.target_platform.as_deref(),
+        )?;
+    }
+    if incompatible {
+        ensure!(
+            crate::updates::managed(root, &installed.entry)
+                && !local_vsix
+                && root
+                    .parent()
+                    .is_some_and(|outer| outer.join(REGISTRY_MANIFEST).is_file())
+                && installed.entry.target_platform.as_deref() == target_platform(),
+            "Incompatible provider is not a managed package for this platform"
+        );
+    }
+    Ok((installed, manifest))
 }
 
 fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
@@ -1134,7 +1179,7 @@ fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
                 .attribute("Id")
                 .is_some_and(|v| v.eq_ignore_ascii_case(&entry.name))
             && identity.attribute("Version") == Some(entry.version.as_str()),
-        "The VSIX identity does not match extension/package.json"
+        "The VSIX identity does not match the extension manifest"
     );
     entry.target_platform = Some(
         identity
@@ -1168,12 +1213,29 @@ impl Installed {
 }
 
 pub(crate) fn package_in(directory: &Path) -> Option<Installed> {
-    [directory.join("extension"), directory.to_path_buf()]
-        .into_iter()
-        .find_map(|root| read_installed(&root).ok())
+    discover_package(directory).map(|(package, _)| package)
+}
+
+/// The maintenance view never hands out a manifest for activation.
+pub(crate) fn maintained_package(directory: &Path) -> Option<Installed> {
+    let root = dotdir_extension_host::discovery::package_root(directory).ok()?;
+    read_package(&root, ReadFor::Maintenance)
+        .ok()
+        .map(|(package, _)| package)
+}
+
+pub(crate) fn discover_package(directory: &Path) -> Option<(Installed, serde_json::Value)> {
+    let root = dotdir_extension_host::discovery::package_root(directory).ok()?;
+    read_package(&root, ReadFor::Activation).ok()
 }
 
 pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
+    let lock = publication::gate(directory);
+    let _publish = lock.write().unwrap();
+    ensure!(
+        extension_install::dependents_unlocked(directory, id).is_empty(),
+        "Another installed extension requires {id}"
+    );
     let mut packages = Vec::new();
     let mut roots = Vec::new();
     for entry in fs::read_dir(directory)? {
@@ -1181,7 +1243,11 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
         // A damaged or mismatched VSIX must still be removable.
         if let Some(package) = [path.join("extension"), path.clone()]
             .into_iter()
-            .find_map(|root| read_package(&root, false).ok())
+            .find_map(|root| {
+                read_package(&root, ReadFor::Removal)
+                    .ok()
+                    .map(|(package, _)| package)
+            })
             && package.entry.id() == id
         {
             let canonical = package.root.canonicalize()?;
@@ -1210,13 +1276,16 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
+    let lock = publication::gate(directory);
+    let _read = lock.read().unwrap();
+    installed_unlocked(directory)
+}
+
+pub(crate) fn installed_unlocked(directory: &Path) -> BTreeMap<String, Installed> {
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if item.file_name() == crate::native_package::LEGACY_BUILTIN {
-            continue;
-        }
-        let Some(mut package) = package_in(&item.path()) else {
+        let Some(mut package) = maintained_package(&item.path()) else {
             continue;
         };
         package.verification_failed =
@@ -1229,10 +1298,16 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
             if allowed != old_allowed {
                 return allowed;
             }
+            if package.incompatible != old.incompatible {
+                return !package.incompatible;
+            }
             (
-                crate::vscode::version_key(&package.entry.version),
+                crate::extension_adapter::version_key(&package.entry.version),
                 &package.root,
-            ) > (crate::vscode::version_key(&old.entry.version), &old.root)
+            ) > (
+                crate::extension_adapter::version_key(&old.entry.version),
+                &old.root,
+            )
         }) {
             packages.insert(id, package);
         }
@@ -1260,6 +1335,18 @@ mod tests {
         assert!(!prefer_release(&universal, Some(&native)));
         assert!(prefer_release(&entry("1.1.0", "universal"), Some(&native)));
         assert!(!prefer_release(&entry("2.0.0", "foreign"), None));
+        assert!(prefer_release(
+            &entry("1.0.0+build.7", host),
+            Some(&universal)
+        ));
+        assert!(prefer_release(
+            &entry("1.2.3-beta.10", "universal"),
+            Some(&entry("1.2.3-beta.2", host))
+        ));
+        assert!(!prefer_release(
+            &entry("not-a-version", host),
+            Some(&universal)
+        ));
     }
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -1607,6 +1694,83 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "runs the Python package CLI"]
+    fn portable_offline_upgrade_and_quickjs_activation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let extensions = dir.join("extensions");
+        let id = "example.tools";
+        fs::write(
+            dir.join("main.js"),
+            "dotdir.registerCommand('hello','Hello',c=>({message:'hello'}));",
+        )?;
+        let pack = |version: &str| -> Result<PathBuf> {
+            let value = serde_json::json!({"format":1,"api_version":1,"id":id,"name":"Tools","version":version,"runtime":"quickjs","main":"main.js",
+                "contributes":{"commands":[{"command":"hello","title":"Say hello","enablement":"isWorkspaceTrusted"}],
+                "keybindings":[{"command":"hello","key":"ctrl+h"}]}});
+            fs::write(dir.join("extension.yaml"), value.to_string())?;
+            let status = std::process::Command::new("python3")
+                .arg("-B")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../scripts/dotdir_package.py"
+                ))
+                .arg(dir)
+                .arg("--out")
+                .arg(dir)
+                .status()?;
+            ensure!(status.success(), "Packaging failed");
+            Ok(dir.join(format!("{id}-{version}-universal.dotdirext")))
+        };
+        let first = install_from_vsix(&pack("1.0.0")?, &extensions)?;
+        assert!(first.requires_enablement);
+        let (_, disabled) =
+            crate::extension_adapter::discover_with_catalog(&extensions, &Default::default());
+        assert!(disabled.portable_scripts.is_empty());
+        assert!(disabled.script_actions.is_empty());
+        let settings = crate::extension_adapter::Settings {
+            enabled: vec![id.into()],
+            ..Default::default()
+        };
+        let lookup = || {
+            crate::extension_adapter::discover_with_catalog(&extensions, &settings)
+                .1
+                .portable_scripts[id]
+                .clone()
+        };
+        assert_eq!(lookup(), first.root.canonicalize()?);
+        let (node, catalog) =
+            crate::extension_adapter::discover_with_catalog(&extensions, &settings);
+        assert!(node.is_empty());
+        let command = &catalog.script_actions[id].commands[0];
+        assert_eq!(command.id, "quickjs:example.tools:hello");
+        assert_eq!(command.shortcuts[0].key, "ctrl-h");
+        assert!(!command.in_palette(&Default::default()));
+        let newer = install_from_vsix(&pack("2.0.0")?, &extensions)?;
+        install_from_vsix(&pack("1.5.0")?, &extensions)?;
+        assert_eq!(lookup(), newer.root.canonicalize()?);
+        let host = dotdir_extension_host::ExtensionHost::new(dir.join("cache"));
+        assert!(
+            host.load_for(lookup(), Some("wrong.owner".into()))
+                .recv()?
+                .is_err()
+        );
+        host.load_for(lookup(), Some(id.into())).recv()??;
+        let reply = host
+            .invoke(
+                id.into(),
+                "hello".into(),
+                serde_json::Value::Null,
+                serde_json::Value::Null,
+            )
+            .recv()??;
+        assert_eq!(reply.message.as_deref(), Some("hello"));
+        fs::write(newer.root.join("extension.yaml"), "{}")?;
+        assert!(lookup().ends_with("example.tools-1.5.0/extension"));
+        Ok(())
+    }
+
+    #[test]
     fn imports_a_local_vsix_and_discovers_its_extension() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("package.VSIX");
@@ -1618,7 +1782,7 @@ mod tests {
             extensions.join("example.package-1.0.0/extension")
         );
         assert!(installed(&extensions)["example.package"].local_vsix);
-        let extensions_found = crate::vscode::discover(&extensions, &Default::default());
+        let extensions_found = crate::extension_adapter::discover(&extensions, &Default::default());
         assert_eq!(extensions_found[0].id, "example.package");
         assert_eq!(
             install_from_vsix(&path, &extensions).unwrap().root,
@@ -1648,5 +1812,68 @@ mod tests {
                 .contains("identity")
         );
         assert_eq!(fs::read_dir(extensions).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn manifest(name: &str) -> String {
+        json!({"publisher":"Example","name":name,"version":"1.0.0","main":"missing.js"}).to_string()
+    }
+
+    #[test]
+    fn inventory_and_activation_agree_on_nested_identity_without_running_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().join("installed");
+        let inner = outer.join("extension");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(outer.join("package.json"), manifest("outer")).unwrap();
+        let policy = crate::policy::Snapshot::default();
+        let approved =
+            || crate::extension_inventory::approved_packages(dir.path(), None, &policy).0;
+        assert!(approved().contains_key("example.outer"));
+        fs::write(inner.join("package.json"), "{").unwrap();
+        assert!(package_in(&outer).is_none() && approved().is_empty());
+        fs::write(inner.join("package.json"), manifest("inner")).unwrap();
+        assert_eq!(package_in(&outer).unwrap().entry.id(), "example.inner");
+        assert!(approved().contains_key("example.inner"));
+        fs::write(outer.join(VSIX_MANIFEST),r#"<PackageManifest><Metadata><Identity Publisher="Example" Id="other" Version="1.0.0"/></Metadata></PackageManifest>"#).unwrap();
+        assert!(package_in(&outer).is_none() && approved().is_empty());
+        // A mismatched archive can still be identified for removal.
+        assert_eq!(
+            read_package(&inner, ReadFor::Removal).unwrap().0.entry.id(),
+            "example.inner"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_manifest_links_outside_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pkg");
+        fs::create_dir(&root).unwrap();
+        let outside = dir.path().join("outside.json");
+        fs::write(&outside, manifest("external")).unwrap();
+        std::os::unix::fs::symlink(outside, root.join("package.json")).unwrap();
+        assert!(package_in(&root).is_none());
+    }
+
+    #[test]
+    fn update_candidates_cannot_claim_another_package_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = serde_json::from_str(&manifest("actual")).unwrap();
+        assert!(
+            crate::extension_adapter::validate_dependency_update(
+                dir.path(),
+                "example.claimed",
+                dir.path(),
+                &raw,
+                &Default::default()
+            )
+            .is_err()
+        );
     }
 }

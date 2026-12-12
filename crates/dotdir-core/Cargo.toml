@@ -1,19 +1,19 @@
 [package]
 name = "dotdir-core"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
+anyhow = "1"
 byteorder = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+encoding_rs = "0.8"
 log = "0.4"
 notify = { version = "8", features = ["macos_fsevent"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 globset = "0.4"
-regex = "1"
-grep-regex = "0.1"
-grep-searcher = "0.1"
 tempfile = "3"
 same-file = "1"
 

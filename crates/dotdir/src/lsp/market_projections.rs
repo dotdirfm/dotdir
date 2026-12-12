@@ -117,7 +117,7 @@ impl LanguageServers {
     pub(crate) fn load_projections(
         &mut self,
         catalog: &crate::configuration::Catalog,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
     ) -> Vec<String> {
         self.projections.clear();
         let mut errors = vec![];
@@ -155,12 +155,18 @@ impl LanguageServers {
                     }
                     ensure!(
                         !self.projections.contains_key(&ext)
-                            && crate::typescript::language(Path::new(&format!("file.{ext}")))
+                            && catalog
+                                .native_languages
+                                .language(Path::new(&format!("file.{ext}")))
                                 .is_none(),
                         "Projection conflict for {ext}"
                     );
                     let provider: projection::Factory = if rule.native {
-                        let binary = crate::native_package::provider_binary(root, id)?;
+                        let binary = crate::native_package::provider_binary(
+                            root,
+                            id,
+                            crate::native_package::Capability::Projection,
+                        )?;
                         Arc::new(external_projection::External::new(binary)?)
                     } else {
                         Arc::new(Script::load(root, &rule.script.unwrap())?)
@@ -189,8 +195,8 @@ mod tests {
         let dir = temp.path().join("example/extension");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("package.json"),
-            include_str!("../../../../examples/template-projection/package.json"),
+            dir.join("extension.yaml"),
+            include_str!("../../../../examples/template-projection/extension.yaml"),
         )
         .unwrap();
         std::fs::write(
@@ -198,8 +204,8 @@ mod tests {
             include_str!("../../../../examples/template-projection/project.js"),
         )
         .unwrap();
-        let mut settings = vscode::Settings::default();
-        let (_, catalog) = vscode::discover_with_catalog(temp.path(), &settings);
+        let mut settings = extension_adapter::Settings::default();
+        let (_, catalog) = extension_adapter::discover_with_catalog(temp.path(), &settings);
         let mut servers =
             LanguageServers::new(temp.path().into(), ExtensionLogs::default(), |_| {});
         let path = Path::new("demo.ddtemplate");
@@ -233,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires test-signed Astro and TypeScript VSIX files, public DER and template VSIX"]
+    #[ignore = "run scripts/test-installed-typescript.py --astro with disposable packages"]
     fn install_projection_packages_without_node() {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("extensions");
@@ -243,9 +249,8 @@ mod tests {
         crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
         let typescript = PathBuf::from(std::env::var_os("DOTDIR_TEST_TYPESCRIPT_VSIX").unwrap());
         crate::open_vsx::install_from_vsix(&typescript, &directory).unwrap();
-        crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
-        let template = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../dist/example.template-projection-1.0.0.dotdirext");
+        let astro = crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
+        let template = PathBuf::from(std::env::var_os("DOTDIR_TEST_TEMPLATE").unwrap());
         crate::open_vsx::install_from_vsix(&template, &directory).unwrap();
         let external = std::env::var_os("DOTDIR_TEST_ASTRO_VSCODE");
         if let Some(path) = &external {
@@ -256,7 +261,7 @@ mod tests {
             let manifest = serde_json::json!({"publisher":"astro-build","name":"astro-vscode","version":"1.0.0","contributes":{"grammars":[{"language":"astro","scopeName":"source.astro"}]}});
             std::fs::write(other.join("package.json"), manifest.to_string()).unwrap();
         }
-        let mut settings = vscode::Settings {
+        let mut settings = extension_adapter::Settings {
             enabled: vec![
                 "example.template-projection".into(),
                 "astro-build.astro-vscode".into(),
@@ -268,7 +273,7 @@ mod tests {
         let incompatible =
             serde_json::json!({"publisher":"dotdirfm","name":"typescript","version":"2.0.0"});
         assert!(
-            vscode::validate_dependency_update(
+            extension_adapter::validate_dependency_update(
                 &directory,
                 crate::native_package::ID,
                 &directory,
@@ -292,12 +297,16 @@ mod tests {
                 .any(|e| e.contains("Invalid projection version"))
         );
         assert!(!servers.projected(Path::new("Page.astro")));
-        let mut check = |settings: &vscode::Settings, expected: bool| {
-            let (extensions, catalog) = vscode::discover_with_catalog(&directory, settings);
+        let mut check = |settings: &extension_adapter::Settings, expected: bool| {
+            let (extensions, catalog) =
+                extension_adapter::discover_with_catalog(&directory, settings);
             if external.is_some() {
-                let (extension, language) =
-                    vscode::language_extension(&extensions, settings, Path::new("Page.astro"))
-                        .expect("External Astro must remain selectable");
+                let (extension, language) = extension_adapter::language_extension(
+                    &extensions,
+                    settings,
+                    Path::new("Page.astro"),
+                )
+                .expect("External Astro must remain selectable");
                 assert_eq!(extension.id, "astro-build.astro-vscode");
                 assert_eq!(language, "astro");
             }
@@ -324,11 +333,12 @@ mod tests {
         check(&settings, false);
         settings.enabled.push("dotdirfm.astro".into());
         check(&settings, true);
-        crate::native_package::set_disabled(&directory, true).unwrap();
+        crate::native_package::set_disabled(&directory, crate::native_package::ID, true).unwrap();
         check(&settings, false);
-        crate::native_package::set_disabled(&directory, false).unwrap();
+        crate::native_package::set_disabled(&directory, crate::native_package::ID, false).unwrap();
         check(&settings, true);
-        crate::open_vsx::uninstall(&directory, "dotdirfm.astro").unwrap();
+        // Simulate removal without putting the fixture in the user's Trash.
+        std::fs::rename(astro.root.parent().unwrap(), temp.path().join("removed")).unwrap();
         check(&settings, false);
         crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     }

@@ -5,10 +5,7 @@ use std::{
     collections::VecDeque,
     fs,
     path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -50,7 +47,7 @@ impl FolderSizes {
         id: u64,
         path: Location,
         filesystems: Filesystems,
-        tx: Sender<Message>,
+        tx: crate::app::WindowSender,
     ) {
         if self.active.as_ref().is_some_and(|scan| scan.path == path) {
             return;

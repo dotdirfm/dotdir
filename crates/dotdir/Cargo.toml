@@ -7,16 +7,10 @@ edition.workspace = true
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
-default = ["sevenz-extension", "tar-extension", "zip-extension", "ftp-extension", "webdav-extension", "smb-extension", "s3-extension"]
-sevenz-extension = ["dep:dotdir-sevenz"]
-tar-extension = ["dep:dotdir-tar"]
-zip-extension = ["dep:dotdir-zip"]
-ftp-extension = ["dotdir-remote/ftp"]
-webdav-extension = ["dotdir-remote/webdav"]
-smb-extension = ["dotdir-remote/smb"]
-s3-extension = ["dotdir-remote/s3"]
-
 [dependencies]
+dotdir-vscode-protocol = { path = "../dotdir-vscode-protocol" }
+dotdir-vscode-theme = { path = "../dotdir-vscode-theme" }
+dotdir-extension-api = { path = "../dotdir-extension-api" }
 similar = "2.7"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 getrandom = "0.3"
@@ -24,38 +18,27 @@ wry = "0.58.2"
 tao = { version = "0.38", optional = true }
 mime_guess = "2"
 dotdir-language-protocol = { path = "../dotdir-language-protocol" }
+dotdir-lsp-client = { path = "../dotdir-lsp-client" }
 base64 = "0.22"
 encoding_rs = "0.8"
 anyhow.workspace = true
 schemars = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-dotdir-core = { path = "../dotdir-core" }
+dotdir-core.workspace = true
+dotdir-storage = { path = "../dotdir-storage" }
+dotdir-image-viewer = { path = "../../extensions/embedded/image-viewer" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }
-dotdir-git = { path = "../../extensions/embedded/git" }
-dotdir-processes = { path = "../../extensions/embedded/processes" }
-dotdir-remote = { path = "../../extensions/embedded/remote" }
-dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
-dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
-dotdir-disk-images = { path = "../../extensions/embedded/disk-images" }
-dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
+
+dotdir-provider-api = { path = "../dotdir-provider-api" }
+dotdir-remote = { package="dotdir-remote-api", path = "../dotdir-remote-api" }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",
-    "tree-sitter-bash",
-    "tree-sitter-c",
-    "tree-sitter-css",
-    "tree-sitter-go",
-    "tree-sitter-javascript",
-    "tree-sitter-markdown",
-    "tree-sitter-python",
-    "tree-sitter-rust",
-    "tree-sitter-toml",
-    "tree-sitter-typescript",
-    "tree-sitter-yaml",
 ] }
-ts-parser-perl = "2.1.2"
+libloading = "0.8"
+tree-sitter = "0.26"
 dirs = "6"
 sys-locale = "0.3"
 chrono = "0.4"
@@ -88,7 +71,7 @@ markup5ever_rcdom = "0.3"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 smallvec = "1"
-irosashi = "0.3.2"
+irosashi = { version = "0.3.2", default-features = false }
 color = "0.3.3"
 fontsan = { version = "0.7", default-features = false, features = ["libz-rs", "woff2"] }
 ttf-parser = "0.25"
@@ -99,7 +82,8 @@ irongall = "0.2.1"
 tar = { version = "0.4.46", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 oxc_resolver = "11.25.0"
-jsonschema = { version = "0.64.1", default-features = false }
+dotdir-http = {path="../dotdir-http"}
+dotdir-schema-store = { path = "../dotdir-schema-store" }
 diffy = { version = "0.5.2", default-features = false }
 infer = { version = "0.19", default-features = false }
 
@@ -109,10 +93,17 @@ cc = "1"
 embed-resource = "3"
 
 [dev-dependencies]
+dotdir-storage = { path = "../dotdir-storage", features = ["test-support"] }
+gpui-kit = { version = "=0.11.0", features = ["tree-sitter", "test-support"] }
+# Real archive implementations used only by unit tests; shipped archives are
+# signed marketplace workers.
+dotdir-zip = { path = "../../extensions/marketplace/zip" }
+dotdir-tar = { path = "../../extensions/marketplace/tar" }
+dotdir-sevenz = { path = "../../extensions/marketplace/sevenz" }
+dotdir-git = { path = "../../extensions/marketplace/git" }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-libloading = "0.8"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]

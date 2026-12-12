@@ -2,14 +2,13 @@
 
 import argparse
 import hashlib
-import json
+import yaml
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
-import tomllib
-from xml.etree import ElementTree as ET
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from marketplace_manifest import source as source_manifest
+from dotdir_package import write_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,19 +19,19 @@ def build(inputs, destination, key, public, name="typescript"):
     if not re.fullmatch(r"[a-z0-9-]+", name):
         raise ValueError(f"Invalid extension name: {name}")
     SOURCE = ROOT / "extensions" / "marketplace" / name
-    manifest = json.loads((SOURCE / "package.json").read_bytes())
-    if manifest["publisher"] != "dotdirfm" or manifest["name"] != name or manifest["dotdirNative"]["protocol"] != 1:
-        raise ValueError(f"Invalid Marketplace manifest for {name}")
-    version = manifest["version"]
-    if (
-        version
-        != tomllib.loads((SOURCE / "Cargo.toml").read_text())["package"]["version"]
-    ):
-        raise ValueError(f"Update both package versions for {name}")
+    m = source_manifest(SOURCE)
+    if m["runtime"] != "native":
+        raise ValueError("Expected a native provider")
+    version = m["version"]
     platforms = {}
     files = {"README.md": SOURCE / "README.md"}
-    assets = list(manifest["dotdirNative"].get("assets", []))
-    assets.extend(grammar["path"] for grammar in manifest.get("contributes", {}).get("grammars", []))
+    if (SOURCE / "icon.png").is_file():
+        files["icon.png"] = SOURCE / "icon.png"
+    assets = list(m["native"].get("assets", []))
+    assets.extend(grammar["path"] for grammar in m.get("contributes", {}).get("grammars", []))
+    rules = m.get("contributes", {}).get("treeSitterGrammars", [])
+    queries = {rule[key] for rule in rules for key in ("highlights", "injections", "locals") if key in rule}
+    assets.extend(sorted(queries))
     for license_file in SOURCE.glob("LICENSE*"):
         if license_file.is_file():
             assets.append(license_file.name)
@@ -41,7 +40,7 @@ def build(inputs, destination, key, public, name="typescript"):
         source = (SOURCE / path).resolve()
         if path.is_absolute() or ".." in path.parts or not source.is_relative_to(SOURCE.resolve()) or not source.is_file():
             raise ValueError(f"Invalid extension asset {asset}")
-        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig"}:
+        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.sig", "extension.json", "extension.yaml"}:
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
     for folder in inputs:
@@ -60,15 +59,22 @@ def build(inputs, destination, key, public, name="typescript"):
         ):
             raise ValueError(f"Invalid or duplicate platform {target}")
         binary = "dotdir-" + name + (".exe" if target.startswith("win32") else "")
+        if rules:
+            binary = {"darwin": "libdotdir_tree_sitter.dylib", "linux": "libdotdir_tree_sitter.so",
+                      "win32": "dotdir_tree_sitter.dll"}[target.split("-")[0]]
         for asset in [binary, "THIRD-PARTY-NOTICES.txt", "RUST-STD-NOTICES.html"]:
             files[f"bin/{target}/{asset}"] = folder / asset
         with (folder / binary).open("rb") as stream:
             platforms[target] = hashlib.file_digest(stream, "sha256").hexdigest()
-    manifest["dotdirNative"]["platforms"] = platforms
-    raw = json.dumps(manifest, sort_keys=True).encode()
+    m["native"]["platforms"] = platforms
+    if not platforms:
+        raise ValueError("At least one platform is required")
+    if rules:
+        m["native"]["queries"] = {p: hashlib.sha256(files[p].read_bytes()).hexdigest() for p in queries}
+    portable = yaml.safe_dump(m, sort_keys=True).encode()
     with tempfile.TemporaryDirectory() as tmp:
         data, signature = Path(tmp) / "payload", Path(tmp) / "signature"
-        data.write_bytes(DOMAIN + raw)
+        data.write_bytes(DOMAIN + b"yaml\0" + portable)
         subprocess.run(
             [
                 "openssl",
@@ -102,58 +108,7 @@ def build(inputs, destination, key, public, name="typescript"):
         )
         sig = signature.read_bytes()
     target = next(iter(platforms)) if len(platforms) == 1 else "universal"
-    xml = ET.Element(
-        "PackageManifest",
-        Version="2.0.0",
-        xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011",
-    )
-    meta = ET.SubElement(xml, "Metadata")
-    ET.SubElement(
-        meta,
-        "Identity",
-        Publisher="dotdirfm",
-        Id=name,
-        Version=version,
-        TargetPlatform=target,
-        Language="en-US",
-    )
-    ET.SubElement(meta, "DisplayName").text = manifest["displayName"]
-    ET.SubElement(
-        ET.SubElement(xml, "Installation"),
-        "InstallationTarget",
-        Id="Microsoft.VisualStudio.Code",
-    )
-    ET.SubElement(
-        ET.SubElement(xml, "Assets"),
-        "Asset",
-        Type="Microsoft.VisualStudio.Code.Manifest",
-        Path="extension/package.json",
-    )
-    types = ET.Element(
-        "Types", xmlns="http://schemas.openxmlformats.org/package/2006/content-types"
-    )
-    for ext in ["vsixmanifest", "json", "md", "txt", "html", "sig", "exe"]:
-        ET.SubElement(
-            types, "Default", Extension=ext, ContentType="application/octet-stream"
-        )
-    destination.mkdir(parents=True, exist_ok=True)
-    out = destination / f"dotdirfm.{name}-{version}-{target}.dotdirext"
-    with ZipFile(out, "w", ZIP_DEFLATED) as z:
-        for name, content in [
-            ("extension.vsixmanifest", ET.tostring(xml)),
-            ("[Content_Types].xml", ET.tostring(types)),
-            ("extension/package.json", raw),
-            ("extension/package.sig", sig),
-        ]:
-            z.writestr(ZipInfo(name), content, ZIP_DEFLATED)
-        for name, path in sorted(files.items()):
-            info = ZipInfo("extension/" + name)
-            info.create_system = 3
-            info.external_attr = (
-                0o100755 if path.name.startswith("dotdir-") else 0o100644
-            ) << 16
-            z.writestr(info, path.read_bytes(), ZIP_DEFLATED)
-    return out
+    return write_archive(destination, target, portable, files, sig)
 
 
 if __name__ == "__main__":

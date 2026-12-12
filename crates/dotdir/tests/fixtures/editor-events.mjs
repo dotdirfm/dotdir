@@ -7,7 +7,7 @@ const subscriptions = ['Selection','VisibleRanges','ViewColumn'].map(name =>
     counts[name] = (counts[name] ?? 0)+1;
   }));
 // vscode-languageclient checks these constructors even for directory tabs.
-updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:'file:///drawing',viewType:'fixture.draw'}],[]]});
+updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:api.Uri.file('/drawing').toString(),viewType:'fixture.draw'}],[]]});
 const [folder,drawing]=w.tabGroups.all[0].tabs;
 check(!(folder.input instanceof api.TabInputTextDiff));
 check(!(folder.input instanceof api.TabInputCustom));
@@ -19,19 +19,21 @@ check(drawing.input instanceof api.TabInputCustom);
 check.equal(drawing.input.viewType,'fixture.draw');
 const diff=new api.TabInputTextDiff(drawing.input.uri,api.Uri.file('/modified'));
 check.equal(diff.original,drawing.input.uri);
-check.equal(diff.modified.path,'/modified');
+check.equal(diff.modified.fsPath,resolve('/modified'));
 updateEditors({active:0,panes:[[],[]]});
 const closed = [];
 w.tabGroups.onDidChangeTabs(e => closed.push(...e.closed));
 const point = character => ({line:0,character});
 function item(id) {
-  const uri = 'file:///test'+id+'.ts';
+  const uri = api.Uri.file('/test'+id+'.ts').toString();
   const selection = {anchor:point(0),active:point(2)};
   return {id,active:true,label:'test'+id,uri,selections:[selection],ranges:[{start:point(0),end:point(3)}],
     snapshot:{uri,fileName:'test'+id,version:1,revision:'1',text:'😀x',...selection}};
 }
 const a=item(1), b=item(2);
-const show=(active,...panes)=>receiveWindow({kind:'editors',active,panes});
+check.throws(() => receiveServiceFrame({kind:'editors'}), /Unsupported host service protocol/);
+check.throws(() => receiveServiceFrame({protocol:2,event:{kind:'editors'}}), /Unsupported host service protocol/);
+const show=(active,...panes)=>receiveServiceFrame({protocol:1,event:{kind:'editors',active,panes}});
 show(0,[a],[b]);
 const editor=w.activeTextEditor;
 check.equal(editor.selection.active.character,2);
@@ -118,7 +120,7 @@ if (languageSession) {
 }
 
 {
-  const uri=api.Uri.parse('file:///closed.ts');
+  const uri=api.Uri.file('/closed.ts');
   const a=api.languages.createDiagnosticCollection('one'), b=api.languages.createDiagnosticCollection('two');
   const changes=[];
   const subscription=api.languages.onDidChangeDiagnostics(({uris})=>changes.push(uris.map(u=>u.path)));
@@ -138,7 +140,7 @@ if (languageSession) {
   b.set(uri,[warning]);
   b.dispose();
   check.deepEqual(api.languages.getDiagnostics(),[]);
-  check.deepEqual(changes,Array(7).fill(['/closed.ts']));
+  check.deepEqual(changes,Array(7).fill([uri.path]));
   receiveWindow({kind:'diagnostics',uri:uri.toString(),items:[warning]});
   check(api.languages.getDiagnostics(uri)[0].range instanceof api.Range);
   subscription.dispose();
@@ -210,9 +212,9 @@ if (languageSession) {
 // Neo Git Graph reads the legacy path and subscribes to workspace and document
 // events during activation, before creating its webview.
 {
-  const base=dirname(fileURLToPath(import.meta.url));
+  const base=(await import('node:path')).dirname(fileURLToPath(import.meta.url));
   let root;
-  const context=extensionStorageContext(resolve(base,'state.sqlite3'),base,'fixture.graph',()=>root);
+  const context=extensionStorageContext(base,'fixture.graph',()=>root);
   check.equal(context.globalStoragePath,context.globalStorageUri.fsPath);
   check.equal(context.logPath,context.logUri.fsPath);
   check(existsSync(context.logPath));
@@ -301,5 +303,107 @@ if (languageSession) {
   } finally {
     extensions.delete(owner);
     windowEvent = previous;
+  }
+}
+
+// Cancellation during the pre-save revision check must prevent the later write.
+{
+  const previous = filesystemSend, replies = [];
+  filesystemSend = message => replies.push(message);
+  let release, writes = 0;
+  const provider = registerFileSystemProvider('canceltest', {
+    readFile: () => new Promise(resolve => { release = resolve; }),
+    writeFile: () => { writes++; },
+  });
+  try {
+    const params = {method:'saveDocument', uri:'canceltest:/a', data:'Yg==',
+      digest:createHash('sha256').update('a').digest('hex')};
+    const pending = receiveFilesystem({op:'call',id:12,params});
+    await receiveFilesystem({op:'cancel',id:12});
+    release(Buffer.from('a'));
+    await pending;
+    check.equal(writes, 0);
+    check.equal(replies.some(m => m.id === 12), false);
+    const failed = receiveFilesystem({op:'call',id:13,params});
+    release(Buffer.from('changed'));
+    await failed;
+    check.match(replies.at(-1).error, /file changed/);
+    check.equal(pendingFileCalls.size, 0);
+  } finally {
+    provider.dispose();
+    filesystemSend = previous;
+  }
+}
+
+// A listener can outlive activation and run in a different extension's turn.
+{
+  const previous = windowEvent, emitter = new EventEmitter();
+  let request;
+  windowEvent = e => {
+    request = e;
+    receiveWindow({kind:'documentResponse', id:e.id, value:[]});
+  };
+  try {
+    commandLog.run('subscriber.tools', () => emitter.event(() => getLanguages()));
+    commandLog.run('publisher.tools', () => emitter.fire());
+    check.equal(request.owner, 'subscriber.tools');
+  } finally {
+    emitter.dispose();
+    windowEvent = previous;
+  }
+}
+
+{
+  const doc = new TextDocument({ fileName: '/example.txt', languageId: 'plaintext', text: 'ab\nc', version: 1 });
+  check.deepEqual(doc.validatePosition({line: -1, character: 2}), new Position(0, 0));
+  check.deepEqual(doc.validateRange(new Range(0, 7, 9, 0)), new Range(0, 2, 1, 1));
+  check.equal(doc.getText(), 'ab\nc');
+}
+
+// Both hosts must preserve extension object identity semantics across the wire,
+// and reject malformed tags before invoking an extension callback.
+{
+  const input = {
+    type: 'range', value: [1, 2], bytes: Uint8Array.of(0, 255),
+    location: new Range(1, 2, 3, 4), uri: api.Uri.file('/fixture.ts'),
+  };
+  const decoded = unpack(JSON.parse(JSON.stringify(pack(input))));
+  check.deepEqual(decoded.value, input.value);
+  check.deepEqual(decoded.bytes, input.bytes);
+  check(decoded.location.isEqual(input.location));
+  check.equal(decoded.uri.toString(), input.uri.toString());
+  for (const bad of [
+    { type: 'range', value: [1, 2] },
+    { type: 'position', value: [0, '1'] },
+    { type: 'object', value: [['key']] },
+    { type: 'workspaceEdit', value: null },
+  ]) check.throws(() => unpack(bad), /Invalid extension command result/);
+}
+
+{
+  const previous = filesystemSend, replies = [];
+  filesystemSend = message => replies.push(message);
+  let mutations = 0;
+  const provider = registerFileSystemProvider('readonlytest', {
+    readFile: () => Uint8Array.of(1, 2),
+    writeFile: () => mutations++,
+    privateMethod: () => mutations++,
+  }, { isReadonly: true });
+  const call = params => receiveFilesystem({
+    op: 'call', id: 33, params: { uri: 'readonlytest:/a', ...params },
+  });
+  try {
+    await call({ method: 'privateMethod' });
+    check.match(replies.at(-1).error, /Unknown filesystem operation/);
+    await call({ method: 'writeFile', data: 'YQ==' });
+    check.equal(replies.at(-1).code, 'NoPermissions');
+    check.equal(mutations, 0);
+    await call({ method: 'readFile', limit: 1 });
+    check.match(replies.at(-1).error, /read limit/);
+    await call({ method: 'readFile', limit: 2 });
+    check.equal(replies.at(-1).value, 'AQI=');
+  } finally {
+    provider.dispose();
+    filesystemSend = previous;
   }
 }

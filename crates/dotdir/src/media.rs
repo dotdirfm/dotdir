@@ -1,11 +1,11 @@
 use crate::{
-    archive::{Location, PREVIEW_LIMIT, VirtualFile},
+    archive::Location,
     commands::MediaState,
     filesystems::Filesystems,
     media_native::NativeMedia,
     model::{SortOrder, read_location},
 };
-use dotdir_core::{copy::CancelToken, watch::FsWatcher};
+use dotdir_core::watch::FsWatcher;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -18,25 +18,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const VIEWER_TITLE: &str = "Image & Video Viewer";
-pub(crate) const VIEWER_PRIORITY: i32 = 10;
-const IMAGE_PATTERNS: &[&str] = &[
-    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp", "*.ico", "*.svg", "*.avif", "*.tiff",
-    "*.tif",
-];
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "webm", "ogv", "ogg", "mov"];
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-const EXTRA_VIDEO_EXTENSIONS: &[&str] = &["mkv", "avi", "mpeg", "mpg", "wmv", "flv"];
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-const EXTRA_VIDEO_EXTENSIONS: &[&str] = &[];
+mod preview;
+use dotdir_image_viewer::{MediaDeclaration, StillFormat, image_extension};
+use preview::{MediaData, Preview};
 
-fn video_extensions() -> impl Iterator<Item = &'static str> {
-    VIDEO_EXTENSIONS
-        .iter()
-        .chain(EXTRA_VIDEO_EXTENSIONS)
-        .copied()
-}
-
+pub(crate) static VIEWER: std::sync::LazyLock<MediaDeclaration> = std::sync::LazyLock::new(|| {
+    serde::Deserialize::deserialize(&crate::bundled::MEDIA.contributions["mediaViewer"])
+        .expect("valid media viewer")
+});
 #[derive(Clone)]
 pub struct MediaFilter {
     matcher: GlobSet,
@@ -58,10 +47,12 @@ impl MediaFilter {
     pub(crate) fn bundled() -> &'static Self {
         static FILTER: OnceLock<MediaFilter> = OnceLock::new();
         FILTER.get_or_init(|| {
-            let patterns = IMAGE_PATTERNS
+            let patterns = VIEWER
+                .images
                 .iter()
-                .map(|pattern| (*pattern).to_owned())
-                .chain(video_extensions().map(|extension| format!("*.{extension}")));
+                .copied()
+                .chain(VIEWER.video_extensions())
+                .map(|extension| format!("*.{extension}"));
             Self::new(patterns).expect("valid bundled media patterns")
         })
     }
@@ -85,28 +76,15 @@ impl MediaFilter {
     }
 }
 
-pub fn image_format(path: &Location) -> Option<ImageFormat> {
+pub fn image_format(path: &Location) -> Option<StillFormat> {
     image_extension(path.extension()?.to_str()?)
 }
-pub(crate) fn image_extension(ext: &str) -> Option<ImageFormat> {
-    match ext.to_ascii_lowercase().as_str() {
-        "png" => Some(ImageFormat::Png),
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "gif" => Some(ImageFormat::Gif),
-        "webp" => Some(ImageFormat::Webp),
-        "bmp" => Some(ImageFormat::Bmp),
-        "ico" => Some(ImageFormat::Ico),
-        "svg" => Some(ImageFormat::Svg),
-        "tif" | "tiff" => Some(ImageFormat::Tiff),
-        _ => None,
-    }
-}
-
 pub fn is_video(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            video_extensions()
+            VIEWER
+                .video_extensions()
                 .any(|video_extension| extension.eq_ignore_ascii_case(video_extension))
         })
 }
@@ -149,12 +127,6 @@ enum Backend {
     Error(String),
 }
 
-enum MediaData {
-    Image(Arc<RenderImage>),
-    Avif(Vec<u8>),
-    Video(VirtualFile, String),
-}
-
 pub struct MediaViewer {
     pub(crate) viewer_menu: Option<crate::viewer_presentation::ViewerMenu>,
     pub path: Location,
@@ -167,7 +139,7 @@ pub struct MediaViewer {
     backend: Backend,
     visible: bool,
     generation: u64,
-    image_epoch: usize,
+    preview: Preview,
     zoom: f32,
     status: String,
     watched_path: Arc<Mutex<Option<PathBuf>>>,
@@ -175,7 +147,6 @@ pub struct MediaViewer {
     watch_task: Option<Task<()>>,
     gallery_task: Option<Task<()>>,
     file_task: Option<Task<()>>,
-    file_cancel: CancelToken,
     video_task: Option<Task<()>>,
 }
 impl EventEmitter<MediaEvent> for MediaViewer {}
@@ -194,6 +165,7 @@ impl MediaViewer {
         filter: MediaFilter,
         hidden: bool,
         sort: SortOrder,
+        preloaded: Option<(StillFormat, Vec<u8>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -230,7 +202,7 @@ impl MediaViewer {
             gallery: Gallery::default(),
             visible: true,
             generation: 0,
-            image_epoch: 0,
+            preview: Preview::new(preloaded),
             zoom: 1.,
             status: String::new(),
             watched_path,
@@ -238,7 +210,6 @@ impl MediaViewer {
             watch_task: None,
             gallery_task: None,
             file_task: None,
-            file_cancel: CancelToken::new(),
             video_task: None,
         };
         this.watch_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -297,20 +268,16 @@ impl MediaViewer {
         }));
     }
     fn load_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.file_cancel.cancel();
         self.file_task = None;
         self.video_task = None;
         self.zoom = 1.;
-        self.image_epoch = self.image_epoch.wrapping_add(1);
         *self.watched_path.lock().unwrap() = self.path.host_path().map(Path::to_path_buf);
         if let Backend::Image(source) = &self.backend {
             source.remove_asset(cx);
         }
-        let video = is_video(self.path.name_path());
-        let avif = self
-            .path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("avif"));
+        let request = self.preview.begin(&self.path);
+        let epoch = self.preview.epoch();
+        let video = request.video();
         self.status = if video {
             "Loading video…"
         } else {
@@ -319,48 +286,24 @@ impl MediaViewer {
         .into();
         self.backend = Backend::Loading;
 
-        if let Some(local) = self.path.local()
-            && (!video || !cfg!(any(target_os = "windows", target_os = "linux")))
-        {
-            if video || avif {
-                let native = NativeMedia::new(local, video, window, cx);
-                self.set_native(native, video, window, cx);
-            } else {
-                self.set_image(ImageSource::from(local.to_path_buf()));
-            }
+        if let Some(local) = request.native_path() {
+            let native = NativeMedia::new(local, video, window, cx);
+            self.set_native(native, video, window, cx);
             cx.notify();
             return;
         }
 
-        let path = self.path.clone();
         let filesystems = self.filesystems.clone();
-        self.file_cancel = CancelToken::new();
-        let cancel = self.file_cancel.clone();
         let svg_renderer = cx.svg_renderer();
-        let read = cx.background_executor().spawn(async move {
-            if video {
-                let extension = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .unwrap_or_default();
-                let file = path.open_seekable(&filesystems, &cancel)?;
-                Ok(MediaData::Video(file, extension.to_ascii_lowercase()))
-            } else {
-                let bytes = path.read_limited(&filesystems, PREVIEW_LIMIT, &cancel)?;
-                if avif {
-                    Ok(MediaData::Avif(bytes))
-                } else {
-                    let format = image_format(&path)
-                        .ok_or_else(|| anyhow::anyhow!("Unsupported image format"))?;
-                    Ok(MediaData::Image(
-                        Image::from_bytes(format, bytes).to_image_data(svg_renderer)?,
-                    ))
-                }
-            }
-        });
+        let read = cx
+            .background_executor()
+            .spawn(async move { request.read(&filesystems, svg_renderer) });
         self.file_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result: anyhow::Result<MediaData> = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.preview.epoch() != epoch {
+                    return;
+                }
                 let was_focused = this.focus.contains_focused(window, cx);
                 match result {
                     Ok(MediaData::Image(image)) => this.set_image(ImageSource::from(image)),
@@ -489,6 +432,7 @@ impl MediaViewer {
     }
     pub fn navigate(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = self.gallery.neighbor(delta) {
+            self.preview.navigate();
             self.path = path;
             self.gallery.index = self.gallery.paths.iter().position(|p| p == &self.path);
             self.load_current(window, cx);
@@ -557,18 +501,12 @@ impl MediaViewer {
             .into_any_element()
     }
 }
-impl Drop for MediaViewer {
-    fn drop(&mut self) {
-        self.file_cancel.cancel();
-    }
-}
-
 impl Render for MediaViewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.backend {
             Backend::Loading => div().child(self.status.clone()).into_any_element(),
             Backend::Image(source) => div()
-                .id(("zoom-scroll", self.image_epoch))
+                .id(("zoom-scroll", self.preview.epoch()))
                 .size_full()
                 .overflow_scroll()
                 .flex()
@@ -577,7 +515,7 @@ impl Render for MediaViewer {
                 })
                 .child(
                     img(source.clone())
-                        .id(("media-image", self.image_epoch))
+                        .id(("media-image", self.preview.epoch()))
                         .flex_shrink_0()
                         .when(self.zoom > 0., |s| {
                             s.w(relative(self.zoom)).h(relative(self.zoom))

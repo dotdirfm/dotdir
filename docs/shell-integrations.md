@@ -52,7 +52,7 @@ Treat terminal output as untrusted.
 
 **Scripts run with your account permissions in every matching new shell.**
 Review both files first. To authorize a specific version, run
-`cat extension.json hook.bash | shasum -a 256` and put the resulting lowercase
+`cat extension.yaml hook.bash | shasum -a 256` and put the resulting lowercase
 digest in `shell-integrations.json` beside DotDir's user settings, for example
 `{"example.mybash":"<digest>"}`. Remove the entry to revoke future launches.
 Changing either file invalidates approval. Enterprise package restrictions
@@ -193,7 +193,7 @@ The contribution is declarative and needs no executable entry point.
 }
 ```
 
-Legacy declarative `extension.json` packages use the same array at top-level
+Legacy declarative `extension.yaml` packages use the same array at top-level
 `shellPrompts`. In user settings, `vscode.configuration` stores preset choices
 under `dotdir.shellPromptPreset`. Each value is an extension ID followed by
 `/` and the preset ID. For example, this selects Worktree everywhere except
@@ -238,7 +238,7 @@ A QuickJS extension can add named locations, handle a command, or supply
 suggestions and semantic colors. For example, put these two files in a
 subdirectory of the profile's `extensions` directory and restart DotDir.
 
-**extension.json**
+**extension.yaml**
 
 ```json
 {

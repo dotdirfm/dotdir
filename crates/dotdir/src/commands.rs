@@ -1,3 +1,4 @@
+pub(crate) mod panel;
 use gpui_kit::{Action, App, KeyBinding, KeyContext, Keymap};
 #[cfg(test)]
 use gpui_kit::{Keystroke, Modifiers};
@@ -63,7 +64,7 @@ pub struct CommandState {
     pub declaration: bool,
     pub type_definition: bool,
     pub rename_symbol: bool,
-    pub native_typescript: bool,
+    pub native_language: bool,
     pub organize_imports: bool,
     pub sort_imports: bool,
     pub remove_unused_imports: bool,
@@ -127,7 +128,7 @@ pub enum Availability {
     Declaration,
     TypeDefinition,
     RenameSymbol,
-    NativeTypeScript,
+    NativeLanguage,
     OrganizeImports,
     SortImports,
     RemoveUnusedImports,
@@ -178,12 +179,7 @@ impl Availability {
                     && state.operation_idle
                     && (!state.provider || state.remote_download)
             }
-            Self::RemoteConnections => {
-                state.panels_visible
-                    && dotdir_remote::Protocol::ALL
-                        .into_iter()
-                        .any(dotdir_remote::Protocol::enabled)
-            }
+            Self::RemoteConnections => state.panels_visible,
             #[cfg(target_os = "macos")]
             Self::RemoveQuarantine => {
                 local
@@ -224,7 +220,7 @@ impl Availability {
             Self::CallHierarchy => state.panels_visible && state.call_hierarchy,
             Self::TypeHierarchy => state.panels_visible && state.type_hierarchy,
             Self::References => state.panels_visible && state.references,
-            Self::NativeTypeScript => state.panels_visible && state.native_typescript,
+            Self::NativeLanguage => state.panels_visible && state.native_language,
             Self::OrganizeImports => state.panels_visible && state.organize_imports,
             Self::SortImports => state.panels_visible && state.sort_imports,
             Self::RemoveUnusedImports => state.panels_visible && state.remove_unused_imports,
@@ -1158,36 +1154,36 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::TextDocument,
     },
     Command {
-        id: "typescript.projectStatus",
-        title: "TypeScript: Show Project Status",
+        id: "nativeLanguage.projectStatus",
+        title: "Native Language Server: Show Project Status",
         key: "",
         context: "TextEditor",
-        availability: Availability::NativeTypeScript,
+        availability: Availability::NativeLanguage,
     },
     Command {
-        id: "typescript.restart",
-        title: "TypeScript: Restart Native Server",
+        id: "nativeLanguage.restart",
+        title: "Native Language Server: Restart",
         key: "",
         context: "TextEditor",
-        availability: Availability::NativeTypeScript,
+        availability: Availability::NativeLanguage,
     },
     Command {
         id: "source.organizeImports",
-        title: "TypeScript: Organize Imports",
+        title: "Organize Imports",
         key: "",
         context: "TextEditor",
         availability: Availability::OrganizeImports,
     },
     Command {
         id: "source.sortImports",
-        title: "TypeScript: Sort Imports",
+        title: "Sort Imports",
         key: "",
         context: "TextEditor",
         availability: Availability::SortImports,
     },
     Command {
         id: "source.removeUnusedImports",
-        title: "TypeScript: Remove Unused Imports",
+        title: "Remove Unused Imports",
         key: "",
         context: "TextEditor",
         availability: Availability::RemoveUnusedImports,
@@ -1544,8 +1540,8 @@ const USER_BINDING: gpui_kit::KeyBindingMetaIndex = gpui_kit::KeyBindingMetaInde
 
 /// Refresh extension shortcuts and the selected profile above the defaults.
 /// User bindings retain the last layer.
-pub fn bind_extensions(
-    extensions: &[crate::vscode::Extension],
+pub fn bind_extensions<'a>(
+    extensions: impl Iterator<Item = &'a [crate::extension_actions::ExtensionCommand]>,
     profile: Vec<KeyBinding>,
     cx: &mut App,
 ) {
@@ -1560,9 +1556,8 @@ pub fn bind_extensions(
         .cloned()
         .partition(|b| b.meta() == Some(USER_BINDING) && b.action().as_any().is::<RunCommand>());
     let mut bindings = defaults;
-    for extension in extensions {
-        let mut shortcuts: Vec<_> = extension
-            .commands
+    for commands in extensions {
+        let mut shortcuts: Vec<_> = commands
             .iter()
             .flat_map(|cmd| cmd.shortcuts.iter().map(move |s| (cmd, s)))
             .collect();

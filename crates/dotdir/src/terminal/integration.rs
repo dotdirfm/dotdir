@@ -6,14 +6,6 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(serde::Deserialize)]
-struct Manifest {
-    id: String,
-    api_version: u32,
-    runtime: String,
-    #[serde(rename = "shellIntegrations")]
-    providers: Vec<Contribution>,
-}
-#[derive(serde::Deserialize)]
 struct Contribution {
     executables: Vec<String>,
     #[serde(default)]
@@ -30,17 +22,74 @@ pub(super) struct Provider {
     script: String,
 }
 
+macro_rules! hook {
+    ($name:literal,$file:literal) => {
+        (
+            crate::bundled::declaration(include_str!(concat!(
+                "../../../../extensions/embedded/shell-",
+                $name,
+                "/extension.yaml"
+            ))),
+            $file,
+            include_str!(concat!(
+                "../../../../extensions/embedded/shell-",
+                $name,
+                "/",
+                $file
+            )),
+        )
+    };
+}
+type Hook = (
+    dotdir_extension_api::ExtensionManifest,
+    &'static str,
+    &'static str,
+);
+static BUNDLED: std::sync::LazyLock<[Hook; 4]> = std::sync::LazyLock::new(|| {
+    [
+        hook!("bash", "integration.bash"),
+        hook!("zsh", "integration.zsh"),
+        hook!("fish", "integration.fish"),
+        hook!("powershell", "integration.ps1"),
+    ]
+});
+
+fn eligible(manifest: &dotdir_extension_api::ExtensionManifest) -> bool {
+    let id = manifest.identity.id();
+    if crate::bundled::check_external(&id).is_err() || !manifest.dependencies.is_empty() {
+        return false;
+    }
+    let Some((base, _, _)) = BUNDLED
+        .iter()
+        .find(|(base, _, _)| base.identity.id().eq_ignore_ascii_case(&id))
+    else {
+        return true;
+    };
+    let version = |m: &dotdir_extension_api::ExtensionManifest| {
+        m.identity
+            .version()
+            .and_then(|v| node_semver::Version::parse(v).ok())
+    };
+    version(manifest)
+        .zip(version(base))
+        .is_some_and(|(candidate, bundled)| candidate >= bundled)
+}
+
 // Discovery and launch share the same approval checks and precedence.
 fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, Provider)> {
     let mut result = Vec::new();
-    let mut load = |bytes: &[u8], read: &dyn Fn(&str, &str) -> Option<String>| {
-        let Ok(manifest) = serde_json::from_slice::<Manifest>(bytes) else {
-            return;
-        };
-        if manifest.api_version != 1 || manifest.runtime != "declarative" {
+    let mut load = |manifest: &dotdir_extension_api::ExtensionManifest,
+                    read: &dyn Fn(&str, &str) -> Option<String>| {
+        if manifest.api_version != Some(1) || !manifest.runtimes.is_empty() {
             return;
         }
-        for entry in manifest.providers {
+        let Some(group) = manifest.contributions.get("shellIntegrations") else {
+            return;
+        };
+        let Ok(entries) = serde_json::from_value::<Vec<Contribution>>(group.clone()) else {
+            return;
+        };
+        for entry in entries {
             if !matches!(
                 entry.startup.as_str(),
                 "bash" | "zsh" | "fish" | "powershell"
@@ -52,7 +101,7 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             }) {
                 continue;
             }
-            if let Some(script) = read(&manifest.id, &entry.script) {
+            if let Some(script) = read(&manifest.identity.id(), &entry.script) {
                 let provider = Provider {
                     prompt: entry.prompt.clone(),
                     startup: entry.startup.clone(),
@@ -70,11 +119,43 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
     {
         let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
         paths.sort();
+        // Loose hooks lack policy receipts. Packaged hooks also need an
+        // explicit local approval for the exact manifest and script bytes.
+        let policy = crate::policy::current();
+        if policy.restricts_packages() {
+            paths.clear();
+        }
+        let (packages, _) = crate::extension_inventory::approved_packages(
+            &profile.join("extensions"),
+            None,
+            &policy,
+        );
+        for (id, (_, root, manifest)) in packages {
+            if approvals.get(&id).is_some()
+                && manifest["dotdirManifestSha256"].is_string()
+                && manifest["contributes"]["shellIntegrations"].is_array()
+                && manifest["dotdirDependencies"]
+                    .as_object()
+                    .is_none_or(|deps| deps.is_empty())
+            {
+                paths.push(root);
+            }
+        }
         for path in paths {
-            let Ok(bytes) = std::fs::read(path.join("extension.json")) else {
+            let Ok(bytes) = dotdir_extension_host::discovery::portable_path(&path)
+                .and_then(|p| Ok(std::fs::read(p)?))
+            else {
                 continue;
             };
-            load(&bytes, &|id, name| {
+            let Some(manifest) = dotdir_extension_api::manifest_bytes(&bytes)
+                .ok()
+                .filter(|raw| raw["runtime"] == "declarative")
+                .and_then(|raw| dotdir_extension_api::ExtensionManifest::dotdir(raw).ok())
+                .filter(eligible)
+            else {
+                continue;
+            };
+            load(&manifest, &|id, name| {
                 let expected = approvals.get(id)?.as_str()?;
                 let file = path.join(name).canonicalize().ok()?;
                 if !file.starts_with(path.canonicalize().ok()?) || !file.is_file() {
@@ -89,32 +170,11 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             });
         }
     }
-    macro_rules! bundled {
-        ($name:literal,$file:literal) => {
-            load(
-                include_bytes!(concat!(
-                    "../../../../extensions/embedded/shell-",
-                    $name,
-                    "/extension.json"
-                )),
-                &|_, name| {
-                    (name == $file).then(|| {
-                        include_str!(concat!(
-                            "../../../../extensions/embedded/shell-",
-                            $name,
-                            "/",
-                            $file
-                        ))
-                        .to_owned()
-                    })
-                },
-            )
-        };
+    for (manifest, file, script) in BUNDLED.iter() {
+        load(manifest, &|_, name| {
+            (name == *file).then(|| script.to_string())
+        });
     }
-    bundled!("bash", "integration.bash");
-    bundled!("zsh", "integration.zsh");
-    bundled!("fish", "integration.fish");
-    bundled!("powershell", "integration.ps1");
     result
 }
 
@@ -416,15 +476,15 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("extensions/test");
     std::fs::create_dir_all(&root).unwrap();
-    let manifest = r#"{"id":"test","api_version":1,"runtime":"declarative","shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}"#;
-    std::fs::write(root.join("extension.json"), manifest).unwrap();
+    let manifest = r#"{"format":1,"version":"1.0.0","id":"demo.test","name":"Test","api_version":1,"runtime":"declarative","contributes":{"shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}}"#;
+    std::fs::write(root.join("extension.yaml"), manifest).unwrap();
     std::fs::write(root.join("hook"), "hello").unwrap();
     let lookup = || provider("mybash", Some(dir.path()));
     assert!(lookup().is_none());
     let digest = Sha256::digest(format!("{manifest}hello"));
     std::fs::write(
         dir.path().join("shell-integrations.json"),
-        json!({"test":format!("{digest:x}")}).to_string(),
+        json!({"demo.test":format!("{digest:x}")}).to_string(),
     )
     .unwrap();
     assert_eq!(lookup().unwrap().script, "hello");
@@ -460,15 +520,15 @@ fn discovery_requires_approval_and_finds_custom_installations_without_execution(
     let exe = bin.join(format!("custom-shell{}", std::env::consts::EXE_SUFFIX));
     fs::write(&exe, "not a real shell").unwrap();
     let manifest = json!({
-        "id":"custom","api_version":1,"runtime":"declarative",
+        "format":1,"id":"demo.custom","version":"1.0.0","name":"Custom","api_version":1,"runtime":"declarative","contributes":{
         "shellIntegrations":[{
             "executables":["custom-shell","missing-shell"],"label":"Custom",
             "startup":"powershell","script":"hook",
             "searchDirectories":{(std::env::consts::OS):[bin,bin]}
-        }]
+        }]}
     })
     .to_string();
-    fs::write(ext.join("extension.json"), &manifest).unwrap();
+    fs::write(ext.join("extension.yaml"), &manifest).unwrap();
     fs::write(ext.join("hook"), "hook").unwrap();
     let lookup = |dirs: &[std::path::PathBuf]| {
         discover(Some(root), dirs)
@@ -480,7 +540,7 @@ fn discovery_requires_approval_and_finds_custom_installations_without_execution(
     let digest = Sha256::digest(format!("{manifest}hook"));
     fs::write(
         root.join("shell-integrations.json"),
-        json!({"custom":format!("{digest:x}")}).to_string(),
+        json!({"demo.custom":format!("{digest:x}")}).to_string(),
     )
     .unwrap();
     #[cfg(unix)]
@@ -513,4 +573,72 @@ fn discovery_keeps_the_first_launch_path_and_distinct_installations() {
     }
     assert!(directory("relative/bin").is_none());
     assert!(directory("${DOTDIR_MISSING_TEST_DIRECTORY}/bin").is_none());
+}
+
+#[test]
+fn portable_bash_uses_the_same_contribution_and_requires_local_approval() {
+    use std::fs;
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("extensions/bash");
+    fs::create_dir_all(&root).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.yaml");
+    fs::write(root.join("extension.yaml"), bytes).unwrap();
+    fs::write(root.join("integration.bash"), "local script").unwrap();
+    let lookup = || provider("bash", Some(profile.path())).unwrap();
+    let bundled = provider("bash", None).unwrap();
+    assert_eq!(lookup().script, bundled.script);
+    let digest = Sha256::new()
+        .chain_update(bytes)
+        .chain_update(b"local script")
+        .finalize();
+    fs::write(
+        profile.path().join("shell-integrations.json"),
+        json!({"dotdir.shell-bash":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(lookup().script, "local script");
+    assert_eq!(lookup().prompt, bundled.prompt);
+    fs::write(root.join("integration.bash"), "changed").unwrap();
+    assert_eq!(lookup().script, bundled.script);
+}
+
+#[test]
+fn installed_shell_requires_matching_package_and_separate_script_approval() {
+    use std::fs;
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("extensions/bash/extension");
+    fs::create_dir_all(&root).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.yaml");
+    fs::write(root.join("extension.yaml"), bytes).unwrap();
+    fs::write(root.join("integration.bash"), "installed").unwrap();
+    let lookup = || provider("bash", Some(profile.path())).unwrap().script;
+    let bundled = provider("bash", None).unwrap().script;
+    assert_eq!(lookup(), bundled);
+    let digest = Sha256::new()
+        .chain_update(bytes)
+        .chain_update(b"installed")
+        .finalize();
+    fs::write(
+        profile.path().join("shell-integrations.json"),
+        json!({"dotdir.shell-bash":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(lookup(), "installed");
+    fs::write(root.join("package.json"), "{}").unwrap();
+    assert_eq!(lookup(), bundled);
+}
+
+#[test]
+fn older_hook_cannot_shadow_the_bundled_version() {
+    let mut raw: Value = dotdir_extension_api::manifest_str(include_str!(
+        "../../../../extensions/embedded/shell-bash/extension.yaml"
+    ))
+    .unwrap();
+    for (version, expected) in [("0.9.9", false), ("1.0.0", true), ("1.1.0", true)] {
+        raw["version"] = version.into();
+        assert_eq!(
+            eligible(&dotdir_extension_api::ExtensionManifest::dotdir(raw.clone()).unwrap()),
+            expected
+        );
+    }
 }

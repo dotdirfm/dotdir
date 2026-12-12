@@ -45,7 +45,7 @@ pub fn probe(path: &Path) -> Option<Version> {
         process::Stdio,
         time::{Duration, Instant},
     };
-    let mut child = crate::vscode::background_command(path)
+    let mut child = crate::extension_adapter::background_command(path)
         .env_remove("NODE_OPTIONS")
         .arg("--version")
         .stdin(Stdio::null())
@@ -406,9 +406,9 @@ fn install(v: &Version, sums: &[u8], sig: &[u8], bytes: &[u8]) -> Result<PathBuf
 
 // Dependency exports are live JS objects. Resolve the whole connected component together.
 pub fn requirements(
-    extensions: &[crate::vscode::Extension],
+    extensions: &[crate::extension_adapter::Extension],
     id: &str,
-    settings: &crate::vscode::Settings,
+    settings: &crate::extension_adapter::Settings,
 ) -> Vec<String> {
     let mut ids = BTreeSet::from([id.to_lowercase()]);
     loop {
@@ -449,9 +449,11 @@ mod tests {
     #[test]
     #[ignore = "requires the installed Go and Vira packages and compatible runtimes"]
     fn installed_requirements() {
-        let settings = crate::vscode::Settings::default();
-        let packages =
-            crate::vscode::discover(&crate::profile::config().join("extensions"), &settings);
+        let settings = crate::extension_adapter::Settings::default();
+        let packages = crate::extension_adapter::discover(
+            &crate::profile::config().join("extensions"),
+            &settings,
+        );
         let all = inventory(None);
         for (id, expected) in [
             ("golang.go", ">=22.22.0"),

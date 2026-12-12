@@ -1,16 +1,17 @@
-//! Bundled providers choose their language, project and launcher. The session
+//! Native providers choose their language, project and launcher. The session
 //! owns the standard LSP handshake regardless of how the executable is packaged.
 use super::*;
 
-pub(crate) struct Registration {
-    pub id: &'static str,
+pub(crate) struct Registration<'a> {
+    pub id: &'a str,
     pub restricted_mode: bool,
+    pub projected: bool,
 }
 
 impl LanguageServers {
     pub(super) fn attach_bundled(
         &mut self,
-        provider: Registration,
+        provider: Registration<'_>,
         partition: Option<&str>,
         project: Project,
         id: u64,
@@ -23,9 +24,9 @@ impl LanguageServers {
             return None;
         }
         let uri = file_uri(path)?;
-        self.expire_idle(Instant::now());
         // A profile schema has different initialization options from project JSON.
-        let projection = (provider.id == crate::typescript::ID)
+        let projection = provider
+            .projected
             .then(|| self.projections.get(path.extension()?.to_str()?).cloned())
             .flatten();
         if projection.is_some()
@@ -36,18 +37,49 @@ impl LanguageServers {
             return None;
         }
         let partition = if projection.is_some() {
-            Some("dotdir.projected-typescript")
+            Some(format!("{}.projected", provider.id))
         } else {
-            partition
+            partition.map(str::to_owned)
         };
-        let key = (partition.unwrap_or(provider.id).to_owned(), project);
-        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
-            self.next_session += 1;
+        let key = sessions::Provider::Native {
+            id: provider.id.into(),
+            partition,
+        };
+        let launch = launch();
+        if let Some((pool, inventory)) = &self.native_pool
+            && launch.protocol == Protocol::Standard
+        {
+            self.sessions.expire(Instant::now());
+            let options =
+                serde_json::to_string(&(&launch.name, &launch.options, &launch.uri_aliases))
+                    .ok()?;
+            let session = pool.acquire(
+                key.clone(),
+                project.clone(),
+                *inventory,
+                options,
+                |session, notify| {
+                    Connection::start(
+                        session,
+                        provider.id.into(),
+                        launch,
+                        project.clone(),
+                        None,
+                        self.logs.clone(),
+                        notify,
+                    )
+                },
+            );
+            let buffer = session.open(id, uri, text, language, projection, self.notify.clone())?;
+            self.sessions.track(key, project, session);
+            return Some(buffer);
+        }
+        let connection = self.sessions.connect(key, project, |session, project| {
             Connection::start(
-                self.next_session,
+                session,
                 provider.id.into(),
-                launch(),
-                key.1,
+                launch,
+                project.clone(),
                 None,
                 self.logs.clone(),
                 self.notify.clone(),
@@ -57,8 +89,31 @@ impl LanguageServers {
     }
 }
 
-impl EditorProviders {
-    pub(super) fn normalize_completion(&self, params: &mut Value) {
+pub(super) trait StandardProviders {
+    fn normalize_completion(&self, params: &mut Value);
+    fn standard(capabilities: &Value) -> Self;
+    fn negotiate_semantics(&mut self, provider: &Value);
+}
+impl StandardProviders for EditorProviders {
+    fn negotiate_semantics(&mut self, provider: &Value) {
+        let supported = |key: &str| provider[key] == true || provider[key].is_object();
+        let mode = if supported("range") {
+            SemanticMode::Range
+        } else if supported("full") {
+            SemanticMode::Full
+        } else {
+            return;
+        };
+        if let Ok(legend) =
+            serde_json::from_value::<lsp_types::SemanticTokensLegend>(provider["legend"].clone())
+            && !legend.token_types.is_empty()
+        {
+            self.semantic_tokens = Some(mode);
+            self.semantic_legend = Some(Arc::new(legend));
+        }
+    }
+
+    fn normalize_completion(&self, params: &mut Value) {
         let Some(context) = params.get_mut("context") else {
             return;
         };
@@ -74,7 +129,7 @@ impl EditorProviders {
         }
     }
 
-    pub(super) fn standard(capabilities: &Value) -> Self {
+    fn standard(capabilities: &Value) -> Self {
         let supports = |key: &str| capabilities[key].is_object() || capabilities[key] == true;
         let signatures = &capabilities["signatureHelpProvider"];
 
@@ -132,7 +187,7 @@ impl EditorProviders {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditorProviders, LanguageServers, Project, Registration, Rope};
+    use super::{EditorProviders, LanguageServers, Project, Registration, Rope, StandardProviders};
     use serde_json::json;
     #[test]
     fn restricted_projects_never_construct_trusted_launchers() {
@@ -148,7 +203,8 @@ mod tests {
                 .attach_bundled(
                     Registration {
                         id: "fixture",
-                        restricted_mode: false
+                        restricted_mode: false,
+                        projected: false,
                     },
                     None,
                     project,

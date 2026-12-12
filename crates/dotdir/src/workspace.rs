@@ -1,13 +1,16 @@
+pub(crate) mod resources;
+pub(crate) mod watchers;
+mod writer;
 use crate::{
     app::{DotDir, TabContent},
     archive::{Archive, SavedLocation},
-    archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    archive_formats::ARCHIVE_FORMATS,
     cursor_history::CursorPosition,
     extension_logs::{ERROR_LOG_NAME, ExtensionLogs},
     filesystems::ProviderPath,
     hex_view::ByteViewMode,
     icon_theme::IconTheme,
-    model::{Directory, DirectoryBrowser, Presentation, Settings, SortOrder},
+    model::{Directory, DirectoryBrowser, Presentation, Settings, SortOrder, TrustState},
     state_db::StateDb,
     theme::Palette,
     vscode_theme::ImportedTheme,
@@ -71,7 +74,7 @@ pub(crate) struct TextDraft {
     pub id: u64,
     pub target: DraftTarget,
     pub codec: crate::encoding::Codec,
-    pub saved: crate::text_file::ContentHash,
+    pub saved: crate::document::ContentHash,
     pub settings_root: Option<PathBuf>,
     pub language: Option<String>,
     pub forced_text: bool,
@@ -311,7 +314,7 @@ impl WindowSession {
 
     pub fn apply_layout(&self, settings: &mut Settings) {
         settings.active_pane = self.active.min(1);
-        settings.presentations = Some(self.presentations);
+        settings.presentations = self.presentations;
         settings.panel_split = self.split.clamp(0., 1.);
         settings.show_hidden = self.show_hidden;
         settings.font_size = self.font_size.clamp(10., 24.);
@@ -346,6 +349,9 @@ impl ThemePreview {
 }
 
 struct State {
+    resources: Rc<resources::Resources>,
+    writer: Option<writer::Writer>,
+    inventory: crate::extension_inventory::Profile,
     settings_path: PathBuf,
     updates: Rc<RefCell<crate::updates::State>>,
     db: StateDb,
@@ -363,6 +369,23 @@ struct State {
 }
 
 impl Workspace {
+    pub fn resources(&self) -> Rc<resources::Resources> {
+        self.0.borrow().resources.clone()
+    }
+
+    pub fn discover_extensions(&self, dir: PathBuf) -> Arc<crate::extension_inventory::Discovery> {
+        let mut state = self.0.borrow_mut();
+        let State {
+            inventory, shared, ..
+        } = &mut *state;
+        inventory.request(shared.extensions_revision, dir, &shared.settings.vscode)
+    }
+    pub fn accept_inventory(
+        &self,
+        snapshot: &Arc<crate::extension_inventory::Snapshot>,
+    ) -> Option<bool> {
+        self.0.borrow_mut().inventory.accept(snapshot)
+    }
     pub fn panel_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> anyhow::Result<T> {
         f(&self.0.borrow().db)
     }
@@ -378,17 +401,25 @@ impl Workspace {
             .ok()
     }
     pub fn load(settings_path: PathBuf, cx: &mut App) -> Self {
-        let mut settings = Settings::load(&settings_path);
-        crate::policy::set_user(&settings.vscode);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
-        if settings.maintain_trust(crate::model::trust_now(), &[])
-            && let Err(e) = settings.save_trust(&settings_path)
-        {
-            logs.source("dotdir", "Workspace Trust")
-                .error(&e.to_string());
+        let mut settings = Settings::load(&settings_path).unwrap_or_else(|e| {
+            logs.source("dotdir", "Settings").error(&format!(
+                "Cannot load {}: {e:#}. Using defaults. File left unchanged.",
+                settings_path.display()
+            ));
+            Settings::default()
+        });
+        crate::policy::set_user(&settings.vscode);
+        // Resolve installed session IDs before restoring any saved locations.
+        if let Err(error) = crate::archive_registry::refresh(
+            &settings_path.with_file_name("extensions"),
+            &settings.vscode.enabled,
+        ) {
+            logs.source("dotdir", "Archives")
+                .error(&format!("{error:#}"));
         }
         let (palette, committed_color, icon_theme) = Self::load_appearance(&settings, &logs, cx);
-        let (sessions, db) =
+        let (sessions, mut db) =
             StateDb::open(&settings_path.with_file_name(crate::state_db::FILENAME))
                 .and_then(|db| Ok((db.windows()?, db)))
                 .unwrap_or_else(|error| {
@@ -400,8 +431,12 @@ impl Workspace {
                         StateDb::temporary().expect("create in-memory state database"),
                     )
                 });
+        if let Err(error) = initialize_trust(&mut db, &mut settings, crate::model::trust_now()) {
+            logs.source("dotdir", "Workspace Trust")
+                .error(&format!("{error:#}"));
+        }
         if let Ok(identity) = db.host_identity() {
-            let _ = crate::vscode::HOST_IDENTITY.set(identity);
+            let _ = crate::extension_adapter::HOST_IDENTITY.set(identity);
         }
         let sessions = if sessions.is_empty() {
             BTreeMap::from([(1, WindowSession::from_settings(&settings))])
@@ -410,6 +445,7 @@ impl Workspace {
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         Self(Rc::new(RefCell::new(State {
+            resources: Rc::new(resources::Resources::new()),
             updates: Rc::new(RefCell::new(crate::updates::State::new(
                 if crate::open_vsx::managed_sources() {
                     Default::default()
@@ -417,8 +453,20 @@ impl Workspace {
                     db.updates().unwrap_or_default()
                 },
             ))),
+            writer: if db.durable() {
+                db.writer_connection()
+                    .map(writer::Writer::new)
+                    .map_err(|error| {
+                        logs.source("dotdir", "DotDir")
+                            .error(&format!("Opening session writer: {error:#}"));
+                    })
+                    .ok()
+            } else {
+                None
+            },
             db,
             fetches: Default::default(),
+            inventory: Default::default(),
             settings_path,
             shared: SharedState {
                 settings,
@@ -636,42 +684,76 @@ impl Workspace {
         state.shared.revision += 1;
     }
 
+    fn mutate_trust(&self, update: impl FnOnce(&mut TrustState)) -> anyhow::Result<()> {
+        let mut state = self.0.borrow_mut();
+        let trust = state.db.update_trust(update)?;
+        if state.shared.settings.trust_state() != trust {
+            state.shared.settings.set_trust_state(trust);
+            state.shared.revision += 1;
+        }
+        Ok(())
+    }
+
+    pub fn grant_trust(&self, target: PathBuf) -> anyhow::Result<()> {
+        let now = crate::model::trust_now();
+        self.mutate_trust(|trust| {
+            trust.maintain_trust(now, &[]);
+            if trust.trust_source(&target).is_none() {
+                trust.trusted_folders.push(target);
+            }
+            trust.maintain_trust(now, &[]);
+        })
+    }
+
+    pub fn set_trust_follow_definitions(
+        &self,
+        root: &std::path::Path,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
+        let now = crate::model::trust_now();
+        self.mutate_trust(|trust| {
+            trust.maintain_trust(now, &[]);
+            if let Some(entry) = trust.trust_usage.get_mut(root) {
+                entry.follow_definitions = enabled;
+            }
+        })
+    }
+
+    pub fn remove_trust(&self, root: &std::path::Path) -> anyhow::Result<()> {
+        let now = crate::model::trust_now();
+        self.mutate_trust(|trust| {
+            trust.maintain_trust(now, &[]);
+            trust.remove_trust(root);
+        })
+    }
+
     pub fn follow_definition(
         &self,
         source: &std::path::Path,
         target: &std::path::Path,
     ) -> anyhow::Result<()> {
-        let mut state = self.0.borrow_mut();
-        let path = state.settings_path.clone();
-        state.shared.settings.update_disk_trust(&path, |s| {
-            s.follow_definition(source, target, crate::model::trust_now())
-        })?;
-        state.shared.revision += 1;
-        Ok(())
+        let now = crate::model::trust_now();
+        self.mutate_trust(|trust| trust.follow_definition(source, target, now))
     }
 
     pub fn record_trust_usage(&self, active: &[PathBuf]) -> anyhow::Result<()> {
-        let mut state = self.0.borrow_mut();
-        if state
-            .shared
-            .settings
-            .maintain_trust(crate::model::trust_now(), active)
-        {
-            state.shared.revision += 1;
-            let path = state.settings_path.clone();
-            state.shared.settings.update_disk_trust(&path, |s| {
-                s.maintain_trust(crate::model::trust_now(), active);
-            })?;
-        }
-        Ok(())
+        let now = crate::model::trust_now();
+        self.mutate_trust(|trust| {
+            trust.maintain_trust(now, active);
+        })
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        let before_trust = state.shared.settings.trust_state();
         let mut settings = state.shared.settings.clone();
         f(&mut settings);
         settings.maintain_trust(crate::model::trust_now(), &[]);
         settings.save(&state.settings_path)?;
+        let trust = settings.trust_state();
+        if trust != before_trust {
+            state.db.save_trust(&trust)?;
+        }
         crate::policy::set_user(&settings.vscode);
         state.shared.settings = settings;
         state.shared.revision += 1;
@@ -680,9 +762,21 @@ impl Workspace {
 
     pub fn reload_settings_file(&self) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
-        let mut settings: Settings = serde_json::from_slice(&std::fs::read(&state.settings_path)?)?;
+        let mut settings = Settings::load(&state.settings_path)?;
+        let trust = match state.db.trust() {
+            Ok(Some(trust)) => trust,
+            Ok(None) => state.shared.settings.trust_state(),
+            Err(error) => {
+                state
+                    .logs
+                    .source("dotdir", "Workspace Trust")
+                    .error(&format!("Loading trusted folders: {error:#}"));
+                state.shared.settings.trust_state()
+            }
+        };
+        settings.set_trust_state(trust);
         if settings.maintain_trust(crate::model::trust_now(), &[]) {
-            settings.save_trust(&state.settings_path)?;
+            state.db.save_trust(&settings.trust_state())?;
         }
         crate::policy::set_user(&settings.vscode);
         state.shared.settings = settings;
@@ -836,19 +930,36 @@ impl Workspace {
         &self,
         session: WindowSession,
         cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+        terminals: Option<&crate::terminal::session::Sessions>,
     ) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        if let Some(writer) = &state.writer {
+            if terminals.is_none() {
+                return writer.schedule(session, cursors);
+            }
+            writer.fence(session.id)?;
+            // The async writer has its own committed draft cache. Force a
+            // complete synchronous checkpoint on exit, even for an old Arc.
+            state.db.save_session(&session, cursors, None, terminals)?;
+            state.sessions.insert(session.id, session);
+            return Ok(());
+        }
         let State { db, sessions, .. } = &mut *state;
-        db.save_session(&session, cursors, sessions.get(&session.id))?;
-        state.sessions.insert(session.id, session);
-        Ok(())
+        checkpoint(db, sessions, session, cursors, terminals)
     }
 
     pub fn durable(&self) -> bool {
         self.0.borrow().db.durable()
     }
+    pub fn checkpoint_failure(&self, id: u64) -> Option<String> {
+        self.0.borrow().writer.as_ref()?.failure(id)
+    }
+
     pub fn close_window(&self, id: u64, keep: bool) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        if let Some(writer) = &state.writer {
+            writer.fence(id)?;
+        }
         if state.live.len() > 1
             && !(keep
                 && state
@@ -993,6 +1104,29 @@ pub(crate) fn open_window(
     Ok(handle)
 }
 
+/// Trust lives in the state database. Import settings.json grants from older
+/// profiles once, then remove the stale keys so the database remains authoritative.
+fn checkpoint(
+    db: &mut StateDb,
+    sessions: &mut BTreeMap<u64, WindowSession>,
+    session: WindowSession,
+    cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+    terminals: Option<&crate::terminal::session::Sessions>,
+) -> anyhow::Result<()> {
+    db.save_session(&session, cursors, sessions.get(&session.id), terminals)?;
+    sessions.insert(session.id, session);
+    Ok(())
+}
+
+fn initialize_trust(db: &mut StateDb, settings: &mut Settings, now: u64) -> anyhow::Result<()> {
+    let mut trust = db.trust()?.unwrap_or_default();
+    if trust.maintain_trust(now, &[]) && db.durable() {
+        db.save_trust(&trust)?;
+    }
+    settings.set_trust_state(trust);
+    Ok(())
+}
+
 #[cfg(test)]
 mod directory_tests {
     use super::{
@@ -1041,10 +1175,10 @@ mod directory_tests {
         let mut first = StateDb::open(&path)?;
         let mut second = StateDb::open(&path)?;
         let mut session = WindowSession::from_settings(&Settings::default());
-        first.save_session(&session, std::iter::empty(), None)?;
+        first.save_session(&session, std::iter::empty(), None, None)?;
         session.id = 2;
         session.split = 0.6;
-        second.save_session(&session, std::iter::empty(), None)?;
+        second.save_session(&session, std::iter::empty(), None, None)?;
         first.remove_window(1)?;
 
         let folder = temp.path().into();
@@ -1135,11 +1269,28 @@ mod directory_tests {
 }
 
 #[cfg(test)]
+mod trust_tests {
+    use super::{Settings, StateDb, initialize_trust};
+    #[test]
+    fn settings_cannot_grant_workspace_trust() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let raw = serde_json::to_vec(&serde_json::json!({"trusted_folders":[dir.path()]}))?;
+        std::fs::write(&path, &raw)?;
+        let mut settings = Settings::load(&path)?;
+        let mut db = StateDb::open(&dir.path().join("test.db"))?;
+        initialize_trust(&mut db, &mut settings, 20)?;
+        assert!(settings.trusted_folders.is_empty());
+        assert_eq!(std::fs::read(path)?, raw);
+        Ok(())
+    }
+}
+#[cfg(test)]
 mod recovery_tests {
     use super::{
         DraftTarget, PathBuf, ProviderPath, SavedTab, Settings, StateDb, TextDraft, WindowSession,
     };
-    use crate::{encoding::Codec, text_file::ContentHash};
+    use crate::{document::ContentHash, encoding::Codec};
     fn draft(path: PathBuf, text: &str) -> SavedTab {
         SavedTab::Draft(Box::new(TextDraft {
             id: 7,
@@ -1167,10 +1318,10 @@ mod recovery_tests {
         assert!(db.durable());
         assert!(!StateDb::temporary()?.durable());
         session.panes[0].tabs = vec![draft(file.clone(), "first\nλ")];
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         session.id += 1;
         session.panes[0].tabs = vec![draft(file.clone(), "second")];
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         drop(db);
         assert_eq!(std::fs::read_to_string(&file)?, "original");
         std::fs::write(&file, "external")?;
@@ -1184,7 +1335,7 @@ mod recovery_tests {
         std::fs::remove_file(&file)?;
         assert_eq!(&*db.windows()?[&2].drafts().next().unwrap().text, "second");
         session.panes[0].tabs.clear();
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         db.remove_window(1)?;
         assert!(!db.windows()?[&2].has_drafts());
         Ok(())
@@ -1196,23 +1347,112 @@ mod recovery_tests {
         let mut db = StateDb::open(&path)?;
         let mut session = WindowSession::from_settings(&Settings::default());
         session.panes[0].tabs = vec![draft("a".into(), "recover me")];
-        db.save_session(&session, std::iter::empty(), None)?;
+        db.save_session(&session, std::iter::empty(), None, None)?;
         let sql = rusqlite::Connection::open(&path)?;
         sql.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON windows BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;")?;
         session.panes[0].tabs = vec![draft("b".into(), "new text")];
-        assert!(db.save_session(&session, std::iter::empty(), None).is_err());
+        assert!(
+            db.save_session(&session, std::iter::empty(), None, None)
+                .is_err()
+        );
         assert_eq!(
             &*db.windows()?[&1].drafts().next().unwrap().text,
             "recover me"
         );
         sql.execute_batch("DROP TRIGGER fail")?;
         session.panes[0].tabs.clear();
-        db.save_session(&session, std::iter::empty(), None)?;
+        db.save_session(&session, std::iter::empty(), None, None)?;
         assert_eq!(
             sql.query_row("SELECT count(*) FROM text_drafts", [], |row| row
                 .get::<_, i64>(0))?,
             0
         );
+        Ok(())
+    }
+    #[test]
+    fn failed_terminal_write_rolls_back_the_whole_exit_checkpoint() -> anyhow::Result<()> {
+        use crate::{
+            archive::SavedLocation,
+            terminal::{Terminal, session::Sessions},
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("exit.sqlite3");
+        let mut db = StateDb::open(&path)?;
+        let mut cache = std::collections::BTreeMap::new();
+        let location = SavedLocation::Local("cursor".into());
+        let mut tabs = Sessions {
+            active: 0,
+            tabs: vec![Terminal::virtual_tab(1, dir.path(), "test").save_shell()],
+        };
+        tabs.tabs[0].draft = "old shell".into();
+        let session = |id, text| {
+            let mut s = WindowSession::from_settings(&Settings::default());
+            s.id = id;
+            s.panes[0].tabs = vec![draft("file".into(), text)];
+            s
+        };
+        for id in [1, 2] {
+            super::checkpoint(
+                &mut db,
+                &mut cache,
+                session(id, "old"),
+                std::iter::empty(),
+                Some(&tabs),
+            )?;
+        }
+        let sql = rusqlite::Connection::open(&path)?;
+        sql.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON terminal_sessions BEGIN SELECT RAISE(ABORT,'full'); END;")?;
+        tabs.tabs[0].draft = "new shell".into();
+        let cursor = session(1, "new").drafts().next().unwrap().cursor;
+        let cursors = || std::iter::once((location.clone(), cursor));
+        assert!(
+            super::checkpoint(
+                &mut db,
+                &mut cache,
+                session(1, "new"),
+                cursors(),
+                Some(&tabs)
+            )
+            .is_err()
+        );
+        assert_eq!(&*cache[&1].drafts().next().unwrap().text, "old");
+        let reopened = StateDb::open(&path)?;
+        assert_eq!(
+            &*reopened.windows()?[&1].drafts().next().unwrap().text,
+            "old"
+        );
+        assert!(reopened.restore_cursor(&location)?.is_none());
+        assert_eq!(reopened.load_terminals(1)?.tabs[0].draft, "old shell");
+        sql.execute_batch("DROP TRIGGER fail")?;
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "new"),
+            cursors(),
+            Some(&tabs),
+        )?;
+        assert!(reopened.restore_cursor(&location)? == Some(cursor));
+        assert_eq!(
+            &*reopened.windows()?[&1].drafts().next().unwrap().text,
+            "new"
+        );
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "later"),
+            std::iter::empty(),
+            None,
+        )?;
+        assert_eq!(reopened.load_terminals(1)?.tabs[0].draft, "new shell");
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "later"),
+            std::iter::empty(),
+            Some(&Sessions::default()),
+        )?;
+        assert!(reopened.load_terminals(1)?.tabs.is_empty());
+        assert_eq!(reopened.load_terminals(2)?.tabs[0].draft, "old shell");
         Ok(())
     }
     #[test]
@@ -1229,7 +1469,7 @@ mod recovery_tests {
             language: "typescript".into(),
         };
         s.panes[1].tabs = vec![SavedTab::Draft(d)];
-        StateDb::open(&path)?.save_session(&s, [].into_iter(), None)?;
+        StateDb::open(&path)?.save_session(&s, [].into_iter(), None, None)?;
         let sessions = StateDb::open(&path)?.windows()?;
         let d = sessions[&1].drafts().next().unwrap();
         assert_eq!(&*d.text, "unsaved");

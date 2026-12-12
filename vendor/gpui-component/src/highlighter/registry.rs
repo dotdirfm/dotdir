@@ -59,7 +59,7 @@ pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
     "variant",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct LanguageConfig {
     pub name: SharedString,
     pub language: Option<tree_sitter::Language>,
@@ -67,7 +67,21 @@ pub struct LanguageConfig {
     pub highlights: SharedString,
     pub injections: SharedString,
     pub locals: SharedString,
+    pub(super) prepared: Option<Arc<super::highlighter::PreparedQueries>>,
 }
+
+// The compiled representation is a cache, not part of a grammar's identity.
+impl PartialEq for LanguageConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.language == other.language
+            && self.injection_languages == other.injection_languages
+            && self.highlights == other.highlights
+            && self.injections == other.injections
+            && self.locals == other.locals
+    }
+}
+impl Eq for LanguageConfig {}
 
 /// Explicit name for grammar resources; editing rules use `input::language_config::LanguageConfig`.
 pub type GrammarConfig = LanguageConfig;
@@ -88,6 +102,7 @@ impl LanguageConfig {
             highlights: SharedString::from(highlights.to_string()),
             injections: SharedString::from(injections.to_string()),
             locals: SharedString::from(locals.to_string()),
+            prepared: None,
         }
     }
 
@@ -100,6 +115,7 @@ impl LanguageConfig {
             highlights: SharedString::default(),
             injections: SharedString::default(),
             locals: SharedString::default(),
+            prepared: None,
         }
     }
 
@@ -563,6 +579,34 @@ impl LanguageRegistry {
             .lock()
             .unwrap()
             .insert(lang.to_string().into(), config.clone());
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Replace a set of owned registrations atomically. Keep the returned
+    /// displaced entries for the next refresh so removal restores defaults.
+    pub fn replace_group(
+        &self,
+        displaced: &mut Vec<(String, Option<GrammarConfig>)>,
+        replacements: Vec<(String, GrammarConfig)>,
+    ) {
+        if displaced.is_empty() && replacements.is_empty() {
+            return;
+        }
+        let mut languages = self.languages.lock().unwrap();
+        for (name, previous) in displaced.drain(..).rev() {
+            match previous {
+                Some(config) => {
+                    languages.insert(name.into(), config);
+                }
+                None => {
+                    languages.remove(name.as_str());
+                }
+            }
+        }
+        for (name, config) in replacements {
+            let previous = languages.insert(name.clone().into(), config);
+            displaced.push((name, previous));
+        }
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
