@@ -5,7 +5,10 @@ fn scans_and_rechecks_in_one_worker() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
     git2::Repository::init(&root)?;
-    let mut worker = Worker::start(std::path::Path::new(env!("CARGO_BIN_EXE_dotdir-git")))?;
+    let mut worker = Worker::start(
+        std::path::Path::new(env!("CARGO_BIN_EXE_dotdir-git")),
+        "sourceControl",
+    )?;
     for count in [0, 1] {
         worker.send(&Request::Snapshot(root.clone()))?;
         let snapshot: Snapshot = serde_json::from_value(worker.recv::<Response>()?.unwrap())?;

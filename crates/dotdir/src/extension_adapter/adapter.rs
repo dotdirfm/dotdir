@@ -246,9 +246,13 @@ pub(crate) fn git_request(
         );
         return Ok(serde_json::json!([]));
     };
-    worker.send(&serde_json::json!({"Extension":[folder,trusted,params]}))?;
     worker
-        .recv::<Result<serde_json::Value, String>>()?
+        .request::<Result<serde_json::Value, String>>(
+            &serde_json::json!({"Extension":[folder,trusted,params]}),
+            std::time::Duration::from_secs(120),
+            &Default::default(),
+        )
+        .map_err(|e| anyhow::anyhow!("Git API interrupted. Outcome unknown: {e:#}"))?
         .map_err(|e| anyhow::anyhow!(e))
 }
 

@@ -18,7 +18,7 @@ struct Session {
 }
 impl Session {
     fn start(provider: &Client, c: &CancelToken) -> Result<(Self, UploadPublication)> {
-        let mut worker = Worker::start(&provider.program)?;
+        let mut worker = Worker::start(&provider.program, "filesystem")?;
         let mut out = worker.output();
         let (tx, replies) = mpsc::sync_channel(2);
         std::thread::Builder::new()
