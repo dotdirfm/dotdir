@@ -17,12 +17,12 @@ struct Version {
     writable: bool,
 }
 #[derive(Clone)]
-struct Open {
+pub(super) struct Open {
     version: Version,
     text: Option<Rope>,
 }
 
-fn check(cancel: &AtomicBool) -> Result<()> {
+pub(super) fn check(cancel: &AtomicBool) -> Result<()> {
     ensure!(!cancel.load(Ordering::Acquire), "Workspace edit cancelled");
     Ok(())
 }
@@ -37,6 +37,44 @@ fn await_slot(lock: &std::sync::Mutex<()>, cancel: &AtomicBool) -> Result<()> {
             Err(_) => anyhow::bail!("Save lock poisoned"),
         }
     }
+}
+
+pub(super) fn check_resource_targets(path: &Path, moving: bool, open: &[Open]) -> Result<()> {
+    let canonical = path.canonicalize()?;
+    for o in open {
+        let v = &o.version;
+        if v.path.starts_with(path)
+            || v.path
+                .canonicalize()
+                .is_ok_and(|p| p.starts_with(&canonical))
+        {
+            ensure!(
+                moving && v.document.is_some() && !v.busy,
+                "Close open tabs under {} before replacing or deleting them",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn buffer_for_preflight(path: &Path, open: &[Open]) -> Result<Option<String>> {
+    let mut current = None;
+    for o in open.iter().filter(|o| o.version.writable || o.version.busy) {
+        let v = &o.version;
+        if v.path != path && v.path.canonicalize().as_deref().ok() != Some(path) {
+            continue;
+        }
+        ensure!(!v.busy, "Editor busy: {}", path.display());
+        let text = o.text.as_ref().context("Editor closed")?.to_string();
+        ensure!(
+            current.as_ref().is_none_or(|value| value == &text),
+            "Editors disagree about {}",
+            path.display()
+        );
+        current = Some(text);
+    }
+    Ok(current)
 }
 
 fn prepare_text(
@@ -274,7 +312,9 @@ impl DotDir {
         let mut open = self.open_for_edit(cx);
         let count = changes.len();
         let generation = self.extension_generation;
-        let preflight = pool.spawn(async move { plan::prepare(changes) });
+        let snapshot = open.clone();
+        let stop = cancel.clone();
+        let preflight = pool.spawn(async move { plan::prepare(changes, &snapshot, &stop) });
         cx.spawn_in(window, async move |this, cx| {
             let mut effects = plan::Effects::default();
             let mut label = String::from("preflight");

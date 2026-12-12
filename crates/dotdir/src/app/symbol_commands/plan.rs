@@ -1,7 +1,7 @@
 //! An ordered workspace edit. A successful resource change is a commit boundary.
 //! Never apply an inverse rename or delete after a path could have been reused.
 use super::{
-    DiskEdit, WorkspaceTextEdit,
+    DiskEdit, PrepareWorkspaceEdit, Rope, WorkspaceTextEdit,
     extension_adapter::{ResourceEdit, WorkspaceChange},
     lsp,
 };
@@ -42,18 +42,67 @@ impl Step {
 #[derive(Default)]
 struct Paths(Vec<(PathBuf, Effect)>);
 enum Effect {
-    Created,
+    Created(Vec<u8>),
+    Edited(String),
     Removed,
     Moved(PathBuf),
 }
+enum Origin<'a> {
+    Disk(PathBuf),
+    Data(&'a [u8]),
+}
 impl Paths {
     fn exists(&self, path: &Path) -> Result<bool> {
+        Ok(self.origin(path)?.is_some())
+    }
+
+    fn text(&self, path: &Path, open: &[super::background::Open]) -> Result<String> {
+        match self
+            .origin(path)?
+            .with_context(|| format!("{} does not exist", path.display()))?
+        {
+            Origin::Data(data) => Ok(std::str::from_utf8(data)?.to_owned()),
+            Origin::Disk(original) => {
+                let canonical = original.canonicalize()?;
+                if let Some(text) = super::background::buffer_for_preflight(&canonical, open)? {
+                    return Ok(text);
+                }
+                let meta = canonical.metadata()?;
+                ensure!(
+                    meta.is_file() && !meta.permissions().readonly(),
+                    "Not a writable file: {}",
+                    original.display()
+                );
+                let mut file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(canonical)?;
+                file.try_lock()?;
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut file, &mut text)?;
+                Ok(text)
+            }
+        }
+    }
+
+    fn origin(&self, path: &Path) -> Result<Option<Origin<'_>>> {
         let mut path = path.to_owned();
         for (root, change) in self.0.iter().rev() {
             if let Ok(relative) = path.strip_prefix(root) {
                 match change {
-                    Effect::Created => return Ok(relative.as_os_str().is_empty()),
-                    Effect::Removed => return Ok(false),
+                    Effect::Created(data) => {
+                        return Ok(relative
+                            .as_os_str()
+                            .is_empty()
+                            .then_some(Origin::Data(data)));
+                    }
+                    Effect::Edited(text) => {
+                        return Ok(relative
+                            .as_os_str()
+                            .is_empty()
+                            .then_some(Origin::Data(text.as_bytes())));
+                    }
+                    Effect::Removed => return Ok(None),
                     Effect::Moved(old) => {
                         path = if relative.as_os_str().is_empty() {
                             old.clone()
@@ -65,12 +114,18 @@ impl Paths {
             }
         }
         match path.symlink_metadata() {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(_) => Ok(Some(Origin::Disk(path))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
     }
-    fn check(&mut self, edit: &ResourceEdit) -> Result<()> {
+    fn check(&mut self, edit: &ResourceEdit, open: &[super::background::Open]) -> Result<()> {
+        let guard = |path: &Path, moving: bool| -> Result<()> {
+            if let Some(Origin::Disk(original)) = self.origin(path)? {
+                super::background::check_resource_targets(&original, moving, open)?;
+            }
+            Ok(())
+        };
         use base64::Engine;
         let local = |uri: &lsp_types::Uri| -> Result<PathBuf> {
             let path = lsp::uri_to_path(uri).context("Expected local file")?;
@@ -95,10 +150,15 @@ impl Paths {
                     );
                     return Ok(());
                 }
-                if let Some(data) = contents {
-                    base64::engine::general_purpose::STANDARD.decode(data)?;
-                }
-                self.0.push((path, Effect::Created));
+                guard(&path, false)?;
+                ensure!(
+                    !matches!(self.origin(&path)?,Some(Origin::Disk(p)) if p.is_dir()),
+                    "Cannot overwrite directory {}",
+                    path.display()
+                );
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(contents.as_deref().unwrap_or_default())?;
+                self.0.push((path, Effect::Created(data)));
             }
             ResourceEdit::Rename {
                 uri,
@@ -119,6 +179,20 @@ impl Paths {
                     ensure!(options.ignore_if_exists, "{} already exists", to.display());
                     return Ok(());
                 }
+                guard(&from, true)?;
+                guard(&to, false)?;
+                let parent = to.parent().context("Missing rename parent")?;
+                ensure!(
+                    matches!(self.origin(parent)?,Some(Origin::Disk(p)) if p.is_dir())
+                        || self
+                            .0
+                            .iter()
+                            .any(|(path, effect)| matches!(effect, Effect::Created(_))
+                                && path.starts_with(parent)
+                                && path != parent),
+                    "Missing destination folder {}",
+                    parent.display()
+                );
                 self.0.push((to, Effect::Moved(from.clone())));
                 self.0.push((from, Effect::Removed));
             }
@@ -132,6 +206,7 @@ impl Paths {
                     );
                     return Ok(());
                 }
+                guard(&path, false)?;
                 self.0.push((path, Effect::Removed));
             }
         }
@@ -139,33 +214,77 @@ impl Paths {
     }
 }
 
-pub(super) fn prepare(changes: Vec<WorkspaceChange>) -> Result<Vec<Step>> {
+pub(super) fn prepare(
+    changes: Vec<WorkspaceChange>,
+    open: &[super::background::Open],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<Step>> {
     ensure!(!changes.is_empty(), "The language server returned no edits");
     let mut paths = Paths::default();
     let mut steps = Vec::new();
+    // A single text batch already validates every target before the first write.
+    // Simulate mixed plans and repeated documents in their original order.
+    let mut seen = std::collections::HashSet::new();
+    let simulate = changes.iter().any(|change| match change {
+        WorkspaceChange::Text(file) => !seen.insert(file.uri.as_str()),
+        WorkspaceChange::Resource(_) => true,
+    });
+    let mut originals = std::collections::HashMap::<PathBuf, (usize, lsp_types::Position)>::new();
     for (i, change) in changes.into_iter().enumerate() {
+        super::background::check(cancel)?;
         let number = i + 1;
         match change {
             WorkspaceChange::Text(file) => {
-                ensure!(
-                    lsp::uri_to_path(&file.uri).is_some(),
-                    "Non-local target at step {number}"
-                );
-                if let Some(Step {
-                    work: Work::Text(files),
-                    ..
-                }) = steps.last_mut()
-                {
-                    files.push(file);
-                } else {
+                let path = lsp::uri_to_path(&file.uri)
+                    .with_context(|| format!("Non-local target at step {number}"))?;
+                if !matches!(
+                    steps.last(),
+                    Some(Step {
+                        work: Work::Text(_),
+                        ..
+                    })
+                ) {
                     steps.push(Step {
                         number,
-                        work: Work::Text(vec![file]),
+                        work: Work::Text(Vec::new()),
                     });
+                }
+                let Work::Text(files) = &mut steps.last_mut().unwrap().work else {
+                    unreachable!()
+                };
+                if simulate {
+                    let mut text = paths.text(&path, open).with_context(|| {
+                        format!("Step {number} failed preflight. No changes applied")
+                    })?;
+                    let source = Rope::from(text.as_str());
+                    let batch = file.prepare(&source).with_context(|| {
+                        format!("Step {number} failed preflight. No changes applied")
+                    })?;
+                    text.replace_range(batch.range, &batch.text);
+                    if let Some(&(index, end)) = originals.get(&path) {
+                        // Consecutive revisions of one URI publish together against the initial digest.
+                        files[index].edits = vec![lsp_types::TextEdit::new(
+                            lsp_types::Range::new(lsp_types::Position::new(0, 0), end),
+                            text.clone(),
+                        )];
+                    } else {
+                        originals.insert(
+                            path.clone(),
+                            (
+                                files.len(),
+                                super::extension_adapter::position_at(&source, source.len()),
+                            ),
+                        );
+                        files.push(file);
+                    }
+                    paths.0.push((path, Effect::Edited(text)));
+                } else {
+                    files.push(file);
                 }
             }
             WorkspaceChange::Resource(edit) => {
-                paths.check(&edit).with_context(|| {
+                originals.clear();
+                paths.check(&edit, open).with_context(|| {
                     format!("Step {number} failed preflight. No changes applied")
                 })?;
                 steps.push(Step {
@@ -230,10 +349,11 @@ mod tests {
         let uri = |n: &str| url::Url::from_file_path(path(n)).unwrap().to_string();
         std::fs::write(path("one"), "original")?;
         std::fs::write(path("collision"), "existing")?;
-        let edit = |name: &str| json!({"uri":uri(name),"digest":vec![0;32],"edits":[]});
+        use sha2::Digest;
+        let edit = |name: &str| json!({"uri":uri(name),"digest":<[u8;32]>::from(sha2::Sha256::digest("original")),"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"ok"}]});
         let rename =
             |name: &str| json!({"kind":"rename","uri":uri("one"),"newUri":uri(name),"options":{}});
-        let prepare_json = |items| prepare(serde_json::from_value(items)?);
+        let prepare_json = |items| prepare(serde_json::from_value(items)?, &[], &false.into());
         let e = prepare_json(json!([edit("one"), rename("collision")]))
             .err()
             .unwrap();
@@ -253,6 +373,45 @@ mod tests {
         assert_eq!(std::fs::read(path("one"))?, b"original");
         Ok(())
     }
+    #[test]
+    fn preflight_checks_ordered_text_revisions_and_subtrees() -> Result<()> {
+        use sha2::Digest;
+        let dir = tempfile::tempdir()?;
+        let path = |name: &str| dir.path().join(name);
+        let uri = |name: &str| url::Url::from_file_path(path(name)).unwrap().to_string();
+        let change = |name: &str, original: &str, end: u32, new: &str| json!({"uri":uri(name),"digest":<[u8;32]>::from(sha2::Sha256::digest(original.as_bytes())),"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":end}},"newText":new}]});
+        let run = |items| prepare(serde_json::from_value(items)?, &[], &false.into());
+        let delete = json!({"kind":"delete","uri":uri("a"),"options":{}});
+        std::fs::write(path("a"), "keep")?;
+        std::fs::create_dir(path("src"))?;
+        std::fs::write(path("src/b"), "abc")?;
+        for bad in [
+            change("missing", "", 0, "x"),
+            change("src/b", "stale", 1, "x"),
+            change("src/b", "abc", 8, "x"),
+        ] {
+            assert!(run(json!([delete, bad])).is_err());
+            assert_eq!(std::fs::read(path("a"))?, b"keep");
+        }
+        let rename = json!({"kind":"rename","uri":uri("src"),"newUri":uri("new"),"options":{}});
+        let create = json!({"kind":"create","uri":uri("created"),"options":{},"contents":"YWJj"});
+        let steps = run(json!([
+            create,
+            change("created", "abc", 1, "x"),
+            rename,
+            change("new/b", "abc", 1, "x"),
+            change("new/b", "xbc", 2, "y")
+        ]))?;
+        let Work::Text(files) = &steps.last().unwrap().work else {
+            panic!()
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].edits[0].new_text, "yc");
+        assert!(!path("created").exists() && !path("new").exists());
+        assert_eq!(std::fs::read(path("src/b"))?, b"abc");
+        Ok(())
+    }
+
     #[test]
     fn rollback_preserves_intervening_edits_and_reports_partial_effects() -> Result<()> {
         use sha2::Digest;
