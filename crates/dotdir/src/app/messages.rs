@@ -65,6 +65,11 @@ pub(crate) enum Message {
     ProjectSaved(PathBuf, anyhow::Result<crate::configuration::Values>),
     IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
     MountedRoots(Vec<crate::mounts::Drive>),
+    MissingDirectory {
+        id: u64,
+        generation: u64,
+        parent: PathBuf,
+    },
     Directory(
         u64,
         u64,

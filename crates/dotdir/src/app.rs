@@ -94,6 +94,7 @@ pub(crate) mod native_commands;
 mod service_availability;
 pub(crate) use inbox::WindowSender;
 mod checkpoints;
+mod missing_paths;
 mod modal_actions;
 mod named_folders;
 pub(crate) mod native_git;
@@ -173,17 +174,6 @@ pub(crate) fn read_password(input: &InputState) -> Password {
 
 fn quote_copy_destination(path: &str) -> String {
     format!("\"{}\"", path.replace('"', "\"\""))
-}
-
-fn first_existing_parent(path: &Path) -> Option<PathBuf> {
-    let mut parent = path.parent();
-    while let Some(folder) = parent {
-        if folder.is_dir() {
-            return Some(folder.to_owned());
-        }
-        parent = folder.parent();
-    }
-    None
 }
 
 fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
@@ -429,6 +419,7 @@ pub(crate) enum Modal {
         observed: Option<ContentHash>,
     },
     Prompt {
+        source_watch: Option<Task<()>>,
         kind: PromptKind,
         title: String,
         description: String,
@@ -1079,7 +1070,7 @@ impl DotDir {
 mod tab_tests {
     use super::{
         ByteViewMode, PREVIEW_GRACE, Pane, SavedLocation, SavedPane, SavedTab, Tab, TabContent,
-        first_existing_parent, parse_copy_destinations, quote_copy_destination,
+        missing_paths::missing_parent, parse_copy_destinations, quote_copy_destination,
     };
     use std::path::PathBuf;
     use std::time::Instant;
@@ -1088,10 +1079,7 @@ mod tab_tests {
     fn removed_directories_recover_to_the_nearest_existing_parent() {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("one").join("two");
-        assert_eq!(
-            first_existing_parent(&missing),
-            Some(folder.path().to_owned())
-        );
+        assert_eq!(missing_parent(&missing), Some(folder.path().to_owned()));
     }
 
     #[test]

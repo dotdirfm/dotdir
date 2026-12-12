@@ -14,23 +14,6 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let active = self.directory(self.active).is_some_and(|d| d.id == id);
-        if result.is_err()
-            && self
-                .directory_by_id(id)
-                .is_some_and(|d| d.generation == generation)
-            && let Some(path) = self
-                .directory(self.active)
-                .filter(|d| d.id == id)
-                .and_then(|d| d.path.local())
-                .filter(|path| {
-                    std::fs::metadata(path)
-                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                })
-            && let Some(parent) = first_existing_parent(path)
-        {
-            self.navigate(self.active, parent.into(), window, cx);
-            return;
-        }
         let Some(directory) = self
             .directory_by_id(id)
             .filter(|d| d.generation == generation)

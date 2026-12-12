@@ -117,6 +117,7 @@ impl DotDir {
                 | PromptKind::OpenExternal { .. }
         );
         self.modal = Some(Modal::Prompt {
+            source_watch: Self::watch_prompt(&kind, window, cx),
             kind,
             title: title.into(),
             description,

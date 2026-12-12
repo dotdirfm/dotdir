@@ -1420,6 +1420,7 @@ mod dialog_tests {
     #[test]
     fn outside_click_dismisses_browsing_but_preserves_pending_decisions() {
         let prompt = |kind| Modal::Prompt {
+            source_watch: None,
             kind,
             title: String::new(),
             description: String::new(),
