@@ -311,7 +311,7 @@ impl WindowSession {
 
     pub fn apply_layout(&self, settings: &mut Settings) {
         settings.active_pane = self.active.min(1);
-        settings.presentations = Some(self.presentations);
+        settings.presentations = self.presentations;
         settings.panel_split = self.split.clamp(0., 1.);
         settings.show_hidden = self.show_hidden;
         settings.font_size = self.font_size.clamp(10., 24.);
@@ -378,9 +378,15 @@ impl Workspace {
             .ok()
     }
     pub fn load(settings_path: PathBuf, cx: &mut App) -> Self {
-        let mut settings = Settings::load(&settings_path);
-        crate::policy::set_user(&settings.vscode);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
+        let mut settings = Settings::load(&settings_path).unwrap_or_else(|e| {
+            logs.source("dotdir", "Settings").error(&format!(
+                "Cannot load {}: {e:#}. Using defaults. File left unchanged.",
+                settings_path.display()
+            ));
+            Settings::default()
+        });
+        crate::policy::set_user(&settings.vscode);
         // Resolve installed session IDs before restoring any saved locations.
         if let Err(error) = crate::archive_registry::refresh(
             &settings_path.with_file_name("extensions"),
@@ -720,7 +726,7 @@ impl Workspace {
 
     pub fn reload_settings_file(&self) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
-        let mut settings: Settings = serde_json::from_slice(&std::fs::read(&state.settings_path)?)?;
+        let mut settings = Settings::load(&state.settings_path)?;
         let trust = match state.db.trust() {
             Ok(Some(trust)) => trust,
             Ok(None) => state.shared.settings.trust_state(),
@@ -1206,7 +1212,7 @@ mod trust_tests {
         let path = dir.path().join("settings.json");
         let raw = serde_json::to_vec(&serde_json::json!({"trusted_folders":[dir.path()]}))?;
         std::fs::write(&path, &raw)?;
-        let mut settings = Settings::load(&path);
+        let mut settings = Settings::load(&path)?;
         let mut db = StateDb::open(&dir.path().join("test.db"))?;
         initialize_trust(&mut db, &mut settings, 20)?;
         assert!(settings.trusted_folders.is_empty());
