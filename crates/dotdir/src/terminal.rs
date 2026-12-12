@@ -1049,12 +1049,34 @@ pub fn color(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    pub(super) fn shell_options(shell: &str, root: &Path) -> serde_json::Value {
+        use std::os::unix::fs::PermissionsExt;
+        // Keep PSReadLine mutex files private to this PTY, even on runners
+        // without a persistent login session under /run/user.
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Exercise the user startup hooks without distro-wide interactive
+        // setup (e.g. completion security prompts) in the temporary profile.
+        std::fs::write(root.join(".zshenv"), "unsetopt GLOBAL_RCS\n").unwrap();
+        serde_json::json!({"shell":shell,"env":{
+            "HOME":root,"ZDOTDIR":root,"XDG_CONFIG_HOME":root,"XDG_RUNTIME_DIR":root,
+            "BASH_SILENCE_DEPRECATION_WARNING":"1"
+        }})
+    }
+
+    pub(super) fn screen(t: &Terminal) -> String {
+        let term = t.term.lock().unwrap();
+        term.bounds_to_string(
+            Point::new(Line(0), Column(0)),
+            Point::new(term.bottommost_line(), term.last_column()),
+        )
+    }
+
     fn check_prompt(shell: &str) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let sub = root.join("a b's");
         std::fs::create_dir(&sub).unwrap();
-        let options = serde_json::json!({"shell":shell,"env":{"HOME":root,"ZDOTDIR":root,"XDG_CONFIG_HOME":root,"BASH_SILENCE_DEPRECATION_WARNING":"1"}});
+        let options = shell_options(shell, &root);
         let mut t = Terminal::launch(1, &root, &options, &[], None, true, true).unwrap();
         let wait = |t: &Terminal, ready: bool| {
             let deadline = Instant::now() + Duration::from_secs(12);
@@ -1077,7 +1099,8 @@ mod tests {
         };
         t.submit(&root, "echo first").unwrap();
         while t.pending_command.is_some() {
-            t.poll_pending_command().unwrap();
+            t.poll_pending_command()
+                .unwrap_or_else(|e| panic!("{shell}: {e}: {:?}", screen(&t)));
             std::thread::sleep(Duration::from_millis(10));
         }
         wait(&t, true);

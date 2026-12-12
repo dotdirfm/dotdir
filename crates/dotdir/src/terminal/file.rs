@@ -225,12 +225,16 @@ fn sourced_environment_survives_into_executable_in_same_pty() {
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!crate::system_open::runs_in_terminal(&script));
         assert!(crate::system_open::runs_in_terminal(&exe));
-        let options = serde_json::json!({"shell":shell,"env":{"HOME":root,"ZDOTDIR":root,"XDG_CONFIG_HOME":root}});
+        let options = super::tests::shell_options(shell, &root);
         let mut t = Terminal::launch(1, &root, &options, &[], None, true, true).unwrap();
         let wait = |t: &Terminal| {
             let end = Instant::now() + Duration::from_secs(12);
             while !t.accepts_command() {
-                assert!(Instant::now() < end, "{shell} did not return to its prompt");
+                assert!(
+                    Instant::now() < end,
+                    "{shell} did not return to its prompt: {:?}",
+                    super::tests::screen(t)
+                );
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
