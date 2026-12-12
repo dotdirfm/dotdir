@@ -68,10 +68,7 @@ impl DotDir {
         };
         if !file.starts_with(&root)
             || self.settings.trust_source(&root).is_some()
-            || self
-                .declined_trust
-                .iter()
-                .any(|denied| denied.starts_with(&root) || root.starts_with(denied))
+            || self.trust_schedule.blocks_automatic_trust(&root)
         {
             return;
         }

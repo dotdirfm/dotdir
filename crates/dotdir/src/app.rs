@@ -129,6 +129,7 @@ mod tick;
 pub(crate) mod timeline;
 pub(crate) mod toolbar;
 pub(crate) mod transfers;
+mod trust_schedule;
 mod update_ui;
 mod vcs_gutter;
 mod vim;
@@ -665,12 +666,7 @@ pub(crate) struct DotDir {
     pub mkdir_multiple: bool,
     /// "Don't ask again" state of the run-program confirmation.
     pub skip_run_confirmation: bool,
-    /// Folders the user chose not to trust in this session; not asked again.
-    last_trust_path: Option<PathBuf>,
-    next_trust_check: Instant,
-    declined_trust: std::collections::HashSet<PathBuf>,
-    /// A folder to ask about trusting once the window can show a dialog.
-    trust_prompt: Option<PathBuf>,
+    trust_schedule: trust_schedule::TrustSchedule,
     pub copy_use_filter: bool,
     pub copy_filter: Entity<InputState>,
     pub modal_dropdown_open: Option<&'static str>,

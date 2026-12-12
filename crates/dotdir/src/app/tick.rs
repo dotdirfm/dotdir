@@ -355,15 +355,10 @@ impl DotDir {
                 .is_window_active()
                 .then(|| pane.tabs.get(pane.active))
                 .flatten()
-                .and_then(|tab| self.tab_location(&tab.content))
+                .and_then(|tab| tab.content.location(&self.documents))
                 .and_then(Location::local);
-            if Instant::now() >= self.next_trust_check || self.last_trust_path.as_deref() != path {
-                self.last_trust_path = path.map(Path::to_owned);
-                self.next_trust_check = Instant::now() + Duration::from_secs(60);
-                let active = self
-                    .last_trust_path
-                    .as_ref()
-                    .and_then(|p| p.canonicalize().ok());
+            if self.trust_schedule.usage_due(path, Instant::now()) {
+                let active = path.and_then(|p| p.canonicalize().ok());
                 if let Err(e) = self.workspace.record_trust_usage(active.as_slice()) {
                     self.report_error("Workspace Trust", &e, cx);
                 }
@@ -450,10 +445,11 @@ impl DotDir {
         changed |= self.poll_git_diffs(cx);
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
-        if self.modal.is_none()
-            && let Some(folder) = self.trust_prompt.take()
-            && let Ok(folder) = folder.canonicalize()
-            && !self.settings.trusts(&folder)
+        if let Some(folder) = self
+            .trust_schedule
+            .next_prompt(self.modal.is_some(), |folder| {
+                self.settings.trust_source(folder).is_some()
+            })
         {
             self.open_workspace_trust(Some(folder), window, cx);
         }

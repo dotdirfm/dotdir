@@ -53,6 +53,22 @@ pub(crate) enum TabContent {
     },
 }
 impl TabContent {
+    pub(crate) fn location<'a>(
+        &'a self,
+        documents: &'a crate::document::DocumentStore<Document>,
+    ) -> Option<&'a Location> {
+        match self {
+            Self::Directory(browser) => Some(&browser.current().path),
+            Self::Custom(v) => Some(&v.path),
+            Self::Document(id) => documents.get(id).map(|doc| &doc.path),
+            Self::Image { path, .. } | Self::Hex { path, .. } | Self::Media { path, .. } => {
+                Some(path)
+            }
+            Self::Pending { path, .. } => path.as_ref(),
+            _ => None,
+        }
+    }
+
     pub(super) fn closes_on_escape(&self) -> bool {
         matches!(
             self,

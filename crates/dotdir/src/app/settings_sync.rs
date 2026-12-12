@@ -184,7 +184,7 @@ impl DotDir {
             self.check_extension_workspace(cx);
         }
         if revoked {
-            self.trust_prompt = None;
+            self.trust_schedule.cancel_pending();
         }
         true
     }

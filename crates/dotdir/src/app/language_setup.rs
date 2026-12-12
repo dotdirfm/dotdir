@@ -164,10 +164,8 @@ impl DotDir {
                     let doc = self.documents.get_mut(&id).unwrap();
                     doc.lsp_status = None;
                     if extension.restricted_support() != extension_adapter::RestrictedSupport::Full
-                        && self.trust_prompt.is_none()
-                        && self.declined_trust.insert(root.to_owned())
                     {
-                        self.trust_prompt = Some(root.to_owned());
+                        self.trust_schedule.request(&root);
                     }
                     if !extension.available(false) {
                         doc.lsp_status = Some(format!(
@@ -211,9 +209,7 @@ impl DotDir {
                 if let Some(root) = restricted {
                     self.documents.get_mut(&id).unwrap().lsp_status =
                         Some(format!("{} requires workspace trust", service.title));
-                    if self.trust_prompt.is_none() && self.declined_trust.insert(root.clone()) {
-                        self.trust_prompt = Some(root);
-                    }
+                    self.trust_schedule.request(&root);
                     return;
                 }
                 project.trusted = true;

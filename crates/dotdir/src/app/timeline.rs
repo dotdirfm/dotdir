@@ -207,8 +207,8 @@ impl DotDir {
                     .get(d.current().cursor)
                     .and_then(|e| e.path.local())
                     .map(Path::to_owned),
-                other => self
-                    .tab_location(other)
+                other => other
+                    .location(&self.documents)
                     .and_then(Location::local)
                     .map(Path::to_owned),
             }
