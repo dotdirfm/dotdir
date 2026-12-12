@@ -1,5 +1,7 @@
 #[path = "grammar_library.rs"]
 mod library;
+pub(crate) use library::publish;
+#[cfg(test)]
 pub(crate) use library::register;
 use std::path::Path;
 

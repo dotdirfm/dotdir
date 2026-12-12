@@ -81,13 +81,10 @@ impl DotDir {
         self.filesystems.has_remote_provider()
     }
     pub(crate) fn refresh_remote_connections(&mut self) {
-        let directory = self.extensions_directory();
-        self.remote_protocols =
-            crate::native_package::remote_protocols(&directory, &self.settings.vscode.enabled);
         self.filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_packages(&directory, &self.settings.vscode.enabled),
+            self.native_services.remote_packages(),
         );
         self.refresh_provider_directories();
     }

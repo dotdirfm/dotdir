@@ -59,24 +59,22 @@ impl Package {
         reply.map_err(|s| anyhow::anyhow!(s))
     }
 }
-pub(crate) fn configure(directory: &Path, enabled: &[String]) {
-    let packages = crate::native_package::services(
-        directory,
-        enabled,
-        crate::native_package::Capability::SourceControl,
-    )
-    .filter_map(|(id, root, m)| {
-        let declaration =
-            crate::native_package::repository_declaration(&m["contributes"]).ok()??;
-        Some(Arc::new(Package {
-            id,
-            root,
-            apis: m["contributes"]["adapterApis"].clone(),
-            declaration,
-            scanner: Mutex::new(None),
-        }))
-    })
-    .collect();
+pub(crate) fn configure(services: &crate::native_package::Services) {
+    let packages = services
+        .matching(crate::native_package::Capability::SourceControl)
+        .filter_map(|(service, m)| {
+            let crate::native_package::Service { id, root } = service.clone();
+            let declaration =
+                crate::native_package::repository_declaration(&m["contributes"]).ok()??;
+            Some(Arc::new(Package {
+                id,
+                root,
+                apis: m["contributes"]["adapterApis"].clone(),
+                declaration,
+                scanner: Mutex::new(None),
+            }))
+        })
+        .collect();
     *PACKAGES.write().unwrap() = packages;
 }
 pub(crate) fn available() -> bool {

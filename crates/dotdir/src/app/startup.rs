@@ -262,6 +262,7 @@ impl DotDir {
             grammars: Default::default(),
             viewer_hints: Default::default(),
             config_catalog: Default::default(),
+            native_services: Default::default(),
             remote_protocols: Default::default(),
             node_ui: Default::default(),
             vscode_extensions: vec![],

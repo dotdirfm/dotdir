@@ -181,24 +181,20 @@ impl ArchiveFormat for Installed {
 }
 
 pub(crate) fn refresh(directory: &Path, enabled: &[String]) -> Result<()> {
-    let (packages, _) =
-        crate::extension_inventory::approved_packages(directory, None, &crate::policy::current());
+    publish(&native_package::Services::discover(directory, enabled))
+}
+pub(crate) fn publish(services: &native_package::Services) -> Result<()> {
     let mut next = Registry::default();
     let mut errors = Vec::new();
-    for (id, (_, root, m)) in packages {
-        if !enabled.iter().any(|e| e.eq_ignore_ascii_case(&id))
-            || !m["contributes"]["archiveFormat"].is_object()
-        {
-            continue;
-        }
+    for (service, m) in services.matching(native_package::Capability::Archive) {
+        let native_package::Service { id, root } = service.clone();
         let result = (|| -> Result<()> {
-            native_package::check_inventory(&root, &m)?;
             native_package::check_provider(
                 &root,
                 &id,
                 m["version"].as_str().context("Missing version")?,
             )?;
-            let declaration = Declaration::parse(&id, &m)?;
+            let declaration = Declaration::parse(&id, m)?;
             let existing = ARCHIVE_FORMATS
                 .static_formats()
                 .map(|p| p.info())

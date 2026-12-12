@@ -654,30 +654,105 @@ pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result
     );
     cache_binary(&crate::profile::config().join("extensions"), verified)
 }
-/// Only signed metadata can choose the service protocol. The executable is
-/// verified again on launch, including the current enterprise policy.
-pub(crate) fn services<'a>(
-    directory: &Path,
-    enabled: &'a [String],
-    capability: Capability,
-) -> impl Iterator<Item = (String, PathBuf, serde_json::Value)> + 'a {
-    crate::open_vsx::installed(directory)
-        .into_iter()
-        .filter_map(move |(id, p)| {
-            if !enabled.iter().any(|e| e.eq_ignore_ascii_case(&id)) {
-                return None;
-            }
-            let inventory = dotdir_extension_host::discovery::inventory(&p.root).ok()?;
-            crate::open_vsx::verify_install(&p, &crate::policy::current()).ok()?;
-            let m = signed_manifest(&p.root, &publisher_key().ok()?).ok()?;
-            if !providers(&id, &m).ok()?.contains(capability)
-                || m != inventory
-                || format!("{}.{}", m["publisher"].as_str()?, m["name"].as_str()?) != id
+/// Registrations come from one policy-filtered, signature-verified refresh.
+#[derive(Default)]
+pub(crate) struct Services {
+    entries: Vec<(Service, Providers, serde_json::Value)>,
+    remotes: std::collections::BTreeMap<String, (RemoteProtocol, Service)>,
+}
+impl Services {
+    pub fn from_packages(
+        packages: &crate::extension_inventory::Packages,
+        enabled: &[String],
+        mut diagnostic: impl FnMut(String),
+    ) -> Self {
+        let mut result = Self::default();
+        for (id, (_, root, manifest)) in packages {
+            if !enabled.iter().any(|entry| entry.eq_ignore_ascii_case(id))
+                || !manifest["dotdirNative"].is_object()
+                || !manifest["dotdirManifestSha256"].is_string()
             {
-                return None;
+                continue;
             }
-            Some((id, p.root, m))
-        })
+            let roles = match providers(id, manifest) {
+                Ok(roles) => roles,
+                Err(e) => {
+                    diagnostic(format!("{id}: {e:#}"));
+                    continue;
+                }
+            };
+            let service = Service {
+                id: id.clone(),
+                root: root.clone(),
+            };
+            if roles.contains(Capability::Filesystem)
+                && let Ok(map) = protocols(manifest)
+            {
+                for (scheme, protocol) in map {
+                    use std::collections::btree_map::Entry;
+                    match result.remotes.entry(scheme) {
+                        Entry::Vacant(slot) => {
+                            slot.insert((protocol, service.clone()));
+                        }
+                        Entry::Occupied(slot) => diagnostic(format!(
+                            "{id}: {} already registered by {}",
+                            slot.key(),
+                            slot.get().1.id
+                        )),
+                    }
+                }
+            }
+            if roles.contains(Capability::Panel)
+                && let Some((other, _)) = result.process_service()
+            {
+                diagnostic(format!(
+                    "{id}: process panel already registered by {}",
+                    other.id
+                ));
+            }
+            result.entries.push((service, roles, manifest.clone()));
+        }
+        result
+    }
+    pub fn matching(
+        &self,
+        role: Capability,
+    ) -> impl Iterator<Item = (&Service, &serde_json::Value)> {
+        self.entries
+            .iter()
+            .filter(move |(_, roles, _)| roles.contains(role))
+            .map(|(owner, _, manifest)| (owner, manifest))
+    }
+    pub fn process_service(&self) -> Option<(Service, ProcessLayout)> {
+        self.matching(Capability::Panel)
+            .find_map(|(service, m)| Some((service.clone(), process_layout(m).ok()?)))
+    }
+    pub fn remote_protocols(&self) -> std::collections::BTreeMap<String, RemoteProtocol> {
+        self.remotes
+            .iter()
+            .map(|(scheme, (protocol, _))| (scheme.clone(), protocol.clone()))
+            .collect()
+    }
+    pub fn remote_packages(
+        &self,
+    ) -> std::collections::BTreeMap<String, crate::filesystems::RemotePackage> {
+        self.remotes
+            .iter()
+            .map(|(scheme, (_, service))| {
+                let Service { id, root } = service.clone();
+                let binary = Arc::new(move || provider_binary(&root, &id, Capability::Filesystem));
+                (scheme.clone(), crate::filesystems::RemotePackage { binary })
+            })
+            .collect()
+    }
+    pub(crate) fn discover(directory: &Path, enabled: &[String]) -> Self {
+        let (packages, _) = crate::extension_inventory::approved_packages(
+            directory,
+            None,
+            &crate::policy::current(),
+        );
+        Self::from_packages(&packages, enabled, |e| eprintln!("{e}"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -768,53 +843,6 @@ fn protocols(m: &serde_json::Value) -> Result<std::collections::BTreeMap<String,
     Ok(result)
 }
 
-pub(crate) fn remote_protocols(
-    dir: &Path,
-    enabled: &[String],
-) -> std::collections::BTreeMap<String, RemoteProtocol> {
-    let mut protocols_by_scheme = std::collections::BTreeMap::new();
-    for (_, _, m) in services(dir, enabled, Capability::Filesystem) {
-        if let Ok(protocols) = protocols(&m) {
-            for (scheme, protocol) in protocols {
-                protocols_by_scheme.entry(scheme).or_insert(protocol);
-            }
-        }
-    }
-    protocols_by_scheme
-}
-
-pub(crate) fn remote_services(
-    dir: &Path,
-    enabled: &[String],
-) -> std::collections::BTreeMap<String, Service> {
-    let mut providers = std::collections::BTreeMap::new();
-    for (id, root, m) in services(dir, enabled, Capability::Filesystem) {
-        if let Ok(protocols) = protocols(&m) {
-            for scheme in protocols.into_keys() {
-                providers.entry(scheme).or_insert_with(|| Service {
-                    id: id.clone(),
-                    root: root.clone(),
-                });
-            }
-        }
-    }
-    providers
-}
-
-pub(crate) fn remote_packages(
-    dir: &Path,
-    enabled: &[String],
-) -> std::collections::BTreeMap<String, crate::filesystems::RemotePackage> {
-    remote_services(dir, enabled)
-        .into_iter()
-        .map(|(scheme, service)| {
-            let Service { id, root } = service;
-            let binary = Arc::new(move || provider_binary(&root, &id, Capability::Filesystem));
-            (scheme, crate::filesystems::RemotePackage { binary })
-        })
-        .collect()
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProcessLayout {
     pub columns: Vec<(String, f32)>,
@@ -836,11 +864,6 @@ fn process_layout(m: &serde_json::Value) -> Result<ProcessLayout> {
     );
     Ok(ProcessLayout { columns, visible })
 }
-pub(crate) fn process_service(dir: &Path, enabled: &[String]) -> Option<(Service, ProcessLayout)> {
-    services(dir, enabled, Capability::Panel)
-        .find_map(|(id, root, m)| Some((Service { id, root }, process_layout(&m).ok()?)))
-}
-
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
     verify_provider(root, version, id)?;
     Ok(())
@@ -1056,7 +1079,7 @@ fn signed_service_packages() -> Result<()> {
             assert!(rows.iter().any(|r| r.id.pid == std::process::id()));
         }
     }
-    crate::git_client::configure(&dir, &["dotdirfm.git".into()]);
+    crate::git_client::configure(&Services::discover(&dir, &["dotdirfm.git".into()]));
     ensure!(crate::git_client::available(), "Git missing after install");
     let repo = output.canonicalize()?.join("repo");
     ensure!(
@@ -1070,7 +1093,7 @@ fn signed_service_packages() -> Result<()> {
     assert_eq!(crate::git_client::snapshot(&repo)?.count, 0);
     fs::write(repo.join("new.txt"), "test")?;
     assert_eq!(crate::git_client::snapshot(&repo)?.count, 1);
-    crate::git_client::configure(&dir, &[]);
+    crate::git_client::configure(&Services::default());
     assert!(!crate::git_client::available());
     Ok(())
 }
@@ -1118,14 +1141,14 @@ fn repository_provider_upgrade() -> Result<()> {
     );
     let archive = PathBuf::from(std::env::var("DOTDIR_TEST_GIT")?);
     let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
-    client::configure(&dir, &[package.entry.id()]);
+    client::configure(&Services::discover(&dir, &[package.entry.id()]));
     ensure!(client::available());
     assert_eq!(client::snapshot(&repo)?.count, 0);
     ensure!(
         crate::extension_adapter::adapter::git_request(Some(&repo), false, &serde_json::json!({}))?
             .is_array()
     );
-    client::configure(&dir, &[]);
+    client::configure(&Services::discover(&dir, &[]));
     let target = crate::open_vsx::target_platform().unwrap();
     let old = verify_provider(&package.root, &package.entry.version, &package.entry.id())?;
     let root = dir.join("example.alternate-1.0.0").join("extension");
@@ -1156,7 +1179,7 @@ fn repository_provider_upgrade() -> Result<()> {
         pair.sign(&[DOMAIN, b"yaml\0", &bytes].concat()).as_ref(),
     )?;
     let enabled = ["example.alternate".into()];
-    client::configure(&dir, &enabled);
+    client::configure(&Services::discover(&dir, &enabled));
     ensure!(client::available());
     fs::write(repo.join("new.txt"), "test")?;
     assert_eq!(client::snapshot(&repo)?.count, 1);
@@ -1168,7 +1191,7 @@ fn repository_provider_upgrade() -> Result<()> {
             .contains("unavailable")
     );
     fs::write(root.join("extension.sig"), [0; 64])?;
-    client::configure(&dir, &enabled);
+    client::configure(&Services::discover(&dir, &enabled));
     ensure!(!client::available());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
@@ -1220,16 +1243,27 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
         sign_fixture(&root, &m, &pair)?;
     }
     let enabled = ["example.monitor".into(), "example.storage".into()];
-    assert!(process_service(tmp.path(), &[]).is_none());
-    assert!(remote_services(tmp.path(), &[]).is_empty());
-    let (service, layout) = process_service(tmp.path(), &enabled).unwrap();
+    let disabled = Services::discover(tmp.path(), &[]);
+    assert!(disabled.process_service().is_none() && disabled.remotes.is_empty());
+    let inventory = Services::discover(tmp.path(), &enabled);
+    let (service, layout) = inventory.process_service().unwrap();
     assert_eq!(service.id, "example.monitor");
     assert_eq!(layout.visible, 6);
-    let remote = remote_services(tmp.path(), &enabled);
-    assert_eq!(remote.len(), 1);
-    assert_eq!(remote["example"].id, "example.storage");
+    assert_eq!(inventory.remotes.len(), 1);
+    assert_eq!(inventory.remotes["example"].1.id, "example.storage");
+    assert!(
+        inventory
+            .remote_packages()
+            .keys()
+            .eq(inventory.remote_protocols().keys())
+    );
     fs::write(service.root.join("extension.sig"), [0; 64])?;
-    assert!(process_service(tmp.path(), &enabled).is_none());
+    assert!(service.binary().is_err());
+    assert!(
+        Services::discover(tmp.path(), &enabled)
+            .process_service()
+            .is_none()
+    );
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }

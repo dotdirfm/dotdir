@@ -2,26 +2,57 @@ use super::*;
 
 impl DotDir {
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
+        let initial = self.extension_generation == 0;
+        self.extension_generation += 1;
         self.line_state.invalidate();
         self.declared_aliases.clear();
-        let mut filesystems = self
-            .filesystems
-            .rebuild_providers(self.extension_logs.clone());
-        let extensions = self.extensions_directory();
-        self.remote_protocols =
-            crate::native_package::remote_protocols(&extensions, &self.settings.vscode.enabled);
-        filesystems.configure_remote(
+        self.extensions.clear();
+        self.pending_extensions.clear();
+        self.extension_host = None;
+        self.quickjs_endpoints.clear();
+        self.extension_documents.watches.clear();
+        let directory = self.extensions_directory();
+        if initial {
+            // Restored documents and provider locations need their registrations immediately.
+            self.apply_inventory(
+                crate::extension_inventory::Snapshot::scan(&directory, &self.settings.vscode),
+                cx,
+            );
+            return;
+        }
+        self.reset_vscode_host();
+        self.vscode_extensions.clear();
+        self.processes.configure(None);
+        self.native_services = Default::default();
+        self.remote_protocols.clear();
+        self.filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_packages(&extensions, &self.settings.vscode.enabled),
+            Default::default(),
         );
-        let directory = self.settings_path.with_file_name("extensions");
+        let generation = self.extension_generation;
+        let settings = self.settings.vscode.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let snapshot = crate::extension_inventory::Snapshot::scan(&directory, &settings);
+            let _ = tx.send(Message::Inventory(generation, Box::new(snapshot)));
+        });
+    }
+
+    pub(super) fn apply_inventory(
+        &mut self,
+        snapshot: crate::extension_inventory::Snapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let directory = self.extensions_directory();
+        for error in snapshot.diagnostics {
+            self.report_extension_error(error);
+        }
+        self.native_services = snapshot.services;
+        self.remote_protocols = self.native_services.remote_protocols();
         self.processes
-            .configure(crate::native_package::process_service(
-                &directory,
-                &self.settings.vscode.enabled,
-            ));
-        crate::git_client::configure(&directory, &self.settings.vscode.enabled);
+            .configure(self.native_services.process_service());
+        crate::git_client::configure(&self.native_services);
         for pane in &mut self.panes {
             for tab in &mut pane.tabs {
                 if let TabContent::SourceControl(page) = &mut tab.content {
@@ -30,16 +61,25 @@ impl DotDir {
             }
         }
         self.native_git.invalidate();
-        self.load_vscode_extensions(&directory, cx);
+        self.apply_catalog(
+            &directory,
+            &snapshot.packages,
+            snapshot.extensions,
+            snapshot.catalog,
+            cx,
+        );
+        let mut filesystems = self
+            .filesystems
+            .rebuild_providers(self.extension_logs.clone());
+        filesystems.configure_library_mounts(self.config_catalog.native_languages.library_mounts());
+        filesystems.configure_remote(
+            &self.settings.remote_connections,
+            &self.settings_path,
+            self.native_services.remote_packages(),
+        );
         self.keymaps = crate::keymaps::Keymaps::bundled();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
-        self.extension_generation += 1;
         let generation = self.extension_generation;
-        self.extensions.clear();
-        self.pending_extensions.clear();
-        self.extension_host = None;
-        self.quickjs_endpoints.clear();
-        self.extension_documents.watches.clear();
         // Managed profiles disallow local scripts and QuickJS.
         if crate::policy::current().restricts_packages() {
             self.filesystems = filesystems;
@@ -195,23 +235,27 @@ impl DotDir {
         self.extension_errors.push(error);
     }
 
-    pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut Context<Self>) {
-        if let Err(error) =
-            crate::archive_registry::refresh(directory, &self.settings.vscode.enabled)
-        {
+    fn apply_catalog(
+        &mut self,
+        directory: &Path,
+        packages: &crate::extension_inventory::Packages,
+        extensions: Vec<extension_adapter::Extension>,
+        catalog: Arc<crate::configuration::Catalog>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = crate::archive_registry::publish(&self.native_services) {
             self.report_extension_error(format!("Cannot load archive providers: {error:#}"));
         }
-        if let Err(error) = crate::syntax::register(directory, &self.settings.vscode.enabled) {
+        if let Err(error) = crate::syntax::publish(&self.native_services) {
             self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
         }
-        self.grammars = crate::textmate::Grammars::discover(directory, |error| {
-            self.report_extension_error(error);
+        self.grammars = crate::textmate::Grammars::from_packages(directory, packages, |error| {
+            self.report_extension_error(error)
         });
-        (self.vscode_extensions, self.config_catalog) =
-            extension_adapter::discover_with_catalog(directory, &self.settings.vscode);
+        self.vscode_extensions = extensions;
+        self.config_catalog = catalog;
         self.settings.vscode.native_languages = self.config_catalog.native_languages.languages();
-        let library_mounts = self.config_catalog.native_languages.library_mounts();
-        self.filesystems.configure_library_mounts(library_mounts);
+
         for id in self.documents.keys().copied().collect::<Vec<_>>() {
             self.refresh_detected_language(id, cx);
         }

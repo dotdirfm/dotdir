@@ -689,6 +689,7 @@ pub(crate) struct DotDir {
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,
+    native_services: crate::native_package::Services,
     pub remote_protocols: std::collections::BTreeMap<String, crate::native_package::RemoteProtocol>,
     pub node_ui: node_ui::State,
     pub vscode_extensions: Vec<extension_adapter::Extension>,
