@@ -17,10 +17,25 @@ lifetime rules independently of the UI.
 - Extension status, output and comment registrations are keyed by weak host
   identity and handle. A disconnected host cannot shadow a live registration.
   The window still owns the visible output editor.
-- Both VS Code hosts embed one component list. Status and webview services
-  receive explicit dependencies. Other fragments still share lexical scope.
-  The portable host tests exercise both assembled programs before transport
-  startup. Terminal sessions and panel navigation remain window-owned.
+- A save claims a document and a unique ticket. Save participants and
+  write completion must present that ticket. Releasing a claim can retire
+  an otherwise unreferenced document.
+- `terminal::TerminalTabs` owns tab membership, selection and session
+  snapshots. Click handlers use IDs so closing a neighbor cannot redirect
+  an action. The window applies focus, renders output and persists snapshots.
+- `app::panes::Pane` owns the current open generation, staged navigation
+  history and preview return target. A load for an existing tab follows its
+  ID across panes. A new open is scoped to its requesting pane.
+- The five-line binary calls `dotdir::run`. Run desktop unit tests against
+  the library with `cargo test --locked -p dotdir --lib --features fast-ui`.
+  Surface rendering lives under `src/ui/`. GPUI entities stay on the desktop
+  side of the storage, extension-host and LSP client crate boundaries.
+  The storage dependency check guards against adding a transitive UI import.
+- Extract another crate when its interface can run without window state.
+  Terminal presentation and document buffers still depend on GPUI. Splitting
+  these by directory alone would propagate those dependencies to consumers.
+  Session snapshots and request routing are better candidates for independent
+  tests. Keep UI side effects at the points that apply their results.
 
 - `dotdir-core` is the original filesystem engine, copied from the current
   reference working tree. It contains copy/move/delete/search/watch/rename logic.
