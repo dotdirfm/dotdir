@@ -53,8 +53,9 @@ jobs:
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored
       - name: Check dotdir-storage dependency boundary
         run: |
-          tree=$(cargo tree --locked -p dotdir-storage --edges normal)
-          if grep -Eq '^(gpui|dotdir )' <<<"$tree"; then
+          # Keep transitive package names at column zero, without tree glyphs.
+          tree=$(cargo tree --locked -p dotdir-storage --edges normal --prefix none --format '{p}')
+          if grep -E '^(gpui[^ ]*|dotdir) ' <<<"$tree"; then
             echo "dotdir-storage must not depend on GPUI or the dotdir app crate" >&2
             exit 1
           fi
