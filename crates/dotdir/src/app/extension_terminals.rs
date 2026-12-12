@@ -106,19 +106,10 @@ impl DotDir {
     pub(super) fn save_shells(&self, cx: &App) -> anyhow::Result<()> {
         let mut saved = crate::terminal::session::Sessions::default();
         if self.restore_terminals_enabled() {
-            for (index, t) in self.terminals.iter().enumerate() {
-                if self.terminal_bridge.owners.contains_key(&t.id)
-                    || t.closed.load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    continue;
-                }
-                let mut tab = t.save_shell();
-                if index == self.terminal_active {
-                    saved.active = saved.tabs.len();
-                    tab.draft = self.command_line.read(cx).value().to_string();
-                }
-                saved.tabs.push(tab);
-            }
+            saved = self.terminals.snapshot(
+                |id| !self.terminal_bridge.owners.contains_key(&id),
+                || self.command_line.read(cx).value().to_string(),
+            );
         }
         self.workspace.save_terminals(self.window_id, &saved)
     }
@@ -159,15 +150,12 @@ impl DotDir {
             match self.spawn_restored_shell(id, &cwd, &options, Some(&tab)) {
                 Ok(mut t) => {
                     t.picked_shell = shell.cloned();
-                    if index == saved.active {
-                        self.terminal_active = self.terminals.len()
-                    }
-                    self.terminals.push(t);
+                    self.terminals.insert(t, index == saved.active);
                 }
                 Err(e) => self.error(format!("Could not reopen terminal: {e}"), cx),
             }
         }
-        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+        if let Some(t) = self.terminals.active_mut() {
             self.command_owner = Some(t.id);
             let draft = std::mem::take(&mut t.prompt.draft);
             self.set_command_draft(draft, None, w, cx);
@@ -245,8 +233,7 @@ impl DotDir {
             })();
             match result {
                 Ok(t) => {
-                    self.terminals.push(t);
-                    self.terminal_active = self.terminals.len() - 1;
+                    self.terminals.insert(t, true);
                     self.terminal_bridge
                         .owners
                         .insert(id, (peer.clone(), request));
@@ -286,13 +273,13 @@ impl DotDir {
                     self.terminals[i].virtual_finish(data["code"].as_u64().unwrap_or(1) as u32)
                 }
                 Show => {
-                    self.terminal_active = i;
+                    self.terminals.select(i);
                     self.terminal_visible = true;
                     if data["preserveFocus"] != true {
                         self.terminal_focus.focus(window, cx);
                     }
                 }
-                Hide if i == self.terminal_active => {
+                Hide if i == self.terminals.selected() => {
                     self.terminal_visible = false;
                     self.panels_visible = true;
                     self.focus_pane(self.active, window, cx);
@@ -354,7 +341,7 @@ impl DotDir {
             .iter()
             .filter_map(|t| t.virtual_info().map(|v| (t.id, v)))
             .collect();
-        for t in &mut self.terminals {
+        for t in self.terminals.iter_mut() {
             if virtuals.contains_key(&t.id)
                 && !self
                     .terminal_bridge
@@ -387,7 +374,7 @@ impl DotDir {
                 let visible=request.is_some()||catalog.trusted_root().is_some_and(|root|t.origin.starts_with(root));
                 let (cwd,events)=&streams[&t.id];
                 let io=request.and_then(|_|virtuals.get(&t.id));
-                json!({"dimensions":io.map(|v|&v.0),"input":io.map(|v|&v.1),"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
+                json!({"dimensions":io.map(|v|&v.0),"input":io.map(|v|&v.1),"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.active().is_some_and(|a|a.id==t.id)})
             }).collect();
             let active = items.iter().find(|v| v["active"] == true).map(|v| &v["id"]);
             let ended: Vec<_> = self
@@ -485,7 +472,7 @@ impl DotDir {
         } else {
             self.native_git.displayed_repository(&self.cwd(self.active))
         };
-        if let Some(t) = self.terminals.get(self.terminal_active) {
+        if let Some(t) = self.terminals.active() {
             return t.formatted_prompt(path, settings, presets, repo);
         }
         // Avoid scanning installed integrations on each frame before the first tab opens.

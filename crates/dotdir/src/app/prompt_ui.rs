@@ -333,7 +333,7 @@ impl DotDir {
     pub(crate) fn copy_terminal_selection(&self, cx: &mut Context<Self>) -> bool {
         let Some(text) = self
             .terminals
-            .get(self.terminal_active)
+            .active()
             .and_then(Terminal::take_selection_text)
         else {
             return false;

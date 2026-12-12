@@ -57,7 +57,7 @@ impl DotDir {
             });
         let dialect = self
             .terminals
-            .get(self.terminal_active)
+            .active()
             .map(|t| t.dialect.clone())
             .unwrap_or_else(|| {
                 let shell = self
@@ -97,7 +97,7 @@ impl DotDir {
     }
 
     pub(crate) fn sync_command_owner(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let id = self.terminals.get(self.terminal_active).map(|t| t.id);
+        let id = self.terminals.active().map(|t| t.id);
         if id == self.command_owner {
             return;
         }
@@ -112,7 +112,7 @@ impl DotDir {
         }
         let draft = self
             .terminals
-            .get_mut(self.terminal_active)
+            .active_mut()
             .map(|t| std::mem::take(&mut t.prompt.draft))
             .unwrap_or_default();
         self.set_command_draft(draft, None, w, cx);
@@ -138,7 +138,7 @@ impl DotDir {
         let line = input.value().to_string();
         if key == "escape" && !line.is_empty() {
             // Discard the draft as well as any recalled entry or completion preview.
-            if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+            if let Some(t) = self.terminals.active_mut() {
                 t.prompt.edited();
                 t.scroll_to_bottom();
             }
@@ -159,7 +159,7 @@ impl DotDir {
         let at_end = input.cursor() == line.len();
         let unselected = input.selected_range().is_empty();
         if key == "tab"
-            && let Some(t) = self.terminals.get_mut(self.terminal_active)
+            && let Some(t) = self.terminals.active_mut()
             && t.prompt.browsing_history()
         {
             t.prompt.edited();
@@ -209,7 +209,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) -> bool {
         let cwd = self.cwd(self.active);
-        let Some(t) = self.terminals.get_mut(self.terminal_active) else {
+        let Some(t) = self.terminals.active_mut() else {
             return false;
         };
         if t.prompt_directory().is_none() {
@@ -253,7 +253,7 @@ impl DotDir {
                         {
                             return;
                         }
-                        let Some(t) = this.terminals.get_mut(this.terminal_active) else {
+                        let Some(t) = this.terminals.active_mut() else {
                             return;
                         };
                         if t.id != id
@@ -290,10 +290,7 @@ impl DotDir {
         if !self.command_line.read(cx).focus_handle(cx).is_focused(w) {
             return None;
         }
-        let menu = self
-            .terminals
-            .get(self.terminal_active)
-            .and_then(|t| t.prompt.menu.as_ref());
+        let menu = self.terminals.active().and_then(|t| t.prompt.menu.as_ref());
         let live = menu.is_none();
         let (count, index) = menu
             .map_or((self.line_state.items.len(), self.line_state.index), |m| {
@@ -360,7 +357,7 @@ impl DotDir {
                             this.accept_line_item(i, w, cx);
                             return;
                         }
-                        let Some(t) = this.terminals.get_mut(this.terminal_active) else {
+                        let Some(t) = this.terminals.active_mut() else {
                             return;
                         };
                         if let Some(value) =

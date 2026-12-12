@@ -391,7 +391,7 @@ impl DotDir {
         self.poll_webview_tabs(window, cx);
         // Dispatch queued commands before an idle prompt returns focus to the command line.
         for i in 0..self.terminals.len() {
-            match self.terminals[i].take_ready_command() {
+            match self.terminals.take_ready_command(i) {
                 Ok(Some((cwd, command))) => {
                     if let Err(e) = self.submit_shell_line(i, &cwd, &command, window) {
                         self.error(e, cx);
@@ -401,7 +401,7 @@ impl DotDir {
                 Ok(None) => {}
                 Err(e) => self.error(e, cx),
             }
-            match self.terminals[i].poll_pending_command() {
+            match self.terminals.poll_pending_command(i) {
                 Ok(submitted) => changed |= submitted,
                 Err(e) => self.error(e, cx),
             }
@@ -409,21 +409,15 @@ impl DotDir {
         self.sync_shell_prompt(window, cx);
         // A shell can exit without its tab being closed. Keep its final output
         // visible until dismissal, but remove it from the restart snapshot.
-        let mut exited = false;
         #[cfg(target_os = "macos")]
         let foreground = crate::taskbar::dock::active();
         #[cfg(not(target_os = "macos"))]
         let foreground = window.is_window_active();
-        for (i, t) in self.terminals.iter_mut().enumerate() {
-            changed |= t.update_result(
-                foreground,
-                window.is_window_active() && self.terminal_visible && i == self.terminal_active,
-            );
-            if !t.exit_observed && t.closed.load(Ordering::Relaxed) {
-                t.exit_observed = true;
-                exited = true;
-            }
-        }
+        let (updated, exited) = self.terminals.observe(
+            foreground,
+            window.is_window_active() && self.terminal_visible,
+        );
+        changed |= updated;
         if exited {
             changed = true;
             if let Err(e) = self.save_shells(cx) {
@@ -672,7 +666,11 @@ impl DotDir {
                     fraction: op.fraction,
                     waiting,
                 });
-            let jobs = self.taskbar.jobs(foreground, &self.terminals, file);
+            let jobs = self.taskbar.jobs(
+                foreground,
+                crate::terminal::TerminalTabs::jobs(&self.terminals),
+                file,
+            );
             #[cfg(windows)]
             self.taskbar.sync(window, jobs);
             #[cfg(target_os = "macos")]

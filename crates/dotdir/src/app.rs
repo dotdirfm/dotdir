@@ -673,11 +673,10 @@ pub(crate) struct DotDir {
     pub copy_filter: Entity<InputState>,
     pub modal_dropdown_open: Option<&'static str>,
     pub(crate) path_input: Option<PathInput>,
-    pub terminals: Vec<Terminal>,
+    pub terminals: crate::terminal::TerminalTabs,
     terminal_bridge: extension_terminals::Bridge,
     #[cfg(any(windows, target_os = "macos"))]
     taskbar: crate::taskbar::Taskbar,
-    pub terminal_active: usize,
     pub terminal_scroll: TabStripScroll,
     pub terminal_visible: bool,
     pub panels_visible: bool,

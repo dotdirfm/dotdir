@@ -69,7 +69,7 @@ impl DotDir {
             Self::observe_vim_keys(window, cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::Change | InputEvent::Blur) {
-                    if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                    if let Some(t) = this.terminals.active_mut() {
                         t.prompt.edited();
                     }
                     cx.notify();
@@ -254,11 +254,10 @@ impl DotDir {
             copy_filter,
             modal_dropdown_open: None,
             path_input: None,
-            terminals: vec![],
+            terminals: Default::default(),
             terminal_bridge: Default::default(),
             #[cfg(any(windows, target_os = "macos"))]
             taskbar: Default::default(),
-            terminal_active: 0,
             terminal_scroll: Default::default(),
             terminal_visible: session.terminal_visible,
             panels_visible: session.panels_visible,

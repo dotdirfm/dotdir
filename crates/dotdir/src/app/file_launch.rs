@@ -52,7 +52,7 @@ impl DotDir {
     ) {
         let current = self
             .terminals
-            .get(self.terminal_active)
+            .active()
             .filter(|t| !t.closed.load(std::sync::atomic::Ordering::Relaxed));
         let session = current.filter(|t| t.accepts_command()).map(|t| t.id);
         let busy = current.is_some() && session.is_none();
@@ -123,7 +123,7 @@ impl DotDir {
         if let Some(id) = session {
             let t = self
                 .terminals
-                .get_mut(self.terminal_active)
+                .active_mut()
                 .filter(|t| t.id == id && t.accepts_command())
                 .context("The selected shell is no longer idle. Try again.")?;
             let command = t.file_command(&path, source)?;
@@ -147,8 +147,7 @@ impl DotDir {
                 &self.config_catalog.prompts,
                 self.native_git.displayed_repository(&cwd),
             )?;
-            self.terminals.push(t);
-            self.terminal_active = self.terminals.len() - 1;
+            self.terminals.insert(t, true);
         }
         self.focus_running_terminal(w, cx);
         self.persist(cx);

@@ -455,7 +455,7 @@ impl DotDir {
             }
             "command-line" => {
                 if self.terminal_visible
-                    && let Some(t) = self.terminals.get_mut(self.terminal_active)
+                    && let Some(t) = self.terminals.active_mut()
                 {
                     t.scroll_to_bottom();
                     cx.notify();

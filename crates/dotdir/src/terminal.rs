@@ -1,9 +1,13 @@
 mod file;
+mod tabs;
+pub(crate) use tabs::TerminalTabs;
 pub(crate) mod presets;
 pub(crate) mod template;
 mod variables;
 pub(crate) use file::prompt_path;
 mod progress;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use progress::Jobs;
 pub(crate) use progress::Progress;
 pub(crate) mod session;
 use alacritty_terminal::{

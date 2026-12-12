@@ -2191,7 +2191,10 @@ impl DotDir {
             }))
     }
 
-    fn close_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_terminal_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.terminals.position(id) else {
+            return;
+        };
         let Some(t) = self.terminals.get(index) else {
             return;
         };
@@ -2215,7 +2218,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let code = code | (m.shift as u8) * 4 | (m.alt as u8) * 8 | (m.control as u8) * 16;
-        if let Some(t) = self.terminals.get_mut(self.terminal_active)
+        if let Some(t) = self.terminals.active_mut()
             && let Err(e) = t.report_mouse(code, release, x, y)
         {
             self.error(e, cx);
@@ -2353,7 +2356,7 @@ impl DotDir {
         let prompt_rows = self.line_state.rows();
         let display = self
             .terminals
-            .get_mut(self.terminal_active)
+            .active_mut()
             .map(|t| {
                 t.prompt_rows = prompt_rows;
                 t.resize(cols, rows);
@@ -2370,7 +2373,7 @@ impl DotDir {
                     .overflow_hidden()
                     .flex_shrink_0()
                     .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                        if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                        if let Some(t) = this.terminals.active_mut() {
                             t.scroll_to_bottom();
                             cx.notify();
                         }
@@ -2379,7 +2382,7 @@ impl DotDir {
             } else {
                 self.render_command_line(window, cx).on_scroll(cx.listener(
                     |this, e: &ScrollEvent, _, cx| {
-                        if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                        if let Some(t) = this.terminals.active_mut() {
                             let delta = f32::from(e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y);
                             let lines = t.wheel_lines(delta / TERMINAL_ROW_HEIGHT);
                             if lines != 0 {
@@ -2415,7 +2418,7 @@ impl DotDir {
         let grid = Rc::new(grid);
         let tracking = self
             .terminals
-            .get(self.terminal_active)
+            .active()
             .is_some_and(terminal::Terminal::tracks_mouse);
         let button = |b| match b {
             MouseButton::Left => Some(0u8),
@@ -2459,7 +2462,7 @@ impl DotDir {
                         this.terminal_focus.focus(w, cx);
                         if b == MouseButton::Left
                             && (!tracking || e.modifiers.shift)
-                            && let Some(t) = this.terminals.get(this.terminal_active)
+                            && let Some(t) = this.terminals.active()
                         {
                             t.select(down(e.position + point(px(cell / 2.), px(0.))), true);
                             cx.notify();
@@ -2482,7 +2485,7 @@ impl DotDir {
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button == Some(MouseButton::Left)
                     && (!tracking || e.modifiers.shift)
-                    && let Some(t) = this.terminals.get(this.terminal_active)
+                    && let Some(t) = this.terminals.active()
                 {
                     t.select(motion(e.position + point(px(cell / 2.), px(0.))), false);
                     cx.notify();
@@ -2498,7 +2501,7 @@ impl DotDir {
             }))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                 let delta: f32 = e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y.into();
-                let Some(t) = this.terminals.get_mut(this.terminal_active) else {
+                let Some(t) = this.terminals.active_mut() else {
                     return;
                 };
                 let lines = t.wheel_lines(delta / TERMINAL_ROW_HEIGHT);
@@ -2517,7 +2520,7 @@ impl DotDir {
                     cx.notify();
                 }
             }));
-        if let Some(t) = self.terminals.get(self.terminal_active) {
+        if let Some(t) = self.terminals.active() {
             let id = t.id;
             let rows = display.rows;
             self.terminal_lines(
@@ -2640,13 +2643,17 @@ impl DotDir {
             }
             body = body.children(cursor_overlay);
         }
-        if let Some(t) = self.terminals.get(self.terminal_active) {
-            self.terminal_scroll
-                .follow(self.terminal_active, t.id, cx.reduce_motion(), window);
+        if let Some(t) = self.terminals.active() {
+            self.terminal_scroll.follow(
+                self.terminals.selected(),
+                t.id,
+                cx.reduce_motion(),
+                window,
+            );
         }
         let strip = TabStrip {
             palette: p,
-            selected: self.terminal_active,
+            selected: self.terminals.selected(),
             count: self.terminals.len(),
             scroll: &self.terminal_scroll.handle,
             outline: p.surface_outline(self.terminal_has_focus(window, cx)),
@@ -2674,6 +2681,7 @@ impl DotDir {
             .zip(terminal_tab_labels(&titles))
             .enumerate()
         {
+            let session_id = t.id;
             let title = titles[i].clone();
             let closed = t.closed.load(std::sync::atomic::Ordering::Relaxed);
             let label = if closed {
@@ -2732,14 +2740,16 @@ impl DotDir {
                     .child(text(label).min_w_0().text_ellipsis_start())
                     .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.terminal_active = i;
+                        if !this.terminals.activate(session_id) {
+                            return;
+                        }
                         this.terminal_focus.focus(window, cx);
                         cx.notify();
                     }))
                     .on_aux_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         if e.is_middle_click() {
                             cx.stop_propagation();
-                            this.close_terminal_tab(i, window, cx);
+                            this.close_terminal_tab(session_id, window, cx);
                         }
                     }))
                     .child(
@@ -2747,7 +2757,7 @@ impl DotDir {
                             .close_with_marker(t.id, i, marker)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_terminal_tab(i, window, cx);
+                                this.close_terminal_tab(session_id, window, cx);
                             })),
                     ),
             );
@@ -2762,7 +2772,7 @@ impl DotDir {
                 let enabled = view.upgrade().is_some_and(|view| {
                     let this = view.read(cx);
                     this.terminals
-                        .get(this.terminal_active)
+                        .active()
                         .is_some_and(terminal::Terminal::has_selection)
                 });
                 let clear = view.clone();
