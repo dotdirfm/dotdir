@@ -250,8 +250,10 @@ impl DotDir {
                         anyhow::bail!("Enter one valid file name");
                     }
                     let id = self.id();
-                    self.operation
-                        .start(|| Operation::rename(id, source, value.clone()))?;
+                    self.operation.start(|| {
+                        Operation::rename(id, source, value.clone())
+                            .with_import_updates(self.update_imports)
+                    })?;
                 }
                 PromptKind::Transfer { kind, sources, .. } => {
                     anyhow::ensure!(
@@ -379,6 +381,7 @@ impl DotDir {
                                 self.filesystems.clone(),
                                 filename,
                             )
+                            .with_import_updates(self.update_imports)
                         })?;
                     }
                     self.workspace.update_path_history(|history| {

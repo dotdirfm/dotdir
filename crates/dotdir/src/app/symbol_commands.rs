@@ -638,8 +638,14 @@ impl DotDir {
             });
         }
         let files = Self::prepared_imports(edits, &old, &new);
+        let changed: Vec<_> = files
+            .iter()
+            .flatten()
+            .map(|file| file.uri.as_str().to_owned())
+            .collect();
         self.apply_prepared_imports(files, window, cx, move |view, cx| {
-            view.rename_listeners(&old, &new, cx).notify(&old, &new);
+            view.rename_listeners(&old, &new, cx)
+                .notify(&old, &new, &changed);
         });
     }
 

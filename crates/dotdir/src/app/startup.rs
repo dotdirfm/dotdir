@@ -232,6 +232,7 @@ impl DotDir {
             operation: Default::default(),
             saving_file: None,
             copy_options: CopyOptions::default(),
+            update_imports: true,
             move_options: CopyOptions {
                 copy_xattrs: true,
                 ..Default::default()

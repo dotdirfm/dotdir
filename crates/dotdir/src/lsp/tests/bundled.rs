@@ -801,8 +801,12 @@ fn bundled_typescript_settings_and_moves() {
     )
     .unwrap();
     let old = root.join("lib.ts");
-    let new = root.join("renamed.ts");
-    fs::write(&old, "export function twice(n:number){return n*2}").unwrap();
+    fs::write(root.join("consts.ts"), "export const factor = 2;").unwrap();
+    fs::write(
+        &old,
+        "import {factor} from './consts'; export function twice(n:number){return n*factor}",
+    )
+    .unwrap();
     let path = root.join("main.ts");
     fs::write(&path, "// disk").unwrap();
     let source = "import {twice} from './lib';\nconst result=twice(2);\n";
@@ -890,21 +894,60 @@ fn bundled_typescript_settings_and_moves() {
         .unwrap();
     let resolved = ask("completionItem/resolve", item.clone());
     assert!(resolved.to_string().contains("number"), "{resolved}");
-    let mut listeners = RenameListeners::default();
-    servers.collect_rename_listeners(&old, &new, &mut listeners);
-    let (tx, rx) = mpsc::channel();
-    listeners.prepare(&old, &new, tx);
-    let batch = rx
-        .into_iter()
-        .find_map(|m| match m {
-            MovePreparation::Edits(e) => Some(e),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), "// disk");
-    assert_eq!(fs::read_to_string(root.join("closed.ts")).unwrap(), source);
-    fs::rename(&old, &new).unwrap();
-    assert_eq!(batch.into_files(&old, &new).unwrap().len(), 2);
+    let mut old = old;
+    fs::create_dir(root.join("123")).unwrap();
+    for (name, specifier) in [
+        ("renamed.ts", "./renamed"),
+        ("lib.ts", "./lib"),
+        ("123/lib.ts", "./123/lib"),
+    ] {
+        let new = root.join(name);
+        let mut listeners = RenameListeners::default();
+        servers.collect_rename_listeners(&old, &new, &mut listeners);
+        let (tx, rx) = mpsc::channel();
+        listeners.prepare(&old, &new, tx);
+        let batch = rx
+            .into_iter()
+            .find_map(|m| match m {
+                MovePreparation::Edits(e) => Some(e),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// disk");
+        fs::rename(&old, &new).unwrap();
+        let edits = batch.into_files(&old, &new).unwrap();
+        assert_eq!(
+            edits.len(),
+            if name.contains('/') { 3 } else { 2 },
+            "{name}"
+        );
+        let mut changed = Vec::new();
+        for file in edits {
+            let target = uri_to_path(&file.uri).unwrap();
+            let expected = if target == new {
+                "../consts"
+            } else {
+                specifier
+            };
+            assert_eq!(file.edits[0].new_text, expected);
+            let text = if target == new {
+                "import {factor} from '../consts'; export function twice(n:number){return n*factor}"
+                    .to_owned()
+            } else {
+                source.replace("./lib", specifier)
+            };
+            if target == path {
+                b.change(Rope::from(text.as_str()));
+            } else {
+                fs::write(target, text).unwrap();
+            }
+            changed.push(file.uri.as_str().to_owned());
+        }
+        let mut listeners = RenameListeners::default();
+        servers.collect_rename_listeners(&old, &new, &mut listeners);
+        listeners.notify(&old, &new, &changed);
+        old = new;
+    }
     servers.restart_session(b.session());
     let next = servers
         .attach_typescript(project, 1, &path, Rope::from(source), "typescript", exe)
