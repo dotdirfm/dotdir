@@ -311,6 +311,7 @@ fn workspace_create_delete_participants() -> Result<()> {
     let delete = |name: &str| {
         Operation::start(
             3,
+            crate::operations::SourceRevisions::capture([root.join(name)]).unwrap_or_default(),
             OperationKind::DeletePermanently,
             vec![root.join(name)],
             PathBuf::new(),

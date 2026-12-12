@@ -335,6 +335,7 @@ impl DotDir {
         this.restore_drafts(window, cx);
         this.load_extensions(cx);
         for id in this.documents.keys().copied().collect::<Vec<_>>() {
+            this.join_text(id, window, cx);
             this.enable_language_server(id, cx);
         }
         let ids = this

@@ -116,8 +116,15 @@ impl DotDir {
                 | PromptKind::Quit
                 | PromptKind::OpenExternal { .. }
         );
+        let source_watch = match Self::watch_prompt(&kind, window, cx) {
+            Ok(watch) => watch,
+            Err(error) => {
+                self.report_error("Cannot access selection", &error.into(), cx);
+                return;
+            }
+        };
         self.modal = Some(Modal::Prompt {
-            source_watch: Self::watch_prompt(&kind, window, cx),
+            source_watch,
             kind,
             title: title.into(),
             description,

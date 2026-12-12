@@ -66,14 +66,6 @@ fn source_paths(kind: &PromptKind) -> Vec<PathBuf> {
     }
 }
 
-fn missing_source(paths: &[PathBuf]) -> Option<&Path> {
-    // Operations act on a symlink itself, even when its target is absent.
-    paths
-        .iter()
-        .find(|p| p.symlink_metadata().is_err_and(|e| absent(&e)))
-        .map(PathBuf::as_path)
-}
-
 impl DotDir {
     pub(super) fn recover_listing(
         &mut self,
@@ -109,30 +101,28 @@ impl DotDir {
         kind: &PromptKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Task<()>> {
-        let mut paths = source_paths(kind);
+    ) -> std::io::Result<Option<(crate::operations::SourceRevisions, Task<()>)>> {
+        let paths = source_paths(kind);
         if paths.is_empty() {
-            return None;
+            return Ok(None);
         }
-        paths.sort_unstable();
-        paths.dedup();
-        Some(cx.spawn_in(window, async move |this, cx| {
+        let revisions = crate::operations::SourceRevisions::capture(paths)?;
+        let observed = revisions.clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(350))
                     .await;
-                let (checked, missing) = cx
+                let sources = observed.clone();
+                let changed = cx
                     .background_executor()
-                    .spawn(async move {
-                        let missing = missing_source(&paths).map(Path::to_owned);
-                        (paths, missing)
-                    })
+                    .spawn(async move { sources.changed().map(Path::to_owned) })
                     .await;
-                paths = checked;
-                if let Some(path) = missing {
+                if let Some(path) = changed {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.close_modal(window, cx);
-                        this.status = format!("Source no longer exists: {}", path.display());
+                        this.status =
+                            format!("Source changed or no longer exists: {}", path.display());
                         // A whole parent can disappear without a child event.
                         this.refresh_directories(|loc| {
                             loc.local().is_some_and(|p| path.starts_with(p))
@@ -142,15 +132,16 @@ impl DotDir {
                     return;
                 }
             }
-        }))
+        });
+        Ok(Some((revisions, task)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Directory, DirectoryBrowser, Location, OperationKind, PromptKind, missing_parent,
-        missing_source, recover, source_paths,
+        Directory, DirectoryBrowser, Location, OperationKind, PromptKind, missing_parent, recover,
+        source_paths,
     };
     use std::{fs, path::Path};
     #[test]
@@ -216,18 +207,35 @@ mod tests {
                 permanent: false,
             },
         ];
-        for kind in &kinds {
-            assert!(missing_source(&source_paths(kind)).is_none());
+        use crate::operations::SourceRevisions;
+        let snapshots = kinds
+            .iter()
+            .map(|kind| SourceRevisions::capture(source_paths(kind)).unwrap())
+            .collect::<Vec<_>>();
+        for selection in &snapshots {
+            assert!(selection.changed().is_none());
         }
         fs::remove_dir_all(&folder).unwrap();
-        for kind in &kinds {
-            assert_eq!(missing_source(&source_paths(kind)), Some(second.as_path()));
+        for selection in &snapshots {
+            assert_eq!(selection.changed(), Some(second.as_path()));
         }
+        fs::create_dir(&folder).unwrap();
+        fs::write(&second, "unrelated").unwrap();
+        for selection in &snapshots {
+            assert_eq!(selection.changed(), Some(second.as_path()));
+            assert!(selection.check_all().is_err());
+        }
+        fs::remove_dir_all(&folder).unwrap();
         assert!(source_paths(&PromptKind::Quit).is_empty());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&second, &folder).unwrap();
-            assert!(missing_source(&[folder]).is_none());
+            assert!(
+                SourceRevisions::capture([folder])
+                    .unwrap()
+                    .changed()
+                    .is_none()
+            );
         }
     }
 }

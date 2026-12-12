@@ -793,6 +793,7 @@ fn installed_svelte_updates_unsaved_and_closed_importers_after_moves() {
     let transfer = |sources: &[&Path], to: &Path, named: bool, cancel: bool| {
         let operation = Operation::transfer(
             1,
+            Default::default(),
             OperationKind::Move,
             sources.iter().map(|p| Location::from(*p)).collect(),
             to.into(),
@@ -964,6 +965,7 @@ fn installed_rust_analyzer_prepares_module_rename_before_move() -> Result<()> {
     ] {
         let operation = Operation::transfer(
             1,
+            Default::default(),
             OperationKind::Move,
             vec![old.clone().into()],
             new.clone().into(),

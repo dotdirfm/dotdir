@@ -96,6 +96,10 @@ impl DotDir {
         else {
             return;
         };
+        let revisions = source_watch
+            .as_ref()
+            .map(|(r, _)| r.clone())
+            .unwrap_or_default();
         let result = (|| -> anyhow::Result<()> {
             match kind.clone() {
                 PromptKind::RenameSymbol {
@@ -252,7 +256,7 @@ impl DotDir {
                     }
                     let id = self.id();
                     self.operation.start(|| {
-                        Operation::rename(id, source, value.clone())
+                        Operation::rename(id, revisions, source, value.clone())
                             .with_import_updates(self.update_imports)
                     })?;
                 }
@@ -364,8 +368,9 @@ impl DotDir {
                             .into_iter()
                             .map(|s| s.local().unwrap().to_owned())
                             .collect();
-                        self.operation
-                            .start(|| Operation::copy(id, sources, local_destinations, options))?;
+                        self.operation.start(|| {
+                            Operation::copy(id, revisions, sources, local_destinations, options)
+                        })?;
                     } else {
                         let destination = destinations[0].clone();
                         if !self.transfer_supports_policy(
@@ -379,6 +384,7 @@ impl DotDir {
                         self.operation.start(|| {
                             Operation::transfer(
                                 id,
+                                revisions,
                                 kind,
                                 sources,
                                 destination,
@@ -403,7 +409,7 @@ impl DotDir {
                     );
                     let id = self.id();
                     self.operation.start(|| {
-                        Operation::delete_entries(id, sources, self.filesystems.clone())
+                        Operation::delete_entries(id, revisions, sources, self.filesystems.clone())
                     })?;
                 }
                 PromptKind::DeleteRemote(sources) => {
@@ -430,6 +436,7 @@ impl DotDir {
                     self.operation.start(|| {
                         Operation::start(
                             id,
+                            revisions,
                             if permanent {
                                 OperationKind::DeletePermanently
                             } else {

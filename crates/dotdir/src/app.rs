@@ -419,7 +419,7 @@ pub(crate) enum Modal {
         observed: Option<ContentHash>,
     },
     Prompt {
-        source_watch: Option<Task<()>>,
+        source_watch: Option<(crate::operations::SourceRevisions, Task<()>)>,
         kind: PromptKind,
         title: String,
         description: String,

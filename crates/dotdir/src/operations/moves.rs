@@ -163,6 +163,7 @@ fn batch_reconciles_only_committed_paths_and_reports_partial_outcomes() {
             .start(|| {
                 Operation::transfer(
                     1,
+                    Default::default(),
                     OperationKind::Move,
                     paths.iter().cloned().map(Location::from).collect(),
                     out.clone().into(),
