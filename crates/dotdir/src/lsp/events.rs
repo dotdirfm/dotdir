@@ -193,6 +193,12 @@ impl Server {
                     Pending::PrepareRename(reply, baseline),
                 );
             }
+            Event::BatchRenamed(files) => {
+                self.flush_pending_documents()?;
+                let id = self.request("dotdir/didRenameFiles", json!({"files":files}))?;
+                self.requests
+                    .insert(id, Instant::now() + REQUEST_TIMEOUT, Pending::FileRename);
+            }
             Event::FilesRenamed {
                 old_uri,
                 new_uri,

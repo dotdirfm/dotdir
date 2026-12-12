@@ -525,8 +525,8 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let path = local_entry_path(path);
-        let files = Self::prepared_imports(edits, &path, &path);
-        self.apply_prepared_imports(files, window, cx, move |view, cx| {
+        let files = Self::prepared_imports(edits, &[(path.clone(), path.clone())]);
+        self.apply_prepared_imports(files, window, cx, move |view, _, cx| {
             view.file_listeners(&path, &path, Some(kind), cx)
                 .committed(&path, kind);
         });
@@ -593,60 +593,88 @@ impl DotDir {
         listeners
     }
 
-    pub(super) fn local_file_moved(
+    pub(super) fn prepare_batch(
+        &self,
+        paths: &[(PathBuf, PathBuf)],
+        ready: mpsc::Sender<lsp::MovePreparation>,
+        cx: &Context<Self>,
+    ) {
+        let paths: Vec<_> = paths
+            .iter()
+            .map(|(a, b)| (local_entry_path(a), local_entry_path(b)))
+            .collect();
+        if let Some((old, new)) = paths.first() {
+            self.rename_listeners(old, new, cx)
+                .prepare_batch(&paths, ready);
+        }
+    }
+
+    pub(super) fn local_files_moved(
         &mut self,
-        source: &Path,
-        destination: &Path,
-        edits: Vec<lsp::PreparedRename>,
+        paths: Vec<(PathBuf, PathBuf)>,
+        edits: Option<Vec<lsp::PreparedRename>>,
         reconciled: mpsc::Sender<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let old = local_entry_path(source);
-        let new = local_entry_path(destination);
-        let others: Vec<_> = self
-            .workspace
-            .other_windows(self.window_id)
-            .into_iter()
-            .filter_map(|w| w.upgrade())
+        let canonical: Vec<_> = paths
+            .iter()
+            .map(|(a, b)| (local_entry_path(a), local_entry_path(b)))
             .collect();
-        let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
-        let mut inspect = |view: &Self| {
-            for (&id, doc) in view.documents.iter() {
-                if let Some(path) = doc.path.local()
-                    && let Some(relative) = path
-                        .strip_prefix(source)
-                        .ok()
-                        .or_else(|| path.strip_prefix(&old).ok())
-                {
-                    let target = if relative.as_os_str().is_empty() {
-                        new.clone()
-                    } else {
-                        new.join(relative)
-                    };
-                    moved.entry(view.window_id).or_default().insert(id, target);
+        for ((source, _), (old, new)) in paths.iter().zip(&canonical) {
+            let others: Vec<_> = self
+                .workspace
+                .other_windows(self.window_id)
+                .into_iter()
+                .filter_map(|w| w.upgrade())
+                .collect();
+            let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
+            let mut inspect = |view: &Self| {
+                for (&id, doc) in view.documents.iter() {
+                    if let Some(path) = doc.path.local()
+                        && let Some(relative) = path
+                            .strip_prefix(source)
+                            .ok()
+                            .or_else(|| path.strip_prefix(old).ok())
+                    {
+                        let target = if relative.as_os_str().is_empty() {
+                            new.clone()
+                        } else {
+                            new.join(relative)
+                        };
+                        moved.entry(view.window_id).or_default().insert(id, target);
+                    }
                 }
+            };
+            inspect(self);
+            for other in &others {
+                inspect(other.read(cx));
             }
-        };
-        inspect(self);
-        for other in &others {
-            inspect(other.read(cx));
+            self.retarget_workspace_documents(&mut moved, cx);
+            for other in others {
+                other.update(cx, |view, cx| {
+                    view.retarget_workspace_documents(&mut moved, cx)
+                });
+            }
         }
-        self.retarget_workspace_documents(&mut moved, cx);
-        for other in others {
-            other.update(cx, |view, cx| {
-                view.retarget_workspace_documents(&mut moved, cx)
-            });
-        }
-        let files = Self::prepared_imports(edits, &old, &new);
+        let files = edits.context("Only part of the selection moved. Import edits for the full selection were skipped.")
+            .and_then(|edits| Self::prepared_imports(edits, &canonical));
         let changed: Vec<_> = files
             .iter()
             .flatten()
             .map(|file| file.uri.as_str().to_owned())
             .collect();
-        self.apply_prepared_imports(files, window, cx, move |view, cx| {
-            view.rename_listeners(&old, &new, cx)
-                .notify(&old, &new, &changed);
+        self.apply_prepared_imports(files, window, cx, move |view, success, cx| {
+            if !success {
+                view.operation.failed_imports();
+            }
+            let (old, new) = &canonical[0];
+            let listeners = view.rename_listeners(old, new, cx);
+            if canonical.len() == 1 {
+                listeners.notify(old, new, &changed);
+            } else {
+                listeners.notify_batch(&canonical, &changed);
+            }
             let _ = reconciled.send(());
         });
     }
@@ -658,13 +686,14 @@ impl DotDir {
         files: Result<Vec<WorkspaceTextEdit>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        notify: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        notify: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
         let finish = move |view: &mut Self, result: Result<usize>, cx: &mut Context<Self>| {
+            let success = result.is_ok();
             if let Err(e) = result {
                 view.report_error("Could Not Apply File Edits", &e, cx);
             }
-            notify(view, cx);
+            notify(view, success, cx);
         };
         match files {
             Ok(files) if files.is_empty() => finish(self, Ok(0), cx),
@@ -675,12 +704,11 @@ impl DotDir {
 
     fn prepared_imports(
         edits: Vec<lsp::PreparedRename>,
-        old: &Path,
-        new: &Path,
+        paths: &[(PathBuf, PathBuf)],
     ) -> Result<Vec<WorkspaceTextEdit>> {
         let mut files = std::collections::BTreeMap::<String, WorkspaceTextEdit>::new();
         for batch in edits {
-            for file in batch.into_files(old, new)? {
+            for file in batch.into_mapped_files(paths)? {
                 let key = file.uri.as_str().to_owned();
                 let Some(merged) = files.get_mut(&key) else {
                     files.insert(key, file);

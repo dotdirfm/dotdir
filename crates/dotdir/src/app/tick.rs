@@ -576,6 +576,15 @@ impl DotDir {
                     OperationEvent::Committed(kind, path, edits) => {
                         changes.push((kind, path, edits))
                     }
+                    OperationEvent::PrepareLocalBatch { paths, ready } => {
+                        self.prepare_batch(&paths, ready, cx);
+                        break;
+                    }
+                    OperationEvent::LocalBatchCommitted {
+                        paths,
+                        edits,
+                        reconciled,
+                    } => moves.push((paths, edits, reconciled)),
                     OperationEvent::PrepareLocalMove {
                         source,
                         destination,
@@ -589,7 +598,7 @@ impl DotDir {
                         destination,
                         edits,
                         reconciled,
-                    } => moves.push((source, destination, edits, reconciled)),
+                    } => moves.push((vec![(source, destination)], Some(edits), reconciled)),
                     OperationEvent::Conflict {
                         source,
                         destination,
@@ -650,9 +659,13 @@ impl DotDir {
         if let Some((kind, path, ready)) = prepare_change {
             self.prepare_change(kind, &path, ready, cx);
         }
-        for (source, destination, edits, reconciled) in moves {
-            removed.push(Location::from(source.as_path()));
-            self.local_file_moved(&source, &destination, edits, reconciled, window, cx);
+        for (paths, edits, reconciled) in moves {
+            removed.extend(
+                paths
+                    .iter()
+                    .map(|(source, _)| Location::from(source.as_path())),
+            );
+            self.local_files_moved(paths, edits, reconciled, window, cx);
         }
         self.forget_moved(&removed, cx);
         if let Some((source, destination, ready)) = preparation {
@@ -665,6 +678,7 @@ impl DotDir {
             && let Some(operation) = self.operation.settle(id)
         {
             let cancelled = operation.token.is_cancelled();
+            let partial = operation.outcome.status(cancelled, result.is_err());
             match result {
                 Ok(_) if cancelled => self.status = OPERATION_CANCELLED.into(),
                 Ok(target) => {
@@ -681,6 +695,9 @@ impl DotDir {
                     self.taskbar.failed();
                     self.report_error(format!("{} Failed", operation.kind.title()), &error, cx)
                 }
+            }
+            if let Some(message) = partial {
+                self.status = message;
             }
             self.refresh_all();
             self.reconnect_remote_editors(cx);
