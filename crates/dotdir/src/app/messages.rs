@@ -102,6 +102,7 @@ pub(crate) enum Message {
     },
     HexSaved(anyhow::Result<()>),
 
+    Inventory(u64, Box<crate::extension_inventory::Snapshot>),
     Extension(u64, anyhow::Result<LoadedExtension>),
     QuickJsService {
         generation: u64,
@@ -129,7 +130,8 @@ impl Message {
     // reuse both the extension name and the numeric request ID.
     pub(super) fn from_current_host(&self, current: u64) -> bool {
         match self {
-            Self::Extension(generation, _)
+            Self::Inventory(generation, _)
+            | Self::Extension(generation, _)
             | Self::QuickJsService { generation, .. }
             | Self::ExtensionReply { generation, .. } => *generation == current,
             _ => true,
@@ -150,5 +152,10 @@ fn queued_guest_work_cannot_cross_host_replacement() {
     assert!(std::ptr::eq(accepted[0], &calls[1]));
     assert!(!calls[1].from_current_host(3));
     assert!(!Message::Extension(1, Err(anyhow::anyhow!("old"))).from_current_host(2));
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = crate::extension_inventory::Snapshot::scan(root.path(), &Default::default());
+    let discovery = Message::Inventory(1, Box::new(snapshot));
+    assert!(discovery.from_current_host(1));
+    assert!(!discovery.from_current_host(2));
     assert!(Message::Watch(42).from_current_host(3));
 }

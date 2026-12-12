@@ -25,12 +25,20 @@ pub(crate) struct Grammars {
 }
 
 impl Grammars {
-    pub fn discover(directory: &Path, mut report: impl FnMut(String)) -> Self {
+    #[cfg(test)]
+    pub fn discover(directory: &Path, report: impl FnMut(String)) -> Self {
         let policy = crate::policy::current();
         let (packages, _) = crate::extension_inventory::approved_packages(directory, None, &policy);
+        Self::from_packages(directory, &packages, report)
+    }
+    pub fn from_packages(
+        directory: &Path,
+        packages: &crate::extension_inventory::Packages,
+        mut report: impl FnMut(String),
+    ) -> Self {
         let mut result = Self::default();
-        let mut sources = crate::contributions::loose(directory, &policy);
-        for (id, (_, root, manifest)) in &packages {
+        let mut sources = crate::contributions::loose(directory, &crate::policy::current());
+        for (id, (_, root, manifest)) in packages {
             let source = crate::contributions::Source::package(id, root, manifest);
             sources.insert(id.clone(), source);
         }

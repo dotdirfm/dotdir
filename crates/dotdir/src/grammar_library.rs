@@ -122,19 +122,17 @@ fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
     Ok(pending)
 }
 
+#[cfg(test)]
 pub(crate) fn register(directory: &Path, enabled: &[String]) -> Result<()> {
-    let (packages, _) =
-        crate::extension_inventory::approved_packages(directory, None, &crate::policy::current());
+    publish(&native::Services::discover(directory, enabled))
+}
+pub(crate) fn publish(services: &native::Services) -> Result<()> {
     static DISPLACED: Mutex<Vec<(String, Option<GrammarConfig>)>> = Mutex::new(Vec::new());
     let mut replacements = Vec::new();
     let mut errors = Vec::new();
-    for (id, (_, root, m)) in packages {
-        if !enabled.iter().any(|entry| entry.eq_ignore_ascii_case(&id))
-            || !m["contributes"]["treeSitterGrammars"].is_array()
-        {
-            continue;
-        }
-        match load(&root, &id, &m) {
+    for (service, m) in services.matching(native::Capability::TreeSitter) {
+        let native::Service { id, root } = service;
+        match load(root, id, m) {
             Ok(configs) => replacements.extend(configs),
             Err(e) => errors.push(format!("{id}: {e:#}")),
         }

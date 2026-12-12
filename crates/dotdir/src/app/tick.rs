@@ -170,6 +170,14 @@ impl DotDir {
                     self.handle_saved_message(id, ticket, target, version, hash, result, window, cx)
                 }
                 Message::HexSaved(result) => self.handle_hex_saved_message(result, window, cx),
+                Message::Inventory(_, snapshot) => {
+                    if Arc::ptr_eq(&snapshot.policy, &crate::policy::current()) {
+                        self.apply_inventory(*snapshot, cx);
+                        self.reconnect_remote_editors(cx);
+                        self.refresh_provider_directories();
+                        self.refresh_vscode_language_servers(cx);
+                    }
+                }
                 Message::Extension(_, result) => {
                     if crate::policy::current().restricts_packages() {
                         continue;

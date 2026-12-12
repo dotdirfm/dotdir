@@ -7,11 +7,49 @@ use std::{
 };
 pub(crate) type Packages = BTreeMap<String, ((Vec<u32>, bool), PathBuf, Value)>;
 
+pub(crate) type Approved = (Packages, BTreeMap<String, String>);
+
+pub(crate) struct Snapshot {
+    pub policy: std::sync::Arc<crate::policy::Snapshot>,
+    pub extensions: Vec<crate::extension_adapter::Extension>,
+    pub catalog: std::sync::Arc<crate::configuration::Catalog>,
+    pub services: crate::native_package::Services,
+    pub packages: Packages,
+    pub diagnostics: Vec<String>,
+}
+impl Snapshot {
+    pub fn scan(directory: &Path, settings: &crate::extension_adapter::Settings) -> Self {
+        let policy = crate::policy::current();
+        let (mut packages, denied) = approved_packages(directory, None, &policy);
+        let (extensions, catalog) = crate::extension_adapter::discover_inventory(
+            directory,
+            settings,
+            (packages.clone(), denied),
+            &policy,
+        );
+        packages.retain(|id, _| !catalog.policy_blocks.contains_key(id));
+        let mut diagnostics: Vec<_> = catalog.policy_blocks.values().cloned().collect();
+        let services =
+            crate::native_package::Services::from_packages(&packages, &settings.enabled, |error| {
+                diagnostics.push(error)
+            });
+        Self {
+            policy,
+            extensions,
+            catalog,
+            services,
+            packages,
+            diagnostics,
+        }
+    }
+}
 pub(crate) fn approved_packages(
     directory: &Path,
     candidate: Option<(&str, &Path, Value)>,
     policy: &crate::policy::Snapshot,
 ) -> (Packages, BTreeMap<String, String>) {
+    #[cfg(test)]
+    SCANS.with(|count| count.set(count.get() + 1));
     let mut packages = BTreeMap::new();
     let mut denied = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
@@ -99,4 +137,17 @@ pub(crate) fn version_key(version: &str) -> (Vec<u32>, bool) {
             .collect(),
         prerelease.is_empty(),
     )
+}
+
+#[cfg(test)]
+thread_local! { static SCANS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)}; }
+
+#[test]
+fn refresh_is_one_scan_across_services() {
+    let dir = tempfile::tempdir().unwrap();
+    SCANS.with(|count| count.set(0));
+    let snapshot = Snapshot::scan(dir.path(), &Default::default());
+    assert!(snapshot.services.remote_packages().is_empty());
+    assert!(snapshot.services.process_service().is_none());
+    assert_eq!(SCANS.with(|count| count.get()), 1);
 }

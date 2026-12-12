@@ -305,8 +305,20 @@ pub(crate) fn discover_permitted(
     candidate: Option<(&str, &Path, Value)>,
     policy: &crate::policy::Snapshot,
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+    discover_inventory(
+        directory,
+        settings,
+        approved_packages(directory, candidate, policy),
+        policy,
+    )
+}
+pub(crate) fn discover_inventory(
+    directory: &Path,
+    settings: &Settings,
+    (mut packages, denied): crate::extension_inventory::Approved,
+    policy: &crate::policy::Snapshot,
+) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     let locale = Locale::detect(settings.locale.as_deref());
-    let (mut packages, denied) = approved_packages(directory, candidate, policy);
     let mut catalog = crate::configuration::Catalog::builtin();
     catalog.policy_blocks = denied;
     for (id, (_, _, manifest)) in &packages {

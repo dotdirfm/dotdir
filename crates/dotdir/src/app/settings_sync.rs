@@ -70,17 +70,11 @@ impl DotDir {
         }
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
-        let script_enablement_changed = self
-            .config_catalog
-            .packaged_script_ids
-            .iter()
-            .any(|id| self.settings.vscode.enabled(id) != shared.settings.vscode.enabled(id));
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale
             || self.settings.vscode.enabled != shared.settings.vscode.enabled
             || self.settings.vscode.node != shared.settings.vscode.node;
         let user_settings_changed =
             self.settings.vscode.configuration != shared.settings.vscode.configuration;
-        let command_runtime_changed = rediscover;
         let layers = std::mem::take(&mut self.settings.vscode.project_layers);
         if user_settings_changed
             || trust_changed
@@ -126,31 +120,23 @@ impl DotDir {
             self.filesystems
                 .configure_remote_archive_cache(self.settings.remote_archive_cache_mb);
         }
-        if self.extensions_revision != shared.extensions_revision || script_enablement_changed {
+        if self.extensions_revision != shared.extensions_revision || rediscover {
             self.extensions_revision = shared.extensions_revision;
             self.extension_errors.clear();
             self.load_extensions(cx);
-            self.refresh_provider_directories();
             self.refresh_market_installed();
-            self.refresh_vscode_language_servers(cx);
         } else {
             if profiles_changed {
                 self.refresh_remote_connections();
                 self.reconnect_remote_editors(cx);
             }
             if vscode_changed || trust_changed {
-                if rediscover {
-                    self.load_vscode_extensions(
-                        &self.settings_path.with_file_name("extensions"),
-                        cx,
-                    );
-                }
-                if !rediscover && user_settings_changed {
+                if user_settings_changed {
                     for id in self.documents.keys().copied().collect::<Vec<_>>() {
                         self.refresh_detected_language(id, cx);
                     }
                 }
-                if command_runtime_changed || trust_changed {
+                if trust_changed {
                     self.reset_vscode_host();
                 } else if let Some(root) = self.vscode_host.workspace() {
                     let values = self.settings.vscode.initial_layer(root);
@@ -158,7 +144,7 @@ impl DotDir {
                 }
                 self.refresh_vscode_language_servers(cx);
             }
-            if keymap_changed || rediscover {
+            if keymap_changed {
                 self.bind_extension_shortcuts(cx);
             }
         }
