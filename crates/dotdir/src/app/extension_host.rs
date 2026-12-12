@@ -126,6 +126,7 @@ impl DotDir {
                         Some(Arc::new(crate::extension_storage::native)),
                         Some(Arc::new(move |call: ServiceCall| {
                             let _ = tx.send(Message::QuickJsService {
+                                generation,
                                 extension: call.extension,
                                 id: call.id,
                                 request: call.request,

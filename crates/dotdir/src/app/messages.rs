@@ -104,12 +104,14 @@ pub(crate) enum Message {
 
     Extension(u64, anyhow::Result<LoadedExtension>),
     QuickJsService {
+        generation: u64,
         extension: String,
         id: u64,
         request: serde_json::Value,
     },
     VsCode(extension_adapter::Event),
     ExtensionReply {
+        generation: u64,
         origin: Option<(u64, Location)>,
         notify: bool,
         opening: bool,
@@ -120,4 +122,33 @@ pub(crate) enum Message {
         title: String,
         result: anyhow::Result<ExtensionReply>,
     },
+}
+
+impl Message {
+    // Check before resolving any endpoint by package ID. A new host may
+    // reuse both the extension name and the numeric request ID.
+    pub(super) fn from_current_host(&self, current: u64) -> bool {
+        match self {
+            Self::Extension(generation, _)
+            | Self::QuickJsService { generation, .. }
+            | Self::ExtensionReply { generation, .. } => *generation == current,
+            _ => true,
+        }
+    }
+}
+
+#[test]
+fn queued_guest_work_cannot_cross_host_replacement() {
+    let calls = [1, 2].map(|generation| Message::QuickJsService {
+        generation,
+        extension: "demo.tools".into(),
+        id: 1,
+        request: serde_json::json!({"action":"watch","enabled":true}),
+    });
+    let accepted: Vec<_> = calls.iter().filter(|m| m.from_current_host(2)).collect();
+    assert_eq!(accepted.len(), 1);
+    assert!(std::ptr::eq(accepted[0], &calls[1]));
+    assert!(!calls[1].from_current_host(3));
+    assert!(!Message::Extension(1, Err(anyhow::anyhow!("old"))).from_current_host(2));
+    assert!(Message::Watch(42).from_current_host(3));
 }

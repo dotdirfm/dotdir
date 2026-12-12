@@ -17,6 +17,9 @@ impl DotDir {
     ) -> bool {
         let mut changed = false;
         for message in messages {
+            if !message.from_current_host(self.extension_generation) {
+                continue;
+            }
             changed = true;
             match message {
                 #[cfg(debug_assertions)]
@@ -167,10 +170,8 @@ impl DotDir {
                     self.handle_saved_message(id, ticket, target, version, hash, result, window, cx)
                 }
                 Message::HexSaved(result) => self.handle_hex_saved_message(result, window, cx),
-                Message::Extension(generation, result) => {
-                    if generation != self.extension_generation
-                        || crate::policy::current().restricts_packages()
-                    {
+                Message::Extension(_, result) => {
+                    if crate::policy::current().restricts_packages() {
                         continue;
                     }
                     match result {
@@ -192,6 +193,7 @@ impl DotDir {
                     }
                 }
                 Message::QuickJsService {
+                    generation: _,
                     extension,
                     id,
                     request,
@@ -264,6 +266,7 @@ impl DotDir {
                     target: Some(id), ..
                 } if self.tab_position(id).is_none() => continue,
                 Message::ExtensionReply {
+                    generation: _,
                     origin,
                     notify,
                     opening,
