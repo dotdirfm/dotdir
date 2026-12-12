@@ -292,9 +292,7 @@ and `readOnlyWorkspace`. Its `describe` response must match the installed
 package ID, version and protocol. Component converters remain separate
 packages and depend on the projected service by package ID. Enable one eligible
 service at a time in F11. If multiple services qualify, DotDir asks you to
-disable the others. Each package keeps its own preference, and the TypeScript
-package retains its existing disable marker and unsigned-replacement
-protection.
+disable the others. Each package keeps its own preference. The TypeScript identity is reserved for a signed provider.
 
 ### Native provider roles
 

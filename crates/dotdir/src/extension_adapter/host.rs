@@ -167,10 +167,7 @@ pub(crate) fn optional_packages(
         pending.extend(
             ext.dependencies
                 .iter()
-                .filter(|dep| {
-                    !matches!(dep.as_str(), "vscode.git" | "vscode.git-base")
-                        || settings.enabled(dep)
-                })
+                .filter(|dep| !super::adapter::provides_dependency(dep) || settings.enabled(dep))
                 .map(String::as_str),
         );
         packages.push(ext.package());

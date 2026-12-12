@@ -97,7 +97,7 @@ pub(crate) fn check_projected(root: &Path, id: &str, version: &str) -> Result<()
     verify_projected(root, id, version).map(drop)
 }
 pub(crate) fn valid_projection_inventory(root: &Path, m: &serde_json::Value) -> bool {
-    // Legacy dependencies trust this identity as a native-only package. Keep it
+    // This publisher identity is reserved for a signed provider. Keep it
     // reserved against unsigned JavaScript impersonation, independently of dispatch.
     let id = format!(
         "{}.{}",
@@ -593,15 +593,10 @@ mod tests {
 }
 
 fn disabled_marker(dir: &Path, id: &str) -> PathBuf {
-    // Preserve the original provider's preference across upgrades.
-    if id == "dotdirfm.typescript" {
-        dir.join(".typescript-disabled")
-    } else {
-        dir.join(format!(
-            ".projected-{:x}-disabled",
-            Sha256::digest(id.as_bytes())
-        ))
-    }
+    dir.join(format!(
+        ".projected-{:x}-disabled",
+        Sha256::digest(id.as_bytes())
+    ))
 }
 pub fn disabled(dir: &Path, id: &str) -> bool {
     !matches!(disabled_marker(dir, id).try_exists(), Ok(false))

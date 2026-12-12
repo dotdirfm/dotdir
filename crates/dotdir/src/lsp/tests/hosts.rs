@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires Node.js 22.15 or newer"]
+#[ignore = "run scripts/test-vscode-adapter.py with Node 22.15 or newer"]
 fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;
@@ -105,6 +105,7 @@ fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()
             "[typescript]":{"editor.inlayHints.enabled":"off","fixture.binary":"project",},
         }"#,
     )?;
+    extension_adapter::adapter::install_fixture(&root, &mut settings)?;
     let packages = extension_adapter::discover(&root, &settings);
     let path = root.join("file.ts");
     fs::write(&path, "")?;

@@ -122,11 +122,7 @@ impl DependencyInstaller<'_> {
         if self.completed.contains(&id) {
             return Ok(());
         }
-        let importer = dotdir_extension_host::discovery::importer("package.json")?;
-        let imported = importer.import(dotdir_extension_host::discovery::read(
-            &package.root,
-            importer,
-        )?)?;
+        let imported = dotdir_extension_host::discovery::installed(&package.root)?;
         ensure!(
             imported.identity.id() == id
                 && imported.identity.version() == Some(package.entry.version.as_str()),
@@ -145,7 +141,7 @@ impl DependencyInstaller<'_> {
     }
 
     fn ensure_dependency(&mut self, id: &str, required: Option<&str>) -> Result<()> {
-        if required.is_none() && matches!(id, "vscode.git" | "vscode.git-base") {
+        if required.is_none() && crate::extension_adapter::adapter::provides_dependency(id) {
             return Ok(());
         }
         ensure!(
@@ -206,8 +202,8 @@ pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
     let graph = installed(directory)
         .into_iter()
         .filter_map(|(id, package)| {
-            let manifest = dotdir_extension_host::discovery::inventory(&package.root).ok()?;
-            Some((id, dependencies(&manifest).ok()?))
+            let package = dotdir_extension_host::discovery::installed(&package.root).ok()?;
+            Some((id, package.dependencies))
         })
         .collect::<Vec<_>>();
     let mut affected = std::collections::BTreeSet::from([id.to_ascii_lowercase()]);
@@ -226,6 +222,7 @@ pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
     affected.into_iter().collect()
 }
 
+#[cfg(test)]
 use dotdir_extension_api::package::dependencies;
 
 #[cfg(test)]
@@ -271,10 +268,17 @@ mod tests {
         });
         write_vsix(&vsix, &manifest)?;
         let (blocked, enable) = install_requested(&directory, InstallRequest::Vsix(vsix.clone()));
-        assert!(format!("{:#}", blocked.err().unwrap()).contains("does not satisfy"));
+        assert!(
+            blocked.is_err(),
+            "VSIX may not supply DotDir dependency metadata"
+        );
         assert!(enable.is_empty());
         assert!(!installed(&directory).contains_key("example.client"));
-        manifest["dotdirDependencies"]["example.dependency"] = "^1.0.0".into();
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .remove("dotdirDependencies");
+        manifest["extensionDependencies"] = json!(["example.dependency"]);
         write_vsix(&vsix, &manifest)?;
         let (fresh, enable) = install_requested(&directory, InstallRequest::Vsix(vsix.clone()));
         assert_eq!(fresh?.entry.id(), "example.client");
@@ -348,11 +352,17 @@ mod tests {
         ] {
             let package = temp.path().join(name);
             fs::create_dir(&package)?;
+            if name == "middle" {
+                let root = package.join("extension");
+                fs::create_dir(&root)?;
+                fs::write(root.join("extension.yaml"),json!({"format":1,"id":"example.middle","api_version":1,"name":"Middle","version":"1.0.0","runtime":"declarative","dependencies":native}).to_string())?;
+                continue;
+            }
             fs::write(
                 package.join("package.json"),
                 json!({
                     "publisher":"example", "name": name, "version":"1.0.0",
-                    "extensionDependencies": required, "dotdirDependencies": native,
+                    "extensionDependencies": required,
                     "extensionPack":["example.leaf"]
                 })
                 .to_string(),
@@ -384,16 +394,15 @@ mod tests {
     }
 
     #[test]
-    fn resolves_required_ids_and_keeps_native_ranges() {
+    fn vsix_dependency_ids_are_case_insensitive() {
         let deps = dependencies(&json!({
             "extensionDependencies": ["Example.Languages", "dotdirfm.typescript"],
-            "dotdirDependencies": {"DotDirFM.TypeScript": "^1.0.0"},
             "extensionPack": ["example.optional"]
         }))
         .unwrap();
         assert_eq!(deps.len(), 2);
         assert!(deps["example.languages"].is_none());
-        assert_eq!(deps["dotdirfm.typescript"].as_deref(), Some("^1.0.0"));
+        assert!(deps["dotdirfm.typescript"].is_none());
         assert!(dependencies(&json!({"extensionDependencies": ["example/invalid"]})).is_err());
     }
 }
