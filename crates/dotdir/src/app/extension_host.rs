@@ -203,8 +203,8 @@ impl DotDir {
         (self.vscode_extensions, self.config_catalog) =
             extension_adapter::discover_with_catalog(directory, &self.settings.vscode);
         self.settings.vscode.native_languages = self.config_catalog.native_languages.languages();
-        self.filesystems
-            .configure_native_libraries(&self.config_catalog.native_languages);
+        let library_mounts = self.config_catalog.native_languages.library_mounts();
+        self.filesystems.configure_library_mounts(library_mounts);
         for id in self.documents.keys().copied().collect::<Vec<_>>() {
             self.refresh_detected_language(id, cx);
         }

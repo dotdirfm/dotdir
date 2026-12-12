@@ -213,8 +213,19 @@ trait Provider: Send + Sync {
 
 // Native language servers may expose read-only standard-library declarations.
 // The same signed executable serves the files and the language server.
+pub trait LibrarySource: Send + Sync {
+    fn list(&self) -> Result<Vec<u8>>;
+    fn read(&self, name: &str) -> Result<Vec<u8>>;
+}
+
+pub struct LibraryMount {
+    pub scheme: String,
+    pub directory: String,
+    pub source: Arc<dyn LibrarySource>,
+}
+
 struct NativeLibraries {
-    service: crate::native_language::Service,
+    source: Arc<dyn LibrarySource>,
     directory: String,
 }
 
@@ -227,9 +238,7 @@ impl Provider for NativeLibraries {
                 size: 0,
                 modified_ms: 0,
             }]),
-            [dir] if dir == &self.directory => {
-                Ok(serde_json::from_slice(&self.service.library_list()?)?)
-            }
+            [dir] if dir == &self.directory => Ok(serde_json::from_slice(&self.source.list()?)?),
             _ => bail!("Unknown library directory {path}"),
         }
     }
@@ -238,7 +247,7 @@ impl Provider for NativeLibraries {
             bail!("Expected a library file")
         };
         ensure!(dir == &self.directory, "Unknown library directory {dir}");
-        let text = self.service.library_read(name)?;
+        let text = self.source.read(name)?;
         ensure!(text.len() <= limit, "Library exceeds read limit");
         Ok(text)
     }
@@ -277,25 +286,21 @@ impl Filesystems {
         )]))
     }
 
-    pub(crate) fn configure_native_libraries(
-        &mut self,
-        registry: &crate::native_language::Registry,
-    ) {
+    pub(crate) fn configure_library_mounts(&mut self, mounts: Vec<LibraryMount>) {
         let mut providers = (*self.providers).clone();
         for scheme in &self.native_library_schemes {
             providers.remove(scheme);
         }
         self.native_library_schemes.clear();
-        for service in registry.library_services() {
-            let libraries = service.libraries.as_ref().unwrap();
+        for mount in mounts {
             providers.insert(
-                libraries.scheme.clone(),
+                mount.scheme.clone(),
                 Arc::new(NativeLibraries {
-                    service: service.clone(),
-                    directory: libraries.directory.clone(),
+                    source: mount.source,
+                    directory: mount.directory,
                 }),
             );
-            self.native_library_schemes.insert(libraries.scheme.clone());
+            self.native_library_schemes.insert(mount.scheme);
         }
         self.providers = Arc::new(providers);
     }
@@ -1146,9 +1151,8 @@ mod tests {
         let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
         let service = crate::native_language::Service::test_for_app(&app);
         let mut fs = Filesystems::new(ExtensionLogs::default());
-        fs.configure_native_libraries(&crate::native_language::Registry::test(vec![
-            service.clone(),
-        ]));
+        let mounts = crate::native_language::Registry::test(vec![service.clone()]).library_mounts();
+        fs.configure_library_mounts(mounts);
         let folder = address("bundled:///libs");
         let files = fs.read_directory(&folder).unwrap();
         let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();

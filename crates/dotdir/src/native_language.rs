@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug)]
@@ -626,6 +627,29 @@ impl Registry {
         self.services
             .iter()
             .filter(|service| service.libraries.is_some())
+    }
+
+    pub(crate) fn library_mounts(&self) -> Vec<crate::filesystems::LibraryMount> {
+        self.library_services()
+            .filter_map(|service| {
+                let libraries = service.libraries.as_ref()?;
+                Some(crate::filesystems::LibraryMount {
+                    scheme: libraries.scheme.clone(),
+                    directory: libraries.directory.clone(),
+                    source: Arc::new(service.clone()),
+                })
+            })
+            .collect()
+    }
+}
+
+impl crate::filesystems::LibrarySource for Service {
+    fn list(&self) -> Result<Vec<u8>> {
+        self.library_list()
+    }
+
+    fn read(&self, name: &str) -> Result<Vec<u8>> {
+        self.library_read(name)
     }
 }
 
