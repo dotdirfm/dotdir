@@ -116,6 +116,9 @@ function registerFileSystemProvider(
 const fileKind = (
   info: Pick<import("node:fs").Stats, "isDirectory" | "isFile" | "isSymbolicLink">,
 ) => (info.isDirectory() ? 2 : info.isFile() ? 1 : info.isSymbolicLink() ? 64 : 0);
+// Older protocol-3 desktops only handle rename. Capture once before activation.
+const desktopMutations = process.env.DOTDIR_LOCAL_MUTATIONS === "1";
+delete process.env.DOTDIR_LOCAL_MUTATIONS;
 const localProvider = {
   async stat(uri: vscode.Uri) {
     const link = await localFiles.lstat(uri.fsPath);
@@ -198,7 +201,12 @@ async function workspaceFileCall<T>(
         requireWritable(record, uri);
       return await run(record.provider);
     }
-    if (uri.scheme === "file" && call.method !== "rename") return await run(localProvider);
+    if (
+      uri.scheme === "file" &&
+      call.method !== "rename" &&
+      (!desktopMutations || ["stat", "readFile", "readDirectory"].includes(call.method))
+    )
+      return await run(localProvider);
     return await filesystemRequest<T>(call);
   } catch (error) {
     const codes: Record<string, string> = {

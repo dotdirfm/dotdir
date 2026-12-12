@@ -49,6 +49,16 @@ exports.activate = context => {
     fire();
     assert.deepEqual(seen, ['/a.bin','deleted /a.bin']);
     const local = v.window.activeTextEditor.document.uri;
+    const dest = v.Uri.joinPath(local, '..', 'preserve.bin');
+    const absent = v.Uri.joinPath(local, '..', 'missing.bin');
+    const bytes = Buffer.from([255, 0, 42]);
+    await v.workspace.fs.writeFile(dest, bytes);
+    for (const method of ['copy', 'rename']) {
+      await assert.rejects(v.workspace.fs[method](absent, dest, {overwrite:true}), {code:'FileNotFound'});
+      await assert.rejects(v.workspace.fs[method](local, dest), {code:'FileExists'});
+      assert.deepEqual([...await v.workspace.fs.readFile(dest)], [...bytes]);
+    }
+    await v.workspace.fs.delete(dest);
     const localPattern = new v.RelativePattern(v.Uri.joinPath(local,'..'), '*');
     assert.ok((await v.workspace.findFiles(localPattern)).some(u => u.path === local.path));
   }

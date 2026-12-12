@@ -115,3 +115,68 @@ fn extension_terminal_progress_is_independent_and_ends_with_the_tab() {
     t.virtual_finish(0);
     assert_eq!(t.tab_progress(), None);
 }
+
+// Keep totals until the final render so every measured job has equal weight,
+// even when several jobs share a window.
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Jobs {
+    sum: u64,
+    count: u64,
+    pub(crate) busy: bool,
+    pub(crate) warning: bool,
+    error: bool,
+    pub(crate) failed: bool,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl Jobs {
+    pub(crate) fn add(&mut self, progress: Progress) {
+        self.busy = true;
+        let n = match progress {
+            Progress::Running(None) => return,
+            Progress::Running(Some(n)) => n,
+            Progress::Warning(n) => {
+                self.warning = true;
+                n
+            }
+            Progress::Error(n) => {
+                self.error = true;
+                n
+            }
+        };
+        self.sum += u64::from(n);
+        self.count += 1;
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn merge(mut self, other: Self) -> Self {
+        self.sum += other.sum;
+        self.count += other.count;
+        self.busy |= other.busy;
+        self.warning |= other.warning;
+        self.error |= other.error;
+        self.failed |= other.failed;
+        self
+    }
+
+    pub(crate) fn progress(self) -> Option<Progress> {
+        if self.failed {
+            return Some(Progress::Error(100));
+        }
+        let percent = if self.count == 0 {
+            100
+        } else {
+            ((self.sum + self.count / 2) / self.count) as u8
+        };
+        if self.error {
+            Some(Progress::Error(percent))
+        } else if self.warning {
+            Some(Progress::Warning(percent))
+        } else if self.busy {
+            Some(Progress::Running((self.count != 0).then_some(percent)))
+        } else {
+            None
+        }
+    }
+}

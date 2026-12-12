@@ -441,7 +441,7 @@ impl DotDir {
 
     fn install_results(&mut self, page: Page, cx: &mut Context<Self>) {
         let pane = 1 - self.active;
-        self.open_request[pane] += 1;
+        self.panes[pane].begin_open();
         self.panes[pane].show_file_preview(
             Tab::new(TabContent::References(Box::new(page))),
             None,

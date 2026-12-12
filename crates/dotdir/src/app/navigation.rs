@@ -153,7 +153,7 @@ impl DotDir {
     pub(super) fn visit_document(&mut self, id: u64, cx: &App) -> Option<CursorPosition> {
         let doc = self.documents.get(&id)?;
         let pane = self.active;
-        let request = self.open_request[pane];
+        let request = self.panes[pane].request();
         let panel = &mut self.panes[pane];
         let history = &mut panel.tabs[panel.active].navigation;
         if history.pending.is_none() && history.live_document == Some(id) {
@@ -215,7 +215,7 @@ impl DotDir {
                     .position(|tab| matches!(tab.content, TabContent::Document(id) if id == doc.id))
             });
             let after = self.preview_origin(pane);
-            let request = self.open_request[pane] + 1;
+            let request = self.panes[pane].request() + 1;
             if let Some(mut index) = existing {
                 if after.is_some() && self.panes[pane].tabs[index].preview {
                     self.panes[pane].activate_preview(index, after);
@@ -232,7 +232,7 @@ impl DotDir {
                 .or_else(|| stop.path.clone().restore_file(&ARCHIVE_FORMATS));
             if let Some(path) = path {
                 history.pending = Some((target, request));
-                self.pending_navigation[pane] = Some((request, history));
+                self.panes[pane].opening.pending_navigation = Some((request, history));
                 self.open_document_into(
                     pane,
                     path,

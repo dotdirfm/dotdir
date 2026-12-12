@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires test-signed Astro and TypeScript VSIX files, public DER and template VSIX"]
+    #[ignore = "run scripts/test-installed-typescript.py --astro with disposable packages"]
     fn install_projection_packages_without_node() {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("extensions");
@@ -245,9 +245,8 @@ mod tests {
         crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
         let typescript = PathBuf::from(std::env::var_os("DOTDIR_TEST_TYPESCRIPT_VSIX").unwrap());
         crate::open_vsx::install_from_vsix(&typescript, &directory).unwrap();
-        crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
-        let template = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../dist/example.template-projection-1.0.0.dotdirext");
+        let astro = crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
+        let template = PathBuf::from(std::env::var_os("DOTDIR_TEST_TEMPLATE").unwrap());
         crate::open_vsx::install_from_vsix(&template, &directory).unwrap();
         let external = std::env::var_os("DOTDIR_TEST_ASTRO_VSCODE");
         if let Some(path) = &external {
@@ -334,7 +333,8 @@ mod tests {
         check(&settings, false);
         crate::native_package::set_disabled(&directory, crate::native_package::ID, false).unwrap();
         check(&settings, true);
-        crate::open_vsx::uninstall(&directory, "dotdirfm.astro").unwrap();
+        // Simulate removal without putting the fixture in the user's Trash.
+        std::fs::rename(astro.root.parent().unwrap(), temp.path().join("removed")).unwrap();
         check(&settings, false);
         crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     }

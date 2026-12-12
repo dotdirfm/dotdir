@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug)]
@@ -627,6 +628,29 @@ impl Registry {
             .iter()
             .filter(|service| service.libraries.is_some())
     }
+
+    pub(crate) fn library_mounts(&self) -> Vec<crate::filesystems::LibraryMount> {
+        self.library_services()
+            .filter_map(|service| {
+                let libraries = service.libraries.as_ref()?;
+                Some(crate::filesystems::LibraryMount {
+                    scheme: libraries.scheme.clone(),
+                    directory: libraries.directory.clone(),
+                    source: Arc::new(service.clone()),
+                })
+            })
+            .collect()
+    }
+}
+
+impl crate::filesystems::LibrarySource for Service {
+    fn list(&self) -> Result<Vec<u8>> {
+        self.library_list()
+    }
+
+    fn read(&self, name: &str) -> Result<Vec<u8>> {
+        self.library_read(name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1101,5 +1125,42 @@ mod tests {
         let service = Service::from_manifest("example.fixture", root, &manifest()).unwrap();
         let selection = Selection::load(root, "fixture", true, &catalog, &mut settings, &service);
         assert_eq!(selection.mode, Mode::Native);
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
+    fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
+        let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let service = Service::test_for_app(&app);
+        let mut fs =
+            crate::filesystems::Filesystems::new(crate::extension_logs::ExtensionLogs::default());
+        fs.configure_node(
+            std::sync::Arc::new(|configured| crate::node_runtime::resolve(configured, &[]).ok()),
+            crate::profile::cache().join("node"),
+        );
+        fs.configure_library_mounts(Registry::test(vec![service.clone()]).library_mounts());
+        let folder = crate::filesystems::ProviderPath::parse("bundled:///libs")
+            .unwrap()
+            .unwrap();
+        let files = fs.read_directory(&folder).unwrap();
+        let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();
+        let target = crate::archive::Location::Provider(folder.child(entry.name.clone()));
+        assert!(!target.editable());
+        let crate::hex_file::OpenedFile::Text {
+            text, remote_edit, ..
+        } = crate::hex_file::open(
+            &target,
+            true,
+            crate::viewer_presentation::Presentation::Text,
+            &fs,
+        )
+        .unwrap()
+        else {
+            panic!("Expected text")
+        };
+        assert!(remote_edit.is_none());
+        assert_eq!(entry.size, text.len() as u64);
+        assert!(text.contains("toFixed("));
+        assert!(service.library_read("missing.d.ts").is_err());
     }
 }

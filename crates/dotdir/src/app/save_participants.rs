@@ -150,6 +150,7 @@ impl DotDir {
                 }
             }
         };
+        let ticket = doc.save.ticket().expect("claimed save participants");
         let revision = input.read(cx).document_revision();
         let process = self.vscode_host.process_id();
         let timer = cx.background_executor().timer(timeout);
@@ -161,7 +162,7 @@ impl DotDir {
                 anyhow::bail!("Save participant timed out")
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(doc) = this.documents.get_mut(&id) else { return };
+                let Some(doc) = this.documents.pending_save(id, ticket) else { return };
                 let same_session=doc.services.buffers.iter().map(|b|b.session()).eq(sessions);
                 let command_host_changed=matches!(next,Participant::Commands(_))
                     && (this.vscode_host.workspace() != command_root.as_deref()
@@ -170,6 +171,8 @@ impl DotDir {
                     || doc.restricted_folder != restricted || command_host_changed
                 {
                     doc.cancel_save();
+                    this.finish_extension_save(id, false, cx);
+                    this.release_unused_documents(cx);
                     this.status = "Document or workspace changed during save. Save again to write your edits.".into();
                     cx.notify();
                     return;

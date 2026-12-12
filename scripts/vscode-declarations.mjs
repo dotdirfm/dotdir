@@ -25,11 +25,18 @@ export async function pinned(tag) {
   let bytes;
   if (fs.existsSync(file)) bytes = fs.readFileSync(file);
   else {
-    const response = await fetch(
-      'https://raw.githubusercontent.com/microsoft/vscode/' + tag + '/src/vscode-dts/vscode.d.ts',
-    );
-    if (!response.ok) throw Error(tag + ' download failed ' + response.status);
-    bytes = Buffer.from(await response.arrayBuffer());
+    const source = 'src/vscode-dts/vscode.d.ts';
+    const download = async url => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw Error(tag + ' download failed ' + response.status);
+      return Buffer.from(await response.arrayBuffer());
+    };
+    try {
+      bytes = await download(`https://raw.githubusercontent.com/microsoft/vscode/${tag}/${source}`);
+    } catch (error) {
+      console.warn('VS Code declarations unavailable from GitHub, trying jsDelivr', error.message);
+      bytes = await download(`https://cdn.jsdelivr.net/gh/microsoft/vscode@${tag}/${source}`);
+    }
   }
   assert.equal(
     createHash('sha256').update(bytes).digest('hex'),

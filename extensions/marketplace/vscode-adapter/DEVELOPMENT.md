@@ -68,7 +68,7 @@ The Python test uses disposable keys and profiles. See the
 [API audit and release guide](../../../docs/vscode-api-audit.md) for prerequisites
 and public delivery checks. Bump the adapter version before publishing changed bytes.
 
-The adapter and the [standalone Node hosts](../../../crates/dotdir/node-hosts/README.md)
+The adapter and the [standalone Node hosts](../../../crates/dotdir-storage/node-hosts/README.md)
 reject explicit `any` through Oxlint. Use the pinned VS Code declarations for provider
 contracts and narrow unknown values at runtime. Keep language request parameters
 in `src/protocol.ts` and add negative type checks in `tests/contracts.ts`.

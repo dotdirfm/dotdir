@@ -224,7 +224,7 @@ impl DotDir {
                 );
             }
         }
-        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+        if let Some(t) = self.terminals.active_mut() {
             t.prompt.remember(line)
         }
         self.line_state.dismiss();
@@ -248,16 +248,13 @@ impl DotDir {
                 .highlight_theme
                 .clone(),
         };
-        let language = self
-            .terminals
-            .get(self.terminal_active)
-            .map_or("shellscript", |t| {
-                if t.dialect == "powershell" {
-                    "powershell"
-                } else {
-                    "shellscript"
-                }
-            });
+        let language = self.terminals.active().map_or("shellscript", |t| {
+            if t.dialect == "powershell" {
+                "powershell"
+            } else {
+                "shellscript"
+            }
+        });
         let base = if line.len() <= 16384 {
             tokens(&line, prefix)
         } else {
@@ -300,7 +297,7 @@ impl DotDir {
     }
     pub(crate) fn sync_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let input = self.command_line.read(cx);
-        let t = self.terminals.get(self.terminal_active);
+        let t = self.terminals.active();
         let signature = Draft {
             text: input.value().to_string(),
             cursor: input.cursor(),
@@ -344,7 +341,7 @@ impl DotDir {
         let suggest = active && !draft.browsing_history && !draft.text.contains('\n');
         self.line_state.hint = if suggest {
             self.terminals
-                .get(self.terminal_active)
+                .active()
                 .map(|t| t.prompt.suggestion(&draft.text))
                 .unwrap_or_default()
         } else {
@@ -378,7 +375,7 @@ impl DotDir {
             let (name, tail) = named_folders::parts(fragment);
             let dialect = self
                 .terminals
-                .get(self.terminal_active)
+                .active()
                 .map_or(if cfg!(windows) { "powershell" } else { "bash" }, |t| {
                     t.dialect.as_str()
                 })

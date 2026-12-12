@@ -6,6 +6,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+from desktop_tests import run_desktop_probe
 
 requests = []
 
@@ -47,8 +48,9 @@ with tempfile.TemporaryDirectory() as temp, http.server.HTTPServer(("127.0.0.1",
     tls.load_cert_chain(cert, key)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    subprocess.run(["cargo", "test", "--locked", "-p", "dotdir", "--bin", "dotdir",
-                    "isolated_private_catalog", "--", "--ignored"], check=True,
-                   env=dict(os.environ, DOTDIR_TEST_CATALOG_CA=str(ca),
-                            DOTDIR_TEST_CATALOG=f"https://127.0.0.1:{server.server_port}"))
+    run_desktop_probe(
+        "isolated_private_catalog",
+        env=dict(os.environ, DOTDIR_TEST_CATALOG_CA=str(ca),
+                 DOTDIR_TEST_CATALOG=f"https://127.0.0.1:{server.server_port}"),
+    )
     assert len(requests) == 3 and requests[-1] == "/api/redirect", requests

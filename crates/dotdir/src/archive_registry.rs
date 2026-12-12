@@ -332,7 +332,9 @@ fn installed_image_roundtrip() -> Result<()> {
     else {
         unreachable!()
     };
-    let fs = Filesystems::new(Default::default());
+    let mut fs = Filesystems::new(Default::default());
+    // Match desktop startup so disabling a worker invalidates cached mounts.
+    fs.configure_archive_generation(std::sync::Arc::new(generation));
     let mut dirs = vec![PathBuf::new()];
     let mut found = false;
     while let Some(dir) = dirs.pop() {

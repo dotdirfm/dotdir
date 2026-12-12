@@ -11,6 +11,7 @@ use dotdir_extension_api::services::Request;
 use dotdir_extension_api::services::filesystem::{
     self, DIRECTORY, DirectoryEntry, FILE, MAX_TEXT_LIMIT, Metadata, SYMLINK,
 };
+use dotdir_storage::local;
 use serde_json::{Value, json};
 use std::{
     io::Read as _,
@@ -38,6 +39,15 @@ impl Files {
     }
 
     fn local_path(&self, uri: &str) -> Result<Option<PathBuf>, String> {
+        self.resolve_path(uri, true)
+    }
+
+    // Deletes and transfers operate on the directory entry, not a link's referent.
+    fn local_entry(&self, uri: &str) -> Result<Option<PathBuf>, String> {
+        self.resolve_path(uri, false)
+    }
+
+    fn resolve_path(&self, uri: &str, follow_leaf: bool) -> Result<Option<PathBuf>, String> {
         let url = url::Url::parse(uri).map_err(|_| "Invalid file URI".to_owned())?;
         if url.scheme() != "file" {
             return Ok(None);
@@ -49,7 +59,9 @@ impl Files {
         let path = url
             .to_file_path()
             .map_err(|_| "Invalid local file URI".to_owned())?;
-        resolve_inside(root, &path).map(Some)
+        local::resolve(root, &path, follow_leaf)
+            .map(Some)
+            .map_err(io_error)
     }
 
     fn provider_call(&self, uri: &str, method: &str, extra: Value) -> Result<Value, String> {
@@ -96,12 +108,7 @@ impl filesystem::Service for Files {
             return Err(format!("File write exceeds {MAX_TEXT_LIMIT} bytes"));
         }
         match self.local_path(uri)? {
-            Some(path) => {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(io_error)?;
-                }
-                std::fs::write(path, data).map_err(io_error)
-            }
+            Some(path) => local::write(&path, data).map_err(io_error),
             None => {
                 self.provider_call(uri, "writeFile", json!({"data": STANDARD.encode(data)}))?;
                 Ok(())
@@ -178,8 +185,8 @@ impl filesystem::Service for Files {
 
     fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String> {
         self.writable()?;
-        match self.local_path(uri)? {
-            Some(path) => remove_path(&path, recursive),
+        match self.local_entry(uri)? {
+            Some(path) => local::remove_path(&path, recursive).map_err(io_error),
             None => {
                 self.provider_call(uri, "delete", json!({"options":{"recursive":recursive}}))?;
                 Ok(())
@@ -191,17 +198,7 @@ impl filesystem::Service for Files {
         self.writable()?;
         match self.transfer_paths(source, target)? {
             (Some(source), Some(target)) => {
-                if source == target {
-                    return Ok(());
-                }
-                if overwrite && target.exists() {
-                    remove_path(&target, true)?;
-                }
-                if overwrite {
-                    std::fs::rename(source, target).map_err(io_error)
-                } else {
-                    dotdir_core::rename_no_replace(&source, &target).map_err(io_error)
-                }
+                local::rename(&source, &target, overwrite).map_err(io_error)
             }
             (None, None) => {
                 self.provider_call(
@@ -218,7 +215,9 @@ impl filesystem::Service for Files {
     fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
         self.writable()?;
         match self.transfer_paths(source, target)? {
-            (Some(source), Some(target)) => copy_entry(&source, &target, overwrite),
+            (Some(source), Some(target)) => {
+                local::copy(&source, &target, overwrite).map_err(io_error)
+            }
             (None, None) => {
                 self.provider_call(
                     source,
@@ -246,8 +245,8 @@ impl Files {
         source: &str,
         target: &str,
     ) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
-        let source = self.local_path(source)?;
-        let target = self.local_path(target)?;
+        let source = self.local_entry(source)?;
+        let target = self.local_entry(target)?;
         if source.is_some() == target.is_some() {
             Ok((source, target))
         } else {
@@ -267,76 +266,6 @@ fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         return Err(format!("File exceeds the {limit}-byte read limit"));
     }
     Ok(data)
-}
-
-fn remove_path(path: &Path, recursive: bool) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
-    if metadata.is_dir() {
-        if recursive {
-            std::fs::remove_dir_all(path).map_err(io_error)
-        } else {
-            std::fs::remove_dir(path).map_err(io_error)
-        }
-    } else {
-        std::fs::remove_file(path).map_err(io_error)
-    }
-}
-
-fn copy_entry(source: &Path, target: &Path, overwrite: bool) -> Result<(), String> {
-    if target.starts_with(source) {
-        return Err("Destination is inside the source".into());
-    }
-    let metadata = std::fs::symlink_metadata(source).map_err(io_error)?;
-    if metadata.file_type().is_symlink() {
-        return Err("Copying symbolic links is unsupported".into());
-    }
-    if target.exists() {
-        if !overwrite {
-            return Err("Destination already exists".into());
-        }
-        remove_path(target, true)?;
-    }
-    if metadata.is_dir() {
-        std::fs::create_dir_all(target).map_err(io_error)?;
-        for entry in std::fs::read_dir(source).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            copy_entry(&entry.path(), &target.join(entry.file_name()), overwrite)?;
-        }
-        Ok(())
-    } else if metadata.is_file() {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(io_error)?;
-        }
-        std::fs::copy(source, target).map_err(io_error)?;
-        Ok(())
-    } else {
-        Err("Unsupported file type".into())
-    }
-}
-
-fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
-    let mut missing = Vec::new();
-    let mut current = path;
-    let mut resolved = loop {
-        if let Ok(canonical) = current.canonicalize() {
-            break canonical;
-        }
-        let name = current
-            .file_name()
-            .ok_or_else(|| "Invalid file path".to_owned())?;
-        missing.push(name.to_os_string());
-        current = current
-            .parent()
-            .ok_or_else(|| "Invalid file path".to_owned())?;
-    };
-    for part in missing.iter().rev() {
-        resolved.push(part);
-    }
-    if resolved.starts_with(root) {
-        Ok(resolved)
-    } else {
-        Err("Path is outside the workspace".into())
-    }
 }
 
 fn millis(time: std::io::Result<std::time::SystemTime>) -> i64 {
@@ -474,6 +403,70 @@ mod tests {
                 .contains("UTF-8")
         );
     }
+    #[::core::prelude::v1::test]
+    fn failed_overwrite_rename_preserves_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let target = root.join("original");
+        std::fs::write(&target, b"keep").unwrap();
+        let mut files = service(&root, true);
+        assert!(
+            files
+                .rename(&uri(&root.join("missing")), &uri(&target), true)
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[::core::prelude::v1::test]
+    fn entry_operations_preserve_link_targets_and_reject_dangling_writes() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let old = root.join("original");
+        let link = root.join("link");
+        let source = root.join("source");
+        std::fs::write(&old, b"keep").unwrap();
+        std::fs::write(&source, b"new").unwrap();
+        let mut files = service(&root, true);
+        symlink(&old, &link).unwrap();
+        files.delete(&uri(&link), false).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"keep");
+        symlink(&old, &link).unwrap();
+        files.copy(&uri(&source), &uri(&link), true).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&link).unwrap(), b"new");
+        let missing = root.join("missing");
+        let dangling = root.join("dangling");
+        symlink(&missing, &dangling).unwrap();
+        assert!(files.write_text(&uri(&dangling), "data").is_err());
+        assert!(!missing.exists());
+        assert!(files.delete(&uri(&root), true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[::core::prelude::v1::test]
+    fn failed_recursive_copy_preserves_both_trees() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let source = root.join("source");
+        let target = root.join("target");
+        std::fs::create_dir_all(source.join("nested")).unwrap();
+        std::fs::write(source.join("file"), b"incoming").unwrap();
+        std::os::unix::fs::symlink("../file", source.join("nested/link")).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old"), b"keep").unwrap();
+        let mut files = service(&root, true);
+        assert!(files.copy(&uri(&source), &uri(&target), true).is_err());
+        assert_eq!(std::fs::read(target.join("old")).unwrap(), b"keep");
+        assert_eq!(
+            std::fs::read(source.join("nested/link")).unwrap(),
+            b"incoming"
+        );
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 2);
+    }
+
     #[::core::prelude::v1::test]
     fn creates_copies_moves_and_deletes_inside_the_workspace() {
         let temp = tempfile::tempdir().unwrap();

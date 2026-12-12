@@ -26,6 +26,7 @@ schemars = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core = { path = "../dotdir-core" }
+dotdir-storage = { path = "../dotdir-storage" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }
@@ -91,6 +92,7 @@ cc = "1"
 embed-resource = "3"
 
 [dev-dependencies]
+dotdir-storage = { path = "../dotdir-storage", features = ["test-support"] }
 gpui-kit = { version = "=0.11.0", features = ["tree-sitter", "test-support"] }
 # Real archive implementations used only by unit tests; shipped archives are
 # signed marketplace workers.

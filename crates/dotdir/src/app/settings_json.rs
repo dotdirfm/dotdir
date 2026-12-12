@@ -147,9 +147,9 @@ impl DotDir {
             && !path.exists()
             && !self.documents.values().any(|d| d.path == location)
         {
-            self.open_request[pane] += 1;
-            let request = self.open_request[pane];
-            self.settings_jump[pane] = Some((request, target));
+            self.panes[pane].begin_open();
+            let request = self.panes[pane].request();
+            self.panes[pane].opening.settings_jump = Some((request, target));
             let text = "{}\n".to_owned();
             let _ = self.tx.send(Message::Opened {
                 request,
@@ -176,7 +176,7 @@ impl DotDir {
         {
             self.reveal_json_setting(id, target, window, cx);
         } else {
-            self.settings_jump[pane] = Some((self.open_request[pane], target));
+            self.panes[pane].opening.settings_jump = Some((self.panes[pane].request(), target));
         }
     }
 }

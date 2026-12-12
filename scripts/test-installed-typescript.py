@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from desktop_tests import run_desktop_probe
 
 provider = "astro" if "--astro" in sys.argv else "typescript"
 root = Path(__file__).resolve().parents[1]
@@ -43,30 +44,23 @@ with tempfile.TemporaryDirectory() as tmp:
 
     typescript = package("typescript")
     archive = package("astro") if provider == "astro" else typescript
-    subprocess.run(
-        [
-            "cargo",
-            "test",
-            "--locked",
-            "-p",
-            "dotdir",
-            "--bin",
-            "dotdir",
-            (
-                "install_projection_packages_without_node"
-                if provider == "astro"
-                else "offline_provider_roundtrip"
-            ),
-            "--",
-            "--ignored",
-        ],
-        cwd=root,
-        check=True,
-        env=dict(
-            os.environ,
-            DOTDIR_CONFIG_DIR=str(folder / "profile"),
-            DOTDIR_TEST_VSIX=str(archive),
-            DOTDIR_TEST_TYPESCRIPT_VSIX=str(typescript),
-            DOTDIR_TEST_PUBLIC_DER=str(der),
-        ),
+    env = dict(
+        os.environ,
+        DOTDIR_CONFIG_DIR=str(folder / "profile"),
+        DOTDIR_TEST_VSIX=str(archive),
+        DOTDIR_TEST_TYPESCRIPT_VSIX=str(typescript),
+        DOTDIR_TEST_PUBLIC_DER=str(der),
+    )
+    if provider == "astro":
+        subprocess.run(
+            [sys.executable, root / "scripts/package-projection.py", "template", "--output", folder],
+            check=True,
+        )
+        (template,) = folder.glob("example.template-projection-*.dotdirext")
+        env["DOTDIR_TEST_TEMPLATE"] = str(template)
+    run_desktop_probe(
+        "install_projection_packages_without_node"
+        if provider == "astro"
+        else "offline_provider_roundtrip",
+        env=env,
     )
