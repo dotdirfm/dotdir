@@ -51,3 +51,10 @@ jobs:
             -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
             -p dotdir-vscode-theme -p dotdir-storage
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored
+      - name: Check dotdir-storage dependency boundary
+        run: |
+          tree=$(cargo tree --locked -p dotdir-storage --edges normal)
+          if grep -Eq '^(gpui|dotdir )' <<<"$tree"; then
+            echo "dotdir-storage must not depend on GPUI or the dotdir app crate" >&2
+            exit 1
+          fi
