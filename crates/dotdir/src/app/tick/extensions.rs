@@ -18,6 +18,7 @@ impl DotDir {
     ) {
         match result {
             Err(e) => {
+                self.guest_progress.remove(&extension);
                 self.extension_logs.append(&extension, &e.to_string());
                 self.error(format!("Extension: {e}"), cx);
             }

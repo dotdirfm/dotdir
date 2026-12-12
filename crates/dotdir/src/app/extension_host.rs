@@ -4,6 +4,7 @@ impl DotDir {
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
         self.guest_lifetime = Arc::new(());
+        self.guest_progress.clear();
         self.extension_generation += 1;
         self.line_state.invalidate();
         self.declared_aliases.clear();

@@ -392,6 +392,28 @@ fn registrations_isolate_reused_handles_and_expire_disconnected_hosts() {
 
 #[derive(Default)]
 pub(crate) struct Items(Registrations<Status>);
+impl Status {
+    pub fn guest(owner: &str, text: String, tooltip: String) -> Self {
+        Self {
+            extension: owner.into(),
+            optional: false,
+            repository_root: None,
+            session: None,
+            text,
+            tooltip,
+            markdown: false,
+            icons: true,
+            commands: Value::Null,
+            revision: 0,
+            alignment: 2,
+            priority: 0.,
+            selector: None,
+            severity: 0,
+            busy: false,
+            clickable: false,
+        }
+    }
+}
 impl Items {
     pub fn status(&mut self, peer: Peer, handle: u64, value: Option<Status>) {
         #[cfg(windows)]

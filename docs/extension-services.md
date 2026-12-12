@@ -252,3 +252,30 @@ read the latest snapshot on activation.
 Existing profiles retain their extension_state rows and hashed vscode-storage
 directories. No migration is required. Settings still use the configuration
 API, and secrets stay out of SQLite. Settings Sync is unavailable.
+
+## Command window services
+
+Declare `permissions: [status, progress, notifications]` in `extension.yaml`.
+Each status handle belongs to one guest. Dispose it when the operation
+finishes. Progress reports use an absolute percentage from 0 to 100. Use
+`null` for indeterminate work. Cancellation is cooperative.
+
+```js
+dotdir.registerCommand('demo.check', 'Check project', async () => {
+  const item = await dotdir.window.status('Checking', 'Project checks')
+  try {
+    await dotdir.window.withProgress({title: 'Check project', cancellable: true},
+      async (progress, token) => {
+        for (let i = 0; i < 10; i++) {
+          if (token.isCancellationRequested) return
+          await dotdir.sleep(100)
+          await progress.report((i + 1) * 10, 'Checking files')
+        }
+        await item.update('Done')
+        await dotdir.window.notify('Checks finished', 'info')
+      })
+  } finally {
+    await item.dispose()
+  }
+})
+```
