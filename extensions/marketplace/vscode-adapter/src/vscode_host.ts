@@ -1,3 +1,4 @@
+import { testingApi } from "./testing";
 import { AsyncLocalStorage } from "node:async_hooks";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1025,6 +1026,7 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
       tasks: Object.assign(Object.create(tasks), {
         registerTaskProvider: scoped(tasks.registerTaskProvider),
       }),
+      tests: { createTestController: scoped(testingApi.tests.createTestController) },
       scm: Object.create(scm, { createSourceControl: { value: scoped(createSourceControl) } }),
       window: Object.assign(
         Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)),
@@ -1835,6 +1837,7 @@ class TelemetryTrustedValue<T> {
 }
 
 const api = {
+  ...testingApi,
   TelemetryTrustedValue,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   // Extensions subscribe during activation even when no debugger is available.

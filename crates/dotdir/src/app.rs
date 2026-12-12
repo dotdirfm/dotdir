@@ -92,6 +92,7 @@ mod layout;
 mod messages;
 pub(crate) mod native_commands;
 mod service_availability;
+mod test_explorer;
 pub(crate) use inbox::WindowSender;
 mod checkpoints;
 mod missing_paths;
@@ -535,6 +536,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Tests(Vec<test_explorer::Choice>),
     Formatter(u64, Vec<u64>),
     FileLanguage(u64, Vec<String>),
     TerminalProfile(Vec<extension_terminals::Choice>),
@@ -669,6 +671,7 @@ pub(crate) struct DotDir {
     extension_generation: u64,
     guest_lifetime: Arc<()>,
     native_commands: native_commands::Commands,
+    test_explorer: test_explorer::Explorer,
     guest_progress: HashMap<String, crate::extension_progress::Host>,
     extension_host: Option<ExtensionHost>,
     guest_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,

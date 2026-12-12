@@ -21,7 +21,7 @@ fn module(runtime: &Runtime, request: &str, repeat: bool) -> Result<Plugin> {
         (func (export "dotdir_run_v1") (param i32) (result i64) i64.const {first})
         (func (export "dotdir_resume_v1") (param i32) (result i64)
          local.get 0 i32.const 4 i32.ne if unreachable end
-         i32.const 0 i32.load8_u i32.const 110 i32.ne if unreachable end
+         i32.const 0 i32.load8_u i32.const 110 i32.ne i32.const 0 i32.load8_u i32.const 116 i32.ne i32.and if unreachable end
          i64.const {next}))"#
     ))?)
 }
@@ -101,5 +101,26 @@ fn unknown_calls_policy_denial_and_callback_loops_fail_closed() -> Result<()> {
         .unwrap_err();
     assert!(err.to_string().contains("Too many"));
     assert_eq!(runtime.active(), 0);
+    Ok(())
+}
+
+#[test]
+fn rust_and_wasm_publish_identical_test_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let runtime = Runtime::new(Some(dir.path()))?;
+    let controller = json!({"id":"unit","label":"Unit","run":3,"items":[{"id":"test","label":"Test","state":"passed"}]});
+    let request = json!({"service":{"action":"publishTests","controller":controller}});
+    let plugin = module(&runtime, &request.to_string(), false)?;
+    let mut reply = vec![];
+    send(&mut reply, &Ok::<_, String>(true))?;
+    let mut native = vec![];
+    assert!(Guest::new(Cursor::new(&reply), &mut native).publish_tests(controller)?);
+    let mut wasm = vec![];
+    plugin.run_command(
+        &Value::Null,
+        &plugin.token(),
+        &mut Guest::new(Cursor::new(&reply), &mut wasm),
+    )?;
+    assert_eq!(native, wasm);
     Ok(())
 }

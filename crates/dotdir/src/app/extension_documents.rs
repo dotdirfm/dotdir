@@ -199,6 +199,14 @@ impl DotDir {
             }
             Call::Host(request) => request,
         };
+        if let Request::PublishTests { controller } = request {
+            return self.receive_tests(
+                Reply { peer, id },
+                Some(extension.to_string()),
+                controller,
+                cx,
+            );
+        }
         if let Request::Watch {
             id: watch,
             uri,
@@ -383,6 +391,9 @@ impl DotDir {
         if reply.peer.strong_count() == 0 {
             return;
         }
+        if let Request::PublishTests { controller } = request {
+            return self.receive_tests(reply, None, controller, cx);
+        }
         if matches!(request, Request::Watch { .. }) {
             return reply.error("Document watch is not available on this host");
         }
@@ -519,7 +530,7 @@ impl DotDir {
             }
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
-            Request::Snapshot { .. } => unreachable!(),
+            Request::Snapshot { .. } | Request::PublishTests { .. } => unreachable!(),
             Request::SetSelection { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
@@ -763,7 +774,7 @@ impl DotDir {
                 self.opened_for_extension(id, reply, cx)
             }
             Request::Transcode { .. } => unreachable!(),
-            Request::Snapshot { .. } => unreachable!(),
+            Request::Snapshot { .. } | Request::PublishTests { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
             Request::Open {

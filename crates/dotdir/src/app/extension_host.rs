@@ -1,10 +1,19 @@
 use super::*;
 
 impl DotDir {
+    pub(super) fn trusted_peer_root(&self, peer: &crate::extension_window::Peer) -> Option<&Path> {
+        self.command_router
+            .editor_peers()
+            .find(|(p, _)| p.ptr_eq(peer))
+            .and_then(|(_, c)| c.trusted_root())
+            .filter(|root| self.settings.trust_source(root).is_some())
+    }
+
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
         self.native_commands = Default::default();
         self.guest_lifetime = Arc::new(());
+        self.test_explorer.clear_guests();
         self.guest_progress.clear();
         self.extension_generation += 1;
         self.line_state.invalidate();

@@ -98,6 +98,16 @@ macro_rules! service {
 
 pub const SERVICES: &[Service] = &[
     service!(
+        "tests",
+        "publishTests",
+        Call::Host(Request::PublishTests { .. }),
+        Testing,
+        Call,
+        Bool,
+        "controller:controller",
+        "publish(controller: {id:string; label?:string; disposed?:boolean; running?:boolean; run?:number; output?:string; profiles?:Array<{id:string; label:string; command:string; tag?:string}>; items?:Array<{id:string; label:string; parent?:string; tags?:string[]; state?:'idle'|'queued'|'running'|'passed'|'failed'|'skipped'|'errored'|'cancelled'; message?:string}>}): Promise<boolean>"
+    ),
+    service!(
         "documents",
         "snapshot",
         Call::Host(Request::Snapshot { .. }),

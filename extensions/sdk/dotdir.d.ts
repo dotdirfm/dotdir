@@ -23,6 +23,10 @@ declare const dotdir: {
   readonly environment: {readonly isAgentManaged: boolean; readonly isTelemetryEnabled: boolean}
   sleep(ms: number): Promise<void>
   registerCommand(id: string, title: string, run: (context: DotDirContext, event: unknown) => DotDirResult | Promise<DotDirResult>): void
+  tests: {
+    /** Requires testing. */
+    publish(controller: {id:string; label?:string; disposed?:boolean; running?:boolean; run?:number; output?:string; profiles?:Array<{id:string; label:string; command:string; tag?:string}>; items?:Array<{id:string; label:string; parent?:string; tags?:string[]; state?:'idle'|'queued'|'running'|'passed'|'failed'|'skipped'|'errored'|'cancelled'; message?:string}>}): Promise<boolean>
+  }
   documents: {
     /** Requires documentsRead. */
     read(uri: string): Promise<DotDirSnapshot>

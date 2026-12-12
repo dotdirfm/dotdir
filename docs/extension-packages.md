@@ -325,6 +325,37 @@ Reconfiguration revokes the old endpoints. Permissions cover calls to DotDir
 services. A signed executable still has the operating system access of the
 user who launches it.
 
+### Test Explorer
+
+In a trusted workspace, declare the `testing` permission. A discovery command
+can publish a tree to **F1 → Testing → Show Test Explorer**. Give each
+profile a command declared by the same extension. For example, a QuickJS
+command can publish this controller.
+
+```js
+await dotdir.tests.publish({
+  id: "unit", label: "Unit tests",
+  profiles: [{id: "run", label: "Run", command: "example.run"}],
+  items: [
+    {id: "math", label: "Math"},
+    {id: "math/add", parent: "math", label: "Add"}
+  ]
+})
+```
+
+The selected command receives a `testRun` event with the controller ID,
+profile ID, selected item (null for all), and a unique `run` number.
+Publish complete snapshots with that same number, `running: true`, item
+states and optional messages and output. A true reply requests cooperative
+cancellation. Publish a final snapshot with `running: false`. Use
+`{id: "unit", disposed: true}` to remove the controller. Parents precede
+children and IDs must be unique within the controller. Results live in
+the current window and workspace.
+
+The Rust method is `Guest::publish_tests`. Wasm command workers use the
+same `publishTests` action with a `controller` field. See the
+[command worker protocol](wasm-extensions.md#command-workers).
+
 ### Build a command package
 
 The [TypeScript example](../extensions/sdk/insert.ts) and

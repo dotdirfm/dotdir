@@ -197,93 +197,6 @@ class SemanticTokensBuilder {
 
 const emptyEvent = () => new Disposable(() => {});
 
-// Keep extension-owned test items and profiles in memory even without a test explorer UI.
-interface TestItems {
-  readonly size: number;
-  get(id: string): TestItem | undefined;
-  forEach(callback: (item: TestItem, collection: TestItems) => void, thisArg?: unknown): void;
-  [Symbol.iterator](): IterableIterator<[string, TestItem]>;
-  add(item: TestItem): void;
-  delete(id: string): void;
-  replace(next: readonly TestItem[]): void;
-}
-type TestItem = Pick<
-  vscode.TestItem,
-  "id" | "label" | "uri" | "tags" | "canResolveChildren" | "busy"
-> & { parent?: TestItem; children?: TestItems };
-function testItems(parent?: TestItem): TestItems {
-  const items = new Map<string, TestItem>();
-  return {
-    get size() {
-      return items.size;
-    },
-    get: (id: string) => items.get(id),
-    forEach(callback: (item: TestItem, collection: TestItems) => void, thisArg?: unknown) {
-      items.forEach((item) => callback.call(thisArg, item, this));
-    },
-    [Symbol.iterator]: () => items.entries(),
-    add(item: TestItem) {
-      this.delete(item.id);
-      item.parent = parent;
-      items.set(item.id, item);
-    },
-    delete(id: string) {
-      const item = items.get(id);
-      if (item) item.parent = undefined;
-      items.delete(id);
-    },
-    replace(next: readonly TestItem[]) {
-      for (const id of items.keys()) this.delete(id);
-      for (const item of next) this.add(item);
-    },
-  };
-}
-
-function createTestController(id: string, label: string) {
-  const items = testItems();
-  const profiles = new Set();
-  return {
-    id,
-    label,
-    items,
-    createTestItem(id: string, label: string, uri: vscode.Uri) {
-      const item: TestItem = {
-        id,
-        label,
-        uri,
-        tags: [],
-        canResolveChildren: false,
-        busy: false,
-      };
-      item.children = testItems(item);
-      return item;
-    },
-    createRunProfile(
-      label: string,
-      kind: vscode.TestRunProfileKind,
-      runHandler: vscode.TestRunProfile["runHandler"],
-      isDefault = false,
-      tag: vscode.TestTag,
-      supportsContinuousRun = false,
-    ) {
-      const profile = {
-        label,
-        kind,
-        runHandler,
-        isDefault,
-        tag,
-        supportsContinuousRun,
-        dispose: () => profiles.delete(profile),
-      };
-      profiles.add(profile);
-      return profile;
-    },
-    dispose() {
-      items.replace([]);
-      profiles.clear();
-    },
-  };
-}
 const providerKinds = new Map([
   ["textDocument/hover", ["Hover", "provideHover"]],
   ["textDocument/completion", ["CompletionItem", "provideCompletionItems"]],
@@ -864,10 +777,7 @@ class LanguageSession {
     };
   }
 
-  constructor(
-    api: HostApi & { tests?: unknown; TestRunProfileKind?: unknown },
-    providersOnly = false,
-  ) {
+  constructor(api: HostApi, providersOnly = false) {
     this.commands = api.commands;
     if (providersOnly) return;
     // Nested VS Code getters have their own receiver.
@@ -1008,8 +918,6 @@ class LanguageSession {
       textDocuments: { get: () => knownTextDocuments(session.documents.values()) },
     });
 
-    api.tests = { createTestController };
-    api.TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
     api.languages = new Proxy(
       {
         ...transferLanguages,

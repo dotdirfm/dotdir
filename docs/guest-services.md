@@ -4,6 +4,7 @@ Generated from the desktop service protocol. The Rust column lists methods on do
 
 | Permission | QuickJS | Rust | Wire reply | Lifetime and cancellation |
 |---|---|---|---|---|
+| `testing` | `tests.publish` | `publish_tests` | Bool | Call / session end |
 | `documentsRead` | `documents.read` | `snapshot` | OptionalSnapshot | Call / session end |
 | `documentsWrite` | `documents.applyEdits` | `edit` | OptionalSnapshot | Call / session end |
 | `documentsWrite` | `documents.setSelection` | `set_selection` | Snapshot | Call / session end |

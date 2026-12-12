@@ -43,6 +43,7 @@ impl FileTab {
 }
 
 pub(crate) struct PendingExtension {
+    pub(crate) test_run: Option<u64>,
     pub(crate) origin: Option<(u64, Location)>,
     pub(crate) extension: String,
     pub(crate) command: String,

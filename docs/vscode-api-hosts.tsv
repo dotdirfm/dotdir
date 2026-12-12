@@ -1,5 +1,5 @@
 API	Command	Language
-BranchCoverage	missing	missing
+BranchCoverage	working (probe)	working (probe)
 Breakpoint	missing	missing
 CallHierarchyIncomingCall	unverified	unverified
 CallHierarchyItem	working (probe)	working (probe)
@@ -43,7 +43,7 @@ DebugConfigurationProviderTriggerKind	missing	missing
 DebugConsoleMode	missing	missing
 DebugStackFrame	missing	missing
 DebugThread	missing	missing
-DeclarationCoverage	missing	missing
+DeclarationCoverage	working (probe)	working (probe)
 DecorationRangeBehavior	unverified	unverified
 Diagnostic	unverified	unverified
 DiagnosticRelatedInformation	unverified	unverified
@@ -65,7 +65,7 @@ EventEmitter	unverified	unverified
 ExtensionKind	unverified	unverified
 ExtensionMode	working (probe)	working (probe)
 FileChangeType	unverified	unverified
-FileCoverage	missing	missing
+FileCoverage	working (probe)	working (probe)
 FileDecoration	working (probe)	working (probe)
 FilePermission	unverified	unverified
 FileSystemError	unverified	unverified
@@ -138,7 +138,7 @@ SignatureInformation	unverified	unverified
 SnippetString	working (probe)	working (probe)
 SnippetTextEdit	working (probe)	working (probe)
 SourceBreakpoint	missing	missing
-StatementCoverage	missing	missing
+StatementCoverage	working (probe)	working (probe)
 StatusBarAlignment	unverified	unverified
 SymbolInformation	unverified	unverified
 SymbolKind	unverified	unverified
@@ -162,12 +162,12 @@ TerminalLink	working (probe)	working (probe)
 TerminalLocation	working (probe)	working (probe)
 TerminalProfile	working (probe)	working (probe)
 TerminalShellExecutionCommandLineConfidence	working (probe)	working (probe)
-TestCoverageCount	missing	missing
-TestMessage	missing	missing
-TestMessageStackFrame	missing	missing
-TestRunProfileKind	missing	unverified
-TestRunRequest	missing	missing
-TestTag	missing	missing
+TestCoverageCount	working (probe)	working (probe)
+TestMessage	working (probe)	working (probe)
+TestMessageStackFrame	working (probe)	working (probe)
+TestRunProfileKind	working (probe)	working (probe)
+TestRunRequest	working (probe)	working (probe)
+TestTag	working (probe)	working (probe)
 TextDocumentChangeReason	working (probe)	working (probe)
 TextDocumentSaveReason	unverified	unverified
 TextEdit	unverified	unverified
@@ -315,8 +315,8 @@ tasks.onDidStartTask	unverified	unverified
 tasks.onDidStartTaskProcess	unverified	unverified
 tasks.registerTaskProvider	working (probe)	working (probe)
 tasks.taskExecutions	unverified	unverified
-tests	missing	unverified
-tests.createTestController	missing	unverified
+tests	working (probe)	working (probe)
+tests.createTestController	working (probe)	working (probe)
 version	working (probe)	working (probe)
 window	unverified	unverified
 window.activeColorTheme	working (probe)	working (probe)

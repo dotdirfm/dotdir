@@ -123,6 +123,7 @@ pub struct Metadata {
                 ),
                 "edits" => ("&[Value]", json!([])),
                 "severity" => ("&str", json!("info")),
+                "controller" => ("Value", json!({"id":"example","label":"Example"})),
                 "placement" => ("Value", json!({"location":"panel"})),
                 "progress" => ("Value", json!({"kind":"end","id":1})),
                 _ => unreachable!(),

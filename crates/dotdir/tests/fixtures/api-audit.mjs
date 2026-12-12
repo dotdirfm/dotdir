@@ -1308,6 +1308,66 @@
       verified.add('TabInputTerminal');
     } finally { windowEvent=saved; }
   }
+  {
+    const saved=windowEvent, snapshots=[];
+    const settings=languageSession?.request ?? commandConfiguration;
+    const trust=settings.isTrusted;
+    settings.isTrusted=true;
+    windowEvent=event=>{
+      if(event.action!=='publishTests')return saved(event);
+      snapshots.push(event.controller);
+      receiveWindow({kind:'documentResponse',id:event.id,value:false});
+    };
+    const controller=v.tests.createTestController('audit','Fixture tests');
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    try{
+      const group=controller.createTestItem('suite','Suite');
+      const [a,b,c]=['pass','fail','skip'].map(id=>controller.createTestItem(id,id));
+      group.children.replace([a,b,c]);controller.items.add(group);
+      const tag=new v.TestTag('fast');a.tags=[tag];
+      const profile=controller.createRunProfile('Run',v.TestRunProfileKind.Run,async request=>{
+        assert.ok(request instanceof v.TestRunRequest);
+        assert.equal(request.include[0],group);
+        const run=controller.createTestRun(request);
+        run.started(a);run.passed(a,42);
+        const failure=v.TestMessage.diff('mismatch','yes','no');
+        failure.stackTrace=[new v.TestMessageStackFrame('test')];
+        assert.equal(failure.stackTrace[0].label,'test');
+        run.failed(b,failure);run.skipped(c);run.appendOutput('fixture output');
+        const coverage=v.FileCoverage.fromDetails(v.Uri.file('/demo'),[
+          new v.StatementCoverage(1,new v.Position(0,0),[new v.BranchCoverage(false)]),
+          new v.DeclarationCoverage('demo',1,new v.Position(0,0))]);
+        assert.ok(coverage.statementCoverage instanceof v.TestCoverageCount);
+        assert.equal(coverage.statementCoverage.covered,1);
+        assert.equal(coverage.branchCoverage.covered,0);
+        assert.equal(coverage.declarationCoverage.total,1);
+        run.addCoverage(coverage);run.end();
+      });
+      let cancelled=false;
+      controller.createRunProfile('Slow',1,(request,token)=>{
+        const run=controller.createTestRun(request);
+        run.started(a);
+        return new Promise(resolve=>token.onCancellationRequested(()=>{cancelled=true;run.end();resolve();}));
+      });
+      await tick();
+      const tree=snapshots.at(-1), root=tree.items[0].id;
+      assert.equal(tree.items[1].parent,root);
+      assert.deepEqual(tree.items[1].tags,['fast']);
+      const action={kind:'testAction',type:'testRun',controller:tree.id,profile:tree.profiles[0].id,item:root,run:11};
+      await receiveWindow(action);await tick();
+      assert.deepEqual(snapshots.at(-1).items.slice(1).map(i=>i.state),['passed','failed','skipped']);
+      assert.match(snapshots.at(-1).output,/fixture output/);
+      assert.match(snapshots.at(-1).items[2].message,/mismatch/);
+      const slow=receiveWindow({...action,profile:tree.profiles[1].id,run:12});await tick();
+      await receiveWindow({...action,type:'cancel',run:11});assert.equal(cancelled,false);
+      await receiveWindow({...action,type:'cancel',run:12});await slow;await tick();
+      assert.equal(cancelled,true);assert.equal(snapshots.at(-1).items[1].state,'cancelled');
+      group.children.delete('skip');profile.dispose();await tick();
+      assert.equal(snapshots.at(-1).items.length,3);assert.equal(snapshots.at(-1).profiles.length,1);
+      controller.dispose();await tick();assert.equal(snapshots.at(-1).disposed,true);
+      for(const path of ['tests','tests.createTestController','TestRunProfileKind','TestMessage','TestMessageStackFrame','TestTag','TestRunRequest','TestCoverageCount','FileCoverage','StatementCoverage','BranchCoverage','DeclarationCoverage'])verified.add(path);
+    }finally{controller.dispose();await tick();windowEvent=saved;settings.isTrusted=trust;}
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,

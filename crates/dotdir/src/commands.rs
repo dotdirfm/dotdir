@@ -883,6 +883,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Entry,
     },
     Command {
+        id: "test-explorer",
+        title: "Testing: Show Test Explorer",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "new-terminal",
         title: "Terminal: New Terminal…",
         key: "",

@@ -507,6 +507,9 @@ globalThis.dotdir = Object.freeze({
       throw new Error('Invalid native viewer options');
     __contributions.push({id, title: String(title), panel: false, viewer: options});
   },
+  tests: Object.freeze({
+    publish(controller) { return __windowCall({action:'publishTests', controller}); },
+  }),
   documents: Object.freeze({
     active() {
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'snapshot', uri: null}});
@@ -1356,6 +1359,62 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("saved"));
+    }
+    #[test]
+    fn test_command_checks_cancellation_through_shared_permission_gate() {
+        let (_temp, dir, cache) = fixture(
+            r#"
+          dotdir.registerCommand('demo','Demo',async () => {
+            const cancelled = await dotdir.tests.publish({
+              id:'unit',label:'Unit',run:42,running:true,
+              items:[{id:'one',label:'First',state:'running'}]
+            });
+            return {message: cancelled?'cancelled':'done'};
+          });
+        "#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call| tx.send(call).unwrap())),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let result = host.invoke(
+            "demo.test".into(),
+            "demo".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        use dotdir_extension_api::{
+            access::Permission,
+            services::{
+                Request,
+                guest::{Call, Mode, authorize},
+            },
+        };
+        let grants = [Permission::Testing].into();
+        assert!(authorize(call.request.clone(), Mode::QuickJs, &grants, true, false).is_err());
+        let (_, Call::Host(Request::PublishTests { controller })) =
+            authorize(call.request, Mode::QuickJs, &grants, true, true).unwrap()
+        else {
+            panic!("wrong test message");
+        };
+        assert_eq!(controller["run"], 42);
+        host.respond(
+            call.extension,
+            serde_json::json!({"id":call.id,"value":true}),
+        );
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .message
+                .as_deref(),
+            Some("cancelled")
+        );
     }
     #[test]
     fn guest_window_services_dispose_and_cancel() {
