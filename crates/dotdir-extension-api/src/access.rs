@@ -14,6 +14,7 @@ pub enum Permission {
     Status,
     Progress,
     Notifications,
+    Testing,
     Terminal,
 }
 pub type Permissions = std::collections::BTreeSet<Permission>;
@@ -29,7 +30,7 @@ impl Permission {
             trusted
                 || !matches!(
                     self,
-                    Self::FilesystemWrite | Self::DocumentsWrite | Self::Terminal
+                    Self::FilesystemWrite | Self::DocumentsWrite | Self::Testing | Self::Terminal
                 ),
             "Workspace is not trusted"
         );

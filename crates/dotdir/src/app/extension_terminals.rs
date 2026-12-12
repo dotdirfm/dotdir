@@ -31,13 +31,6 @@ impl Bridge {
 }
 
 impl DotDir {
-    fn terminal_root(&self, peer: &Peer) -> Option<&Path> {
-        self.command_router
-            .editor_peers()
-            .find(|(p, _)| p.ptr_eq(peer))
-            .and_then(|(_, c)| c.trusted_root())
-            .filter(|root| self.settings.trust_source(root).is_some())
-    }
     pub(super) fn configured_shell(&self) -> Option<&str> {
         self.settings
             .vscode
@@ -65,7 +58,7 @@ impl DotDir {
         if !options["strict"].as_bool().unwrap_or(false) {
             for (peer, _, values) in &self.terminal_bridge.environments {
                 if self
-                    .terminal_root(peer)
+                    .trusted_peer_root(peer)
                     .is_some_and(|root| cwd.starts_with(root))
                 {
                     env.extend_from_slice(values);
@@ -272,12 +265,12 @@ impl DotDir {
         }
         let request = data["request"].as_u64();
         let mut failed = None;
-        if self.terminal_root(&peer).is_none() {
+        if self.trusted_peer_root(&peer).is_none() {
             failed = request;
             self.status = "Extension terminals require a trusted workspace".into();
         } else if action == Create {
             let Some(request) = request else { return };
-            let root = self.terminal_root(&peer).unwrap().to_owned();
+            let root = self.trusted_peer_root(&peer).unwrap().to_owned();
             let cwd = data["cwd"].as_str().map_or(root.clone(), |s| root.join(s));
             let id = self.id();
             let result = (|| -> anyhow::Result<_> {
@@ -746,7 +739,7 @@ impl DotDir {
         if !default {
             let mut seen = std::collections::HashSet::new();
             for (peer, data) in &self.terminal_bridge.providers.peers {
-                if self.terminal_root(peer).is_none() {
+                if self.trusted_peer_root(peer).is_none() {
                     continue;
                 }
                 for p in data["profiles"].as_array().into_iter().flatten() {
@@ -798,7 +791,7 @@ impl DotDir {
     ) {
         match choice {
             Choice::Extension(peer, id) => {
-                if self.terminal_root(&peer).is_some() {
+                if self.trusted_peer_root(&peer).is_some() {
                     provider_send(
                         &peer,
                         json!({"kind":"terminalProvider","action":"profile","profile":id}),
@@ -832,7 +825,7 @@ impl DotDir {
         cx.notify();
     }
     fn provider_response(&mut self, p: Peer, providers: bool, data: Value) {
-        if self.terminal_root(&p).is_none() {
+        if self.trusted_peer_root(&p).is_none() {
             return;
         }
         let state = &mut self.terminal_bridge.providers;
@@ -878,7 +871,7 @@ impl DotDir {
             if data["links"] != true {
                 continue;
             }
-            let allowed = self.terminal_root(peer).is_some_and(|root| {
+            let allowed = self.trusted_peer_root(peer).is_some_and(|root| {
                 self.terminals
                     .iter()
                     .any(|t| t.id == id && t.origin.starts_with(root))
@@ -935,10 +928,12 @@ impl DotDir {
     pub(crate) fn open_terminal_link(&mut self, action: &LinkAction, cx: &mut Context<Self>) {
         match action {
             LinkAction::Url(url) => cx.open_url(url),
-            LinkAction::Extension(p, handle) if self.terminal_root(p).is_some() => provider_send(
-                p,
-                json!({"kind":"terminalProvider","action":"activate","handle":handle}),
-            ),
+            LinkAction::Extension(p, handle) if self.trusted_peer_root(p).is_some() => {
+                provider_send(
+                    p,
+                    json!({"kind":"terminalProvider","action":"activate","handle":handle}),
+                )
+            }
             _ => {}
         }
     }

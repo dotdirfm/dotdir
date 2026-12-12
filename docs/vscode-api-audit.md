@@ -7,7 +7,7 @@ DotDir advertises **1.150.0** in both Node hosts. Open VSX → Features → Exte
 The 1.150 stable declarations added only `workspace.isAgentManaged` since 1.149. Both hosts report false for all user-opened workspaces, including trusted ones with AI extensions. The audit
 retains 1.105 as its historical comparison point. The advertised version
 identifies the API revision DotDir targets. It does not imply complete VS Code
-parity. Notebook execution, debugging and test runners remain deferred.
+parity. Notebook execution and debugging still have known gaps.
 Both hosts can register editor providers. Coverage varies by provider. Consult the per-host table below before relying on an API.
 Proposed APIs and VS Code workbench commands have separate coverage.
 
@@ -173,3 +173,14 @@ removes its tab after reporting the exit code to the owner.
 QuickJS and Rust commands with the `terminal` permission can open the user's
 configured shell at the trusted workspace root with the same placement rules.
 This command does not allow choosing an executable or sending shell input.
+
+## Test Explorer
+
+Use **F1 → Testing → Show Test Explorer** after an extension has registered
+a controller in a trusted workspace. Select a test or suite with its run
+profile, run the whole tree, or cancel a running profile. The searchable
+list shows per-test state, messages, durations and the last 100 lines of
+output. Both adapter hosts use the desktop test controller service.
+
+Coverage appears as a statement count in the output. There is no coverage
+overlay, continuous testing scheduler or persisted results history.

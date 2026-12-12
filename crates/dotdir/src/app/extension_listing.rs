@@ -108,6 +108,9 @@ impl DotDir {
         target: Option<u64>,
         notify: bool,
     ) {
+        let test_run = (event["type"] == "testRun")
+            .then(|| event["run"].as_u64())
+            .flatten();
         let opening = event.is_null();
         let target = if opening {
             self.guest_tabs(&extension, &command).first().copied()
@@ -136,6 +139,7 @@ impl DotDir {
             return;
         };
         self.pending_extensions.push_back(PendingExtension {
+            test_run,
             origin,
             extension,
             command,
@@ -201,6 +205,13 @@ impl DotDir {
                 }
                 Err(e) => Err(e.into()),
             };
+            if let Some(run) = pending.test_run {
+                self.finish_test_command(
+                    &pending.extension,
+                    run,
+                    result.as_ref().err().map(ToString::to_string),
+                );
+            }
             if self.native_commands.get(&pending.extension).is_some() {
                 self.guest_progress.remove(&pending.extension);
                 self.guest_endpoints.remove(&pending.extension);

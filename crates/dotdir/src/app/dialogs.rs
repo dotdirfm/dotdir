@@ -452,6 +452,11 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
+            QuickPickAction::Tests(items) => {
+                if let Some(choice) = items.into_iter().nth(index) {
+                    self.test_action(choice, window, cx);
+                }
+            }
             QuickPickAction::TerminalProfile(items) => {
                 if let Some(choice) = items.into_iter().nth(index) {
                     self.select_terminal(choice, window, cx)

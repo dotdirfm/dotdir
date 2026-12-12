@@ -96,6 +96,7 @@ impl DotDir {
                     self.open_directory_tab(pane, path, window, cx);
                 }
             }
+            "test-explorer" => self.show_tests(window, cx),
             "new-terminal" => self.pick_terminal(window, cx),
             "select-default-shell" => self.pick_default_shell(window, cx),
             "run-in-terminal" | "source-in-current-shell" => {
