@@ -1,0 +1,103 @@
+use super::*;
+
+impl DotDir {
+    pub(super) fn handle_saved_message(
+        &mut self,
+        id: u64,
+        target: Location,
+        version: u64,
+        hash: ContentHash,
+        result: anyhow::Result<Option<RemoteDocument>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving_file = None;
+        let saved = result.is_ok();
+        let saved_settings = result.is_ok() && self.is_settings_file(&target);
+        let mut retargeted = false;
+        if let Some(d) = self.documents.get_mut(&id) {
+            match result {
+                Ok(remote_edit) => {
+                    retargeted = d.path != target;
+                    if retargeted {
+                        self.language_servers.virtual_text(&d.path, None);
+                        d.clear_language_server(None, cx);
+                    }
+                    for buffer in &d.services.buffers {
+                        buffer.save();
+                    }
+                    d.complete_save(target, version, hash, remote_edit, cx);
+                    self.status = format!("Saved {}", d.path.display());
+                    if d.path.archive_member().is_some()
+                        && let Some(host) = d.path.host_path().map(Path::to_path_buf)
+                    {
+                        self.refresh_directories(|path| {
+                            path.host_path() == Some(host.as_path())
+                                || path.local() == host.parent()
+                        });
+                    } else if d.remote_edit.is_some()
+                        && let Some(parent) = d.path.parent()
+                    {
+                        self.refresh_directories(|directory| directory == &parent);
+                    }
+                }
+                Err(error) if error.is::<UnlockCancelled>() => {
+                    d.cancel_save();
+                    self.status = "Save cancelled. Your edits are still open.".into();
+                }
+                Err(error) if error.is::<ExternalChange>() => {
+                    d.fail_save();
+                    d.edited = true;
+                    let observed = error.downcast::<ExternalChange>().unwrap().0;
+                    self.show_modal(
+                        Modal::ExternalChange {
+                            id,
+                            target,
+                            observed,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    d.fail_save();
+                    self.report_error("Could Not Save File", &error, cx)
+                }
+            }
+        }
+        self.finish_extension_save(id, saved, cx);
+        if saved_settings {
+            match self.workspace.reload_settings_file() {
+                Ok(()) => {
+                    self.sync_workspace(cx);
+                }
+                Err(e) => self.report_error("Could Not Reload Settings", &e, cx),
+            }
+        }
+        if retargeted {
+            if !self.refresh_detected_language(id, cx) {
+                self.configure_document(id, cx);
+            }
+            self.enable_language_server(id, cx);
+        }
+        if saved {
+            self.persist(cx);
+        }
+        self.focus_pane(self.active, window, cx);
+    }
+
+    pub(super) fn handle_hex_saved_message(
+        &mut self,
+        result: anyhow::Result<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = self.saving_file.take() {
+            match result {
+                Ok(()) => self.status = format!("Saved {path}"),
+                Err(error) => self.report_error("Could Not Save File", &error, cx),
+            }
+        }
+        self.focus_pane(self.active, window, cx);
+    }
+}
