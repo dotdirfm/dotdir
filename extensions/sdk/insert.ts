@@ -1,6 +1,8 @@
 /// <reference path="dotdir.d.ts" />
 dotdir.registerCommand('example.insert', 'Insert greeting', async context => {
-  const {uri, revision} = await dotdir.documents.active()
+  const doc = await dotdir.documents.active()
+  if (!doc?.uri) throw new Error('No active document with a URI')
+  const {uri, revision} = doc
   const status = await dotdir.window.status('Inserting')
   try {
     return await dotdir.window.withProgress({title: 'Insert'}, async () => {

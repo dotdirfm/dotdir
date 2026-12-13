@@ -398,14 +398,16 @@ fn command_sdk_conformance() -> Result<()> {
         let handle = move |call: &Value| {
             let event = &call["event"];
             match event["action"].as_str() {
-                Some("snapshot") => json!({"uri":"file:///sample","revision":"doc:1"}),
+                Some("snapshot") => {
+                    json!({"uri":"file:///sample","revision":"doc:1","text":"","languageId":"plaintext","isDirty":false})
+                }
                 Some("edit") => {
                     assert_eq!(event["revision"], "doc:1");
                     assert_eq!(event["edits"][0]["text"], "Hello ");
                     if stale {
                         Value::Null
                     } else {
-                        json!({"uri":"file:///sample","revision":"doc:2"})
+                        json!({"uri":"file:///sample","revision":"doc:2","text":"Hello ","languageId":"plaintext","isDirty":true})
                     }
                 }
                 _ => Value::Null,
@@ -452,7 +454,7 @@ fn command_sdk_conformance() -> Result<()> {
             Duration::from_secs(5),
             &Default::default(),
         )?;
-        assert_eq!(result.is_err(), stale);
+        assert_eq!(result.is_err(), stale, "{result:?}");
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
         assert!(expected.last().unwrap()["event"]["text"].is_null());
         assert_eq!(expected.iter().any(|e| e.get("storage").is_some()), !stale);
