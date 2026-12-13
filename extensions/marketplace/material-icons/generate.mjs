@@ -13,6 +13,6 @@ const packs = Object.fromEntries(['default',...availableIconPacks].map(pack => {
   return [pack,theme]
 }))
 process.stdout.write(JSON.stringify({
-  packs, settings:pkg.contributes.configuration.properties,
+  packs, none:generateManifest({activeIconPack:'none'}), settings:pkg.contributes.configuration.properties,
   commands:pkg.contributes.commands.map(c=>c.command).sort()
 }))

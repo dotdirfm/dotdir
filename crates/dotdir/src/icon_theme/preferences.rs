@@ -337,7 +337,9 @@ impl IconTheme {
         };
         let variant = self.customization.variants.get(&o.pack);
         let replacement = variant.and_then(|a| match kind {
-            File => a.file_icon(name),
+            File => self
+                .associations(light, hc)
+                .layered_file_icon(name, Some(a)),
             Folder => a.folder_names.get(name).map(String::as_str),
             ExpandedFolder => a.folder_names_expanded.get(name).map(String::as_str),
             _ => None,
@@ -346,7 +348,7 @@ impl IconTheme {
             if id.is_empty() {
                 self.icon("", kind, light, hc)?
             } else {
-                lookup(id)?
+                lookup(id).or_else(|| self.icon("", kind, light, hc))?
             }
         } else {
             self.icon(name, kind, light, hc)?
@@ -414,7 +416,7 @@ impl Paint {
             if svg.starts_with("<svg ") {
                 out.insert_str(
                     i,
-                    &svg.replacen("<svg ", "<svg x='50%' y='50%' width='50%' height='50%' ", 1),
+                    &format!("<svg x='50%' y='50%' width='50%' height='50%'>{svg}</svg>"),
                 );
             }
         }
@@ -485,6 +487,30 @@ mod tests {
             cache.folder_visibility(&theme, &settings, Some(a)),
             (true, true)
         );
+    }
+
+    #[test]
+    fn removing_compound_suffix_preserves_shorter_and_more_specific_associations() {
+        let dir = super::super::tests::fixture();
+        let mut theme = IconTheme::load(dir.path(), None).unwrap();
+        theme.customization = serde_json::from_value(json!({
+            "prefix":"demo", "variants":{"minimal":{"fileExtensions":{"test.rs":""}}}
+        }))
+        .unwrap();
+        let opts = Options {
+            pack: "minimal".into(),
+            ..Default::default()
+        };
+        for (name, light, id) in [
+            ("demo.test.rs", false, "rust"),
+            ("demo.test.rs", true, "light"),
+            ("special.test.rs", true, "named"),
+        ] {
+            let (icon, _, _) = theme
+                .styled(name, IconKind::File, light, false, &opts)
+                .unwrap();
+            assert!(std::ptr::eq(icon, &theme.icons[id]));
+        }
     }
 
     #[test]
