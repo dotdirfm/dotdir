@@ -179,7 +179,7 @@ interface TaskRegistration {
 }
 const taskProviders = new Map<TaskRegistration, vscode.TaskProvider>(),
   runningTasks = new Map(),
-  taskOwners = new WeakMap();
+  taskOwners = new WeakMap<vscode.Task, TaskRegistration>();
 const taskEvents = Object.fromEntries(
   ["StartTask", "EndTask", "StartTaskProcess", "EndTaskProcess"].map((k) => [
     k,
@@ -264,9 +264,13 @@ const tasks = {
     return result;
   },
   async executeTask(task: vscode.Task) {
-    taskTrust();
+    let owner = taskOwners.get(task);
+    const checkLive = () => {
+      taskTrust();
+      if (owner && !taskProviders.has(owner)) throw Error("Task provider disposed");
+    };
+    checkLive();
     if (!task.execution) {
-      const owner = taskOwners.get(task);
       for (const [entry, provider] of taskProviders) {
         if (
           entry.type !== task.definition.type ||
@@ -277,18 +281,20 @@ const tasks = {
         const resolved = await withTaskToken(entry, (token: vscode.CancellationToken) =>
           provider.resolveTask!(task, token),
         );
-        if (resolved?.execution && taskProviders.has(entry)) {
+        if (resolved?.execution) {
+          owner = entry;
+          taskOwners.set(resolved, entry);
           task = resolved;
           break;
         }
       }
     }
-    taskTrust();
+    checkLive();
     let options;
     if (task.execution instanceof CustomExecution) {
       const pty = await task.execution.callback(customDefinition(task));
       try {
-        taskTrust();
+        checkLive();
         options = { name: task.name, pty, cwd: (task.scope as vscode.WorkspaceFolder)?.uri };
       } catch (error) {
         pty?.close();
