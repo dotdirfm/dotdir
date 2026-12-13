@@ -74,15 +74,6 @@ pub(crate) struct Row {
     pub folder: bool,
     pub cells: Vec<Cell>,
 }
-pub(crate) struct PanelAction {
-    pub label: &'static str,
-    pub run: fn(&mut DotDir, usize, &mut Window, &mut Context<DotDir>),
-}
-pub(crate) struct Provider {
-    pub title: &'static str,
-    pub columns: &'static [(&'static str, f32)],
-    pub actions: &'static [PanelAction],
-}
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Layout {
     #[serde(default)]
@@ -117,7 +108,7 @@ pub(crate) struct Listing {
     pub collection_id: Option<i64>,
     filter: Filter,
     layout: Columns,
-    provider: Option<&'static Provider>,
+    pub(crate) provider: Option<&'static crate::bundled::Linked>,
     pub title: String,
     columns: Vec<(String, f32)>,
     pub guest: Option<Guest>,
@@ -143,12 +134,8 @@ pub(crate) struct Guest {
 }
 impl Listing {
     pub(crate) fn pending(owner: String, title: String) -> Self {
-        static WAITING: Provider = Provider {
-            title: "",
-            columns: &[("Name", 1.)],
-            actions: &[],
-        };
-        let mut l = Self::new(&WAITING, "Waiting for provider".into(), vec![]);
+        let mut l = Self::empty();
+        l.path = "Waiting for provider".into();
         l.title = title;
         l.native_owner = Some(owner);
         l
@@ -170,8 +157,26 @@ impl Listing {
     fn single(&self) -> bool {
         self.guest.as_ref().is_some_and(|g| g.single)
     }
-    pub fn is_provider(&self, p: &Provider) -> bool {
-        self.provider.is_some_and(|v| std::ptr::eq(v, p))
+    pub(crate) fn accepts_references(&self) -> bool {
+        self.provider.is_some()
+    }
+    pub(crate) fn reference_panel(provider: &'static crate::bundled::Linked) -> Self {
+        let schema = &provider
+            .references
+            .as_ref()
+            .expect("linked reference provider")
+            .schema;
+        let mut l = Self::from_guest(
+            provider.id().into(),
+            String::new(),
+            provider.name().into(),
+            schema.clone(),
+            &FileRefs::default(),
+        )
+        .expect("validated empty reference schema");
+        l.guest = None;
+        l.provider = Some(provider);
+        l
     }
     pub fn belongs_to(&self, e: &str, c: &str) -> bool {
         self.guest
@@ -179,7 +184,7 @@ impl Listing {
             .is_some_and(|g| g.extension == e && g.command == c)
     }
     pub fn file_panel(&self) -> bool {
-        self.temporary() || self.guest.as_ref().is_some_and(|g| !g.files.is_empty())
+        self.accepts_references() || self.guest.as_ref().is_some_and(|g| !g.files.is_empty())
     }
     pub fn original<'a>(&'a self, key: &'a Key) -> Option<&'a Location> {
         match key {
@@ -335,7 +340,7 @@ impl Listing {
         };
         serde_json::json!({"type":if action.is_some(){"action"}else{"refresh"},"id":action,"focused":focused,"selected":selected})
     }
-    pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
+    fn empty() -> Self {
         Self {
             native_owner: None,
             mode: Presentation::Details,
@@ -345,16 +350,12 @@ impl Listing {
             collection_id: None,
             filter: Default::default(),
             layout: Default::default(),
-            provider: Some(provider),
-            title: provider.title.into(),
-            columns: provider
-                .columns
-                .iter()
-                .map(|&(l, w)| (l.into(), w))
-                .collect(),
+            provider: None,
+            title: String::new(),
+            columns: vec![("Name".into(), 1.)],
             guest: None,
-            path,
-            rows,
+            path: String::new(),
+            rows: Vec::new(),
             cursor: 0,
             marked: HashSet::new(),
             sort: None,
@@ -491,7 +492,7 @@ impl Listing {
     fn layout_key(&self) -> String {
         let owner = self.guest.as_ref().map(|g| (&g.extension, &g.command));
         serde_json::to_string(&(
-            self.provider.map(|p| p.title),
+            self.provider.map(|p| p.name()),
             owner,
             self.columns.iter().map(|c| &c.0).collect::<Vec<_>>(),
         ))
@@ -1077,7 +1078,9 @@ impl DotDir {
         }
         div()
             .id(("listing", id))
-            .when(list.temporary(), |s| Self::collection_drop(s, pane, cx))
+            .when(list.accepts_references(), |s| {
+                Self::collection_drop(s, pane, cx)
+            })
             .flex()
             .flex_col()
             .flex_1()
@@ -1234,16 +1237,26 @@ impl DotDir {
                     )
                     .children(
                         list.provider
+                            .and_then(|p| p.references.as_ref())
                             .into_iter()
-                            .flat_map(|p| p.actions)
+                            .flat_map(|binding| {
+                                binding
+                                    .schema
+                                    .actions
+                                    .iter()
+                                    .map(move |a| (a, binding.provider.action(&a.id).unwrap()))
+                            })
                             .enumerate()
-                            .map(|(i, action)| {
+                            .map(|(i, (action, intent))| {
                                 self.button(
                                     ("listing-action", i),
-                                    action.label,
+                                    action.label.clone(),
                                     move |this, w, cx| {
                                         this.focus_pane(pane, w, cx);
-                                        (action.run)(this, pane, w, cx)
+                                        if this.panes[pane].tabs[this.panes[pane].active].id() == id
+                                        {
+                                            this.reference_action(intent, w, cx);
+                                        }
                                     },
                                     cx,
                                 )
@@ -1453,13 +1466,13 @@ impl DotDir {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, Key, Listing, Provider, Row};
+    use super::{Cell, Key, Listing, Row};
     use crate::archive::Location;
-    static TEST: Provider = Provider {
-        title: "Test",
-        columns: &[("Size", 1.)],
-        actions: &[],
-    };
+    fn fixture(rows: Vec<Row>) -> Listing {
+        let mut l = Listing::empty();
+        l.rows = rows;
+        l
+    }
     fn row(path: &str, size: u64) -> Row {
         Row {
             folder: false,
@@ -1470,7 +1483,7 @@ mod tests {
     #[test]
     fn layout_round_trip_and_schema_isolation() {
         let db = crate::state_db::StateDb::temporary().unwrap();
-        let mut l = Listing::new(&TEST, String::new(), vec![]);
+        let mut l = fixture(vec![]);
         l.columns
             .extend([("Other".into(), 1.), ("Third".into(), 1.)]);
         l.toggle_column(1);
@@ -1478,7 +1491,7 @@ mod tests {
         l.sort_by(2);
         db.save_layout(&l.layout_key(), &l.snapshot_layout())
             .unwrap();
-        let mut restored = Listing::new(&TEST, String::new(), vec![]);
+        let mut restored = fixture(vec![]);
         assert!(db.layout(&restored.layout_key()).unwrap().is_none());
         restored.columns = l.columns.clone();
         restored.apply_layout(db.layout(&restored.layout_key()).unwrap().unwrap());
@@ -1491,11 +1504,7 @@ mod tests {
     }
     #[test]
     fn filter_survives_refresh_and_wraps_without_losing_hidden_marks() {
-        let mut l = Listing::new(
-            &TEST,
-            String::new(),
-            vec![row("a", 10), row("b", 21), row("c", 22)],
-        );
+        let mut l = fixture(vec![row("a", 10), row("b", 21), row("c", 22)]);
         l.select(0, true, false);
         l.select(1, false, false);
         l.filter_by("2");
@@ -1514,11 +1523,7 @@ mod tests {
     }
     #[test]
     fn numeric_sort_and_refresh_follow_identity_even_for_duplicate_names() {
-        let mut list = Listing::new(
-            &TEST,
-            String::new(),
-            vec![row("a/file", 12), row("b/file", 2)],
-        );
+        let mut list = fixture(vec![row("a/file", 12), row("b/file", 2)]);
         list.select(0, true, false);
         list.sort_by(0);
         assert_eq!(list.cursor, 1);
@@ -1536,7 +1541,7 @@ mod tests {
     }
     #[test]
     fn duplicated_tabs_have_independent_selections() {
-        let mut list = Listing::new(&TEST, String::new(), vec![row("a", 1), row("b", 2)]);
+        let mut list = fixture(vec![row("a", 1), row("b", 2)]);
         list.select(1, false, true);
         let mut other = list.duplicate();
         other.select(0, true, false);
@@ -1640,11 +1645,7 @@ mod tests {
                 seen.sort();
                 assert_eq!(seen, (top..len).collect::<Vec<_>>());
             }
-            let mut list = Listing::new(
-                &TEST,
-                String::new(),
-                (0..100).map(|i| row(&i.to_string(), i)).collect(),
-            );
+            let mut list = fixture((0..100).map(|i| row(&i.to_string(), i)).collect());
             list.mode = mode;
             list.grid.set(Some(grid));
             list.move_cursor("down");
@@ -1665,7 +1666,7 @@ mod tests {
                     _ => 1,
                 }
             );
-            let mut restored = Listing::new(&TEST, String::new(), vec![]);
+            let mut restored = fixture(vec![]);
             restored.apply_layout(list.snapshot_layout());
             assert_eq!(restored.mode, mode);
         }
@@ -1680,11 +1681,7 @@ mod tests {
             Presentation::Details,
         ] {
             let g = PanelLayout::body(mode, 742., 375.);
-            let mut l = Listing::new(
-                &TEST,
-                String::new(),
-                (0..101).map(|i| row(&i.to_string(), i)).collect(),
-            );
+            let mut l = fixture((0..101).map(|i| row(&i.to_string(), i)).collect());
             l.mode = mode;
             l.grid.set(Some(g));
             let stride = if mode == Presentation::Icons {
@@ -1711,11 +1708,7 @@ mod tests {
     #[test]
     fn brief_provider_moves_a_whole_column_at_the_edge() {
         use crate::model::{PanelLayout, Presentation};
-        let mut l = Listing::new(
-            &TEST,
-            String::new(),
-            (0..21).map(|i| row(&i.to_string(), i)).collect(),
-        );
+        let mut l = fixture((0..21).map(|i| row(&i.to_string(), i)).collect());
         l.mode = Presentation::Brief;
         l.grid.set(Some(PanelLayout::body(l.mode, 500., 105.)));
         for _ in 0..2 {

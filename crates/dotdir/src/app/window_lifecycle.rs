@@ -374,7 +374,7 @@ impl DotDir {
             });
         }
         if let TabContent::Listing { snapshot, .. } = &tab.content
-            && snapshot.temporary()
+            && snapshot.accepts_references()
         {
             return Some(snapshot.saved_collection());
         }

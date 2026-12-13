@@ -27,7 +27,6 @@ impl PanelMenu {
 
 enum Action {
     Virtual(String),
-    Temporary,
     Location(Location),
     Bookmark(String),
     EnterPath,
@@ -124,10 +123,11 @@ impl DotDir {
             Item::new("Enter Path…", Some(Action::EnterPath)),
             Item::new("Save Current Folder As…", Some(Action::SaveAlias)),
         ];
-        items.extend(panels.into_iter().map(|(owner, title)| {
+        let panel_item = |(owner, title): (&str, &str)| {
             Item::new(title.to_owned(), Some(Action::Virtual(owner.to_owned())))
-        }));
-        items.push(Item::new("New Temporary Panel", Some(Action::Temporary)));
+        };
+        items.extend(panels.into_iter().map(panel_item));
+        items.extend(crate::bundled::reference_panels().map(panel_item));
         items
     }
 
@@ -217,10 +217,6 @@ impl DotDir {
             Action::Virtual(owner) => {
                 self.modal = None;
                 self.open_native_panel(pane, &owner, window, cx);
-            }
-            Action::Temporary => {
-                self.modal = None;
-                self.open_temp(pane, window, cx);
             }
             Action::SaveAlias => {
                 let path = self.pane_location(pane);
@@ -660,7 +656,7 @@ mod tests {
             assert!(
                 items
                     .iter()
-                    .any(|item| matches!(item.action, Some(Action::Temporary)))
+                    .any(|item| matches!(&item.action, Some(Action::Virtual(owner)) if owner==crate::bundled::TEMPORARY.id()))
             );
         }
     }

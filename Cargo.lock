@@ -2938,6 +2938,7 @@ dependencies = [
  "dotdir-sevenz",
  "dotdir-storage",
  "dotdir-tar",
+ "dotdir-temporary-panel",
  "dotdir-vcs-api",
  "dotdir-vscode-protocol",
  "dotdir-vscode-theme",
@@ -3405,6 +3406,14 @@ dependencies = [
  "lzma-rust2",
  "tar",
  "zstd 0.13.6",
+]
+
+[[package]]
+name = "dotdir-temporary-panel"
+version = "2.25.0"
+dependencies = [
+ "anyhow",
+ "dotdir-provider-api",
 ]
 
 [[package]]

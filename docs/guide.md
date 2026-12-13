@@ -103,6 +103,10 @@ ordering. Commands receive the clicked URI followed by the selected URIs.
 
 ## Virtual panels
 
+Brief, Large Icons and Details use the same grid and scrolling as ordinary
+folders. Brief fills columns from top to bottom. Large Icons fills rows from
+left to right. In Details, each provider chooses its own fields.
+
 Use **Columns** to choose visible fields, drag a header divider to resize,
 and click a heading to sort. DotDir remembers these choices per provider.
 
@@ -111,6 +115,8 @@ Enter and Shift+Enter cycle through matches. Escape restores the full list.
 Hidden marks survive filtering and stay out of file operations.
 
 ## Temporary Panel
+
+Temporary Panel ships with DotDir and works offline without installation.
 
 Use **F1 → Send to Temporary Panel** to collect files in the opposite panel.
 Search and reference results also offer **Send to Temporary Panel**, which

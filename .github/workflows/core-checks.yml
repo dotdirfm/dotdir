@@ -49,7 +49,7 @@ jobs:
         run: |
           cargo test --locked -p dotdir-core -p dotdir-vscode-protocol -p dotdir-extension-api -p dotdir-extension-host \
             -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
-            -p dotdir-vscode-theme -p dotdir-storage -p dotdir-image-viewer
+            -p dotdir-vscode-theme -p dotdir-storage -p dotdir-image-viewer -p dotdir-temporary-panel -p dotdir-provider-api
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored
       - name: Check dotdir-storage dependency boundary
         run: |

@@ -2,6 +2,7 @@
 members = [
     "crates/dotdir",
     "extensions/embedded/image-viewer",
+    "extensions/embedded/temporary-panel",
     "crates/dotdir-storage",
     "crates/dotdir-http",
     "crates/dotdir-wasm",

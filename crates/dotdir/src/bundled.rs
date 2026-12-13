@@ -13,7 +13,12 @@ pub(crate) fn declaration(raw: &str) -> ExtensionManifest {
 
 use std::sync::LazyLock;
 
+pub(crate) struct ReferenceBinding {
+    pub provider: &'static dyn dotdir_provider_api::panel::references::ReferencePanel,
+    pub schema: dotdir_provider_api::panel::VirtualPanel,
+}
 pub(crate) struct Linked {
+    pub references: Option<ReferenceBinding>,
     pub contributions: serde_json::Map<String, serde_json::Value>,
     pub available: bool,
     id: String,
@@ -37,6 +42,7 @@ impl Linked {
             "linked dependencies must be compiled"
         );
         Self {
+            references: None,
             id: m.identity.id(),
             version: m.identity.version().expect("linked version").into(),
             name: m.display_name.expect("linked name"),
@@ -44,6 +50,28 @@ impl Linked {
             contributions: m.contributions,
             available,
         }
+    }
+    fn with_references(
+        mut self,
+        provider: &'static dyn dotdir_provider_api::panel::references::ReferencePanel,
+    ) -> Self {
+        let schema = provider.schema();
+        schema.validate().expect("invalid linked panel schema");
+        assert!(
+            schema.rows.is_empty()
+                && schema.refresh_interval_ms.is_none()
+                && schema.default_action.is_none()
+                && !schema.single_selection
+        );
+        assert!(
+            schema
+                .actions
+                .iter()
+                .all(|a| provider.action(&a.id).is_some())
+        );
+        assert!(self.contributions["virtualPanel"]["title"].is_string());
+        self.references = Some(ReferenceBinding { provider, schema });
+        self
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -64,18 +92,31 @@ impl Linked {
 }
 
 macro_rules! linked {
-    ($($key:ident => $folder:literal, $available:expr;)+) => {
-        $(pub(crate) static $key:LazyLock<Linked> = LazyLock::new(||Linked::new(include_str!(concat!("../../../extensions/embedded/",$folder,"/extension.yaml")), $available));)+
+    ($($key:ident => $folder:literal, $available:expr $(, $provider:expr)?;)+) => {
+        $(
+            pub(crate) static $key: LazyLock<Linked> = LazyLock::new(|| {
+                let raw = include_str!(concat!("../../../extensions/embedded/", $folder, "/extension.yaml"));
+                Linked::new(raw, $available)$(.with_references($provider))?
+            });
+        )+
         pub(crate) fn all()->impl Iterator<Item=&'static Linked> {
             [$(&*$key),+].into_iter()
         }
     }
 }
 linked! {
-
     MEDIA => "image-viewer", true;
-
-
+    TEMPORARY => "temporary-panel", true, &dotdir_temporary_panel::TemporaryPanel;
+}
+pub(crate) fn reference_panels() -> impl Iterator<Item = (&'static str, &'static str)> {
+    all()
+        .filter(|m| m.available && m.references.is_some())
+        .map(|m| {
+            (
+                m.id(),
+                m.contributions["virtualPanel"]["title"].as_str().unwrap(),
+            )
+        })
 }
 pub(crate) fn find(id: &str) -> Option<&'static Linked> {
     all().find(|m| m.id().eq_ignore_ascii_case(id))
