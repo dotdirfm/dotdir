@@ -162,6 +162,9 @@ impl DotDir {
                         .map(|p| frame.line.map_or_else(|| p.clone(), |n| format!("{p}:{n}"))),
                     None,
                 );
+                for variable in &frame.variables {
+                    add(format!("  {variable}"), Some("Variables".into()), None);
+                }
                 for value in &frame.values {
                     add(format!("  {} · {}", value.line, value.text), None, None);
                 }

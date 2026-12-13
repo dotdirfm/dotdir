@@ -14,6 +14,8 @@ pub struct Controller {
     #[serde(default)]
     pub profiles: Vec<Profile>,
     #[serde(default)]
+    pub coverage: Vec<Coverage>,
+    #[serde(default)]
     pub output: String,
     #[serde(default)]
     pub running: bool,
@@ -23,6 +25,13 @@ pub struct Controller {
     pub run: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coverage {
+    pub path: String,
+    pub covered: u32,
+    pub total: u32,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -70,6 +79,11 @@ impl Controller {
         }
         ensure!(
             valid(&self.label)
+                && self.coverage.len() <= 512
+                && self
+                    .coverage
+                    .iter()
+                    .all(|c| valid(&c.path) && c.covered <= c.total)
                 && self.items.len() <= 20_000
                 && self.profiles.len() <= 128
                 && self.profiles.len().saturating_mul(self.items.len()) <= 50000

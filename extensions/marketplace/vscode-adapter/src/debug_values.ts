@@ -71,6 +71,7 @@ export type Frame = {
   path?: string;
   line?: number;
   column?: number;
+  variables?: string[];
   values?: Label[];
 };
 type Request = (command: string, args: unknown) => Promise<Record<string, unknown>>;
@@ -103,14 +104,21 @@ export class FrameValues {
   }
   async load(frame: Frame, request: Request, hover: boolean): Promise<Label[] | undefined> {
     this.cancel();
+    this.source = new CancellationTokenSource();
+    const token = this.source.token;
+    const locals = await variables(frame.id, request, token).catch(() => new Map<string, string>());
+    if (token.isCancellationRequested) return;
+    frame.variables = Array.from(locals, ([name, value]) =>
+      Array.from(`${name} = ${value}`.replace(/[\p{Cc}]/gu, " "))
+        .slice(0, 240)
+        .join(""),
+    ).slice(0, 100);
     if (!frame.path || !frame.line || (!inline.size && !expressions.size)) return [];
     const doc = api.workspace.textDocuments.find(
       (d) => d.uri.toString() === Uri.file(frame.path!).toString(),
     );
     if (!doc || frame.line < 1 || frame.line > doc.lineCount) return [];
     const version = doc.version;
-    this.source = new CancellationTokenSource();
-    const token = this.source.token;
     const row = frame.line - 1;
     const stoppedLocation = new Range(
       row,
@@ -167,7 +175,7 @@ export class FrameValues {
         if ("text" in item) text = item.text;
         else if ("caseSensitiveLookup" in item) {
           const name = item.variableName ?? doc.getText(item.range);
-          if (!vars) vars = variables(frame.id, request, token);
+          if (!vars) vars = Promise.resolve(locals);
           const map = await vars;
           const key = item.caseSensitiveLookup
             ? name

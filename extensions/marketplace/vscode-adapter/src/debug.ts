@@ -2,7 +2,7 @@ import { FrameValues, valuesChanged, type Frame } from "./debug_values";
 import type * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { commandLog, Disposable, EventEmitter, runOwned } from "./events";
-import { windowRequest } from "./extension_commands";
+import { interactiveServices, windowRequest } from "./extension_commands";
 import { api, Uri } from "./vscode_host";
 import {
   connect,
@@ -106,7 +106,7 @@ class Session implements vscode.DebugSession {
       this.hover,
     );
     if (!values || this.frames[0] !== frame) return;
-    const changed = !!frame.values?.length || !!values.length;
+    const changed = !!frame.values?.length || !!values.length || !!frame.variables;
     this.frames = [{ ...frame, values }, ...this.frames.slice(1)];
     if (changed) this.publish();
   }
@@ -140,7 +140,8 @@ class Session implements vscode.DebugSession {
       id: this.id,
       label: this.name,
       status: this.status,
-      frames: this.frames.map(({ id, name, path, line, values }) => ({
+      frames: this.frames.map(({ id, name, path, line, values, variables }) => ({
+        variables: interactiveServices ? variables : undefined,
         id,
         name,
         path,
@@ -307,6 +308,62 @@ class Session implements vscode.DebugSession {
     if (current === this) stack.fire(undefined);
     this.publish();
   }
+  private async reverse(msg: Message) {
+    if (!api.workspace.isTrusted) throw Error("Debugging requires a trusted workspace");
+    const a = object(msg.arguments);
+    if (msg.command === "runInTerminal") {
+      if (
+        a.kind === "external" ||
+        a.argsCanBeInterpretedByShell ||
+        !Array.isArray(a.args) ||
+        !a.args.length ||
+        !a.args.every((s) => typeof s === "string" && !s.includes("\0"))
+      )
+        throw Error("Expected an integrated terminal and literal arguments");
+      const [shellPath, ...shellArgs] = a.args as string[];
+      const cwd = typeof a.cwd === "string" ? a.cwd : undefined;
+      const env: Record<string, string | null> = Object.create(null);
+      for (const [key, value] of Object.entries(object(a.env))) {
+        if (value !== null && typeof value !== "string") throw Error("Invalid environment");
+        env[key] = value;
+      }
+      const choice = await api.window.showWarningMessage(
+        "Run debugger command in the terminal?",
+        { modal: true, detail: JSON.stringify([shellPath, ...shellArgs]) },
+        "Run",
+        "Cancel",
+      );
+      if (choice !== "Run" || !api.workspace.isTrusted || this.status === "ended")
+        throw Error("Launch cancelled");
+      const term = api.window.createTerminal({ name: this.name, shellPath, shellArgs, cwd, env });
+      term.show(true);
+      return { processId: await term.processId };
+    }
+    if (msg.command === "startDebugging") {
+      const config = object(a.configuration);
+      if (
+        this.parentSession ||
+        typeof config.type !== "string" ||
+        (a.request !== "launch" && a.request !== "attach")
+      )
+        throw Error("Invalid child session");
+      if (
+        !(await startDebugging(
+          this.workspaceFolder,
+          {
+            ...config,
+            type: config.type,
+            name: String(config.name ?? config.type),
+            request: a.request,
+          },
+          this,
+        ))
+      )
+        throw Error("Cannot start child session");
+      return {};
+    }
+    throw Error("Unsupported reverse request");
+  }
   receive(msg: Message) {
     if (this.status === "ended") return;
     this.track((t) => t.onDidSendMessage?.(msg));
@@ -318,14 +375,22 @@ class Session implements vscode.DebugSession {
       return;
     }
     if (msg.type === "request") {
-      this.send({
-        type: "response",
-        seq: ++this.seq,
-        request_seq: msg.seq,
-        command: msg.command,
-        success: false,
-        message: "Unsupported reverse request",
-      });
+      const reply = (fields: Message) => {
+        if (this.status !== "ended")
+          this.send({
+            type: "response",
+            seq: ++this.seq,
+            request_seq: msg.seq,
+            command: msg.command,
+            ...fields,
+          });
+      };
+      void runOwned(this.owner, () => this.reverse(msg))
+        .then(
+          (body) => reply({ success: true, body }),
+          (e) => reply({ success: false, message: error(e).message }),
+        )
+        .catch((e) => this.finish(error(e)));
       return;
     }
     if (msg.type !== "event") return;
@@ -365,7 +430,8 @@ class Session implements vscode.DebugSession {
       linesStartAt1: true,
       columnsStartAt1: true,
       pathFormat: "path",
-      supportsRunInTerminalRequest: false,
+      supportsRunInTerminalRequest: true,
+      supportsStartDebuggingRequest: !this.parentSession,
     });
     this.hover = caps.supportsEvaluateForHovers === true;
     this.supportsDone = caps.supportsConfigurationDoneRequest === true;

@@ -267,6 +267,27 @@ impl DotDir {
                     );
                 }
             }
+            for file in &c.coverage {
+                let fraction = (file.covered as f64) / (file.total.max(1) as f64);
+                let n = (fraction * 10.0).round() as usize;
+                let label = if file.total == 0 {
+                    "No statements".into()
+                } else {
+                    format!(
+                        "{}{} {:.0}%",
+                        "▰".repeat(n),
+                        "▱".repeat(10 - n),
+                        fraction * 100.0
+                    )
+                };
+                add(
+                    format!("{label}  {}", file.path),
+                    format!("{}/{} statements", file.covered, file.total),
+                    None,
+                    None,
+                    Some(String::new()),
+                );
+            }
             for line in c
                 .output
                 .lines()

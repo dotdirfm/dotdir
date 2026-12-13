@@ -3,8 +3,8 @@ import type * as vscode from "vscode";
 import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
 import { createTerminal, terminalClosed, terminalOpened } from "./extension_window";
 import { api, languageSession } from "./vscode_host";
-import { windowRequest } from "./extension_commands";
-import { CancellationTokenSource } from "./vscode_prompts";
+import { interactiveServices, windowRequest } from "./extension_commands";
+import { CancellationTokenSource, showQuickPick } from "./vscode_prompts";
 
 // Task definitions and provider-owned execution objects stay in their original host.
 // DotDir launches the process through its trusted terminal bridge.
@@ -337,6 +337,19 @@ terminalClosed.event((terminal) => {
 async function pickTask(type: string) {
   const items = await tasks.fetchTasks({ type });
   if (!items.length) return;
+  if (!interactiveServices) {
+    const row = await showQuickPick(
+      items.map((task) => ({
+        label: task.name,
+        description: task.source,
+        detail: task.detail,
+        task,
+      })),
+      { title: "Run Task" },
+    );
+    if (row) await tasks.executeTask(row.task);
+    return;
+  }
   const id = await windowRequest<string | null>({
     kind: "document",
     action: "pickTask",
