@@ -78,6 +78,68 @@
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick', 'QuickInputButtonLocation']);
   {
+    const file = v.Uri.file(join(root, 'test ?# %.ts'));
+    assert.equal(v.Uri.parse(file.toString()).fsPath, file.fsPath);
+    assert.throws(() => v.Uri.parse('no scheme', true));
+    assert.equal(v.Uri.parse('https://example.test/a?x=1&y=2').with({fragment:'test'}).toString(),
+      'https://example.test/a?x=1&y=2#test');
+    assert.equal(v.Uri.parse('/a%20b').path, '/a b');
+    const remote = file.with({scheme:'preview', authority:'sample', query:'a=b&lang=ts', fragment:'summary'});
+    assert.equal(remote.scheme, 'preview');
+    assert.equal(remote.authority, 'sample');
+    assert.equal(remote.path, file.path);
+    assert.ok(remote.toString(true).endsWith('/test %3F%23 %.ts?a=b&lang=ts#summary'));
+    assert.equal(remote.with({scheme:'file',authority:null,query:null,fragment:null}).fsPath, file.fsPath);
+    assert.equal(v.Uri.joinPath(remote, '..', 'two.ts').query, 'a=b&lang=ts');
+    assert.equal(file.scheme, 'file');
+    verified.add('Uri');
+
+    const pos = new v.Position(1, 0), range = new v.Range(1,0,1,6);
+    const location = new v.Location(file, pos);
+    assert.ok(location.range.isEmpty && location.range.start.isEqual(pos));
+    const symbol = new v.SymbolInformation('type', v.SymbolKind.Class, range, file, 'parent');
+    assert.ok(symbol.location.range.isEqual(range) && symbol.location.uri === file);
+    const docSymbol = new v.DocumentSymbol('type','detail',v.SymbolKind.Class,range,location.range);
+    assert.ok(docSymbol.range.contains(docSymbol.selectionRange));
+    assert.deepEqual(docSymbol.children, []);
+    const diagnostic = new v.Diagnostic(range, 'unknown');
+    assert.equal(diagnostic.severity, v.DiagnosticSeverity.Error);
+    const info = new v.DiagnosticRelatedInformation(location, 'definition');
+    diagnostic.relatedInformation = [info];
+    assert.equal(diagnostic.relatedInformation[0].location.uri, file);
+    const kind = v.CodeActionKind.RefactorMove.append('toFile');
+    assert.ok(v.CodeActionKind.Refactor.contains(kind) && !v.CodeActionKind.QuickFix.intersects(kind));
+    const action = new v.CodeAction('move', kind);
+    assert.equal(action.kind.value, 'refactor.move.toFile');
+    const hintPart = new v.InlayHintLabelPart('text');
+    const hint = new v.InlayHint(pos,[hintPart],v.InlayHintKind.Type);
+    assert.equal(hint.label[0].value, 'text');
+    assert.equal(hint.position, pos);
+    const md = new v.MarkdownString().appendText('*note*').appendMarkdown(' **bold**').appendCodeblock('x','ts');
+    assert.ok(md.value.includes('\\*note\\* **bold**') && md.value.includes('```ts\nx'));
+    assert.deepEqual(new v.Hover(md).contents, [md]);
+    assert.deepEqual(new v.Hover([md,'value'],range).contents, [md,'value']);
+    assert.equal(new v.DocumentLink(range,remote).target,remote);
+    const item = new v.CompletionItem({label:'move',detail:'here'},v.CompletionItemKind.Method);
+    const list = new v.CompletionList([item],true);
+    assert.equal(list.items[0].label.detail,'here');
+    assert.ok(list.isIncomplete && !new v.CompletionList().isIncomplete);
+    const signature = new v.SignatureInformation('f(x)',md);
+    const help = new v.SignatureHelp();
+    help.signatures.push(signature);
+    assert.equal(help.signatures[help.activeSignature].documentation,md);
+    assert.equal(help.activeParameter,0);
+    for(const key of ['FileNotFound','FileExists','FileNotADirectory','FileIsADirectory','NoPermissions','Unavailable']) {
+      const error = v.FileSystemError[key](file);
+      assert.ok(error instanceof Error && error instanceof v.FileSystemError);
+      assert.equal(error.code,key);
+    }
+    for (const key of ['Build','Test','Clean','Rebuild']) assert.equal(v.TaskGroup[key].id,key.toLowerCase());
+    for (const name of ['Location','SymbolInformation','DocumentSymbol','Diagnostic','DiagnosticRelatedInformation',
+        'CodeActionKind','CodeAction','InlayHint','InlayHintLabelPart','MarkdownString','Hover','DocumentLink',
+        'CompletionItem','CompletionList','SignatureInformation','SignatureHelp','FileSystemError','TaskGroup']) verified.add(name);
+  }
+  {
     let count = 0;
     const self = new v.Disposable(() => {
       count++;
@@ -1715,7 +1777,7 @@
     const names = JSON.parse(fs.readFileSync(join(dir, 'exports.json')));
     const contracts = join(dir,'contracts.json');
     if(fs.existsSync(contracts)){
-      const {enums,statics,methods={}}=JSON.parse(fs.readFileSync(contracts));
+      const {enums,statics,methods={},fields={}}=JSON.parse(fs.readFileSync(contracts));
       const mismatches=[];
       for(const [name,members] of Object.entries(enums)){
         const value=name.split('.').reduce((owner,key)=>owner?.[key],v);
@@ -1725,6 +1787,8 @@
       }
       for(const [name,methods] of Object.entries(statics))
         for(const key of methods)if(typeof v[name]?.[key]!=='function')mismatches.push([name,key,'function']);
+      for(const [name,keys] of Object.entries(fields))
+        for(const key of keys)if(v[name]?.[key]===undefined)mismatches.push([name,key,'static field']);
       for(const [name,keys] of Object.entries(methods))
         for(const key of keys)if(typeof v[name]?.prototype?.[key]!=='function')mismatches.push([name,key,'method']);
       fs.writeFileSync(join(dir,process.env.AUDIT_HOST+'.mismatches.json'),JSON.stringify(mismatches));

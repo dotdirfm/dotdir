@@ -15,8 +15,8 @@ ChatResponseProgressPart	unverified	unverified
 ChatResponseReferencePart	unverified	unverified
 ChatResponseTurn	unverified	unverified
 ChatResultFeedbackKind	working (probe)	working (probe)
-CodeAction	unverified	unverified
-CodeActionKind	unverified	unverified
+CodeAction	working (probe)	working (probe)
+CodeActionKind	working (probe)	working (probe)
 CodeActionTriggerKind	working (probe)	working (probe)
 CodeLens	working (probe)	working (probe)
 Color	working (probe)	working (probe)
@@ -26,10 +26,10 @@ ColorThemeKind	working (probe)	working (probe)
 CommentMode	working (probe)	working (probe)
 CommentThreadCollapsibleState	working (probe)	working (probe)
 CommentThreadState	working (probe)	working (probe)
-CompletionItem	unverified	unverified
+CompletionItem	working (probe)	working (probe)
 CompletionItemKind	working (probe)	working (probe)
 CompletionItemTag	working (probe)	working (probe)
-CompletionList	unverified	unverified
+CompletionList	working (probe)	working (probe)
 CompletionTriggerKind	working (probe)	working (probe)
 ConfigurationTarget	working (probe)	working (probe)
 CustomExecution	working (probe)	working (probe)
@@ -45,8 +45,8 @@ DebugStackFrame	working (probe)	working (probe)
 DebugThread	working (probe)	working (probe)
 DeclarationCoverage	working (probe)	working (probe)
 DecorationRangeBehavior	working (probe)	working (probe)
-Diagnostic	unverified	unverified
-DiagnosticRelatedInformation	unverified	unverified
+Diagnostic	working (probe)	working (probe)
+DiagnosticRelatedInformation	working (probe)	working (probe)
 DiagnosticSeverity	working (probe)	working (probe)
 DiagnosticTag	working (probe)	working (probe)
 Disposable	working (probe)	working (probe)
@@ -54,10 +54,10 @@ DocumentDropEdit	working (probe)	working (probe)
 DocumentDropOrPasteEditKind	working (probe)	working (probe)
 DocumentHighlight	working (probe)	working (probe)
 DocumentHighlightKind	working (probe)	working (probe)
-DocumentLink	unverified	unverified
+DocumentLink	working (probe)	working (probe)
 DocumentPasteEdit	working (probe)	working (probe)
 DocumentPasteTriggerKind	working (probe)	working (probe)
-DocumentSymbol	unverified	unverified
+DocumentSymbol	working (probe)	working (probe)
 EndOfLine	working (probe)	working (probe)
 EnvironmentVariableMutatorType	working (probe)	working (probe)
 EvaluatableExpression	working (probe)	working (probe)
@@ -68,16 +68,16 @@ FileChangeType	working (probe)	working (probe)
 FileCoverage	working (probe)	working (probe)
 FileDecoration	working (probe)	working (probe)
 FilePermission	working (probe)	working (probe)
-FileSystemError	unverified	unverified
+FileSystemError	working (probe)	working (probe)
 FileType	working (probe)	working (probe)
 FoldingRange	working (probe)	working (probe)
 FoldingRangeKind	working (probe)	working (probe)
 FunctionBreakpoint	working (probe)	working (probe)
-Hover	unverified	unverified
+Hover	working (probe)	working (probe)
 IndentAction	working (probe)	working (probe)
-InlayHint	unverified	unverified
+InlayHint	working (probe)	working (probe)
 InlayHintKind	working (probe)	working (probe)
-InlayHintLabelPart	unverified	unverified
+InlayHintLabelPart	working (probe)	working (probe)
 InlineCompletionItem	working (probe)	working (probe)
 InlineCompletionList	working (probe)	working (probe)
 InlineCompletionTriggerKind	working (probe)	working (probe)
@@ -97,9 +97,9 @@ LanguageModelToolResult	working (probe)	working (probe)
 LanguageModelToolResultPart	working (probe)	working (probe)
 LanguageStatusSeverity	working (probe)	working (probe)
 LinkedEditingRanges	working (probe)	working (probe)
-Location	unverified	unverified
+Location	working (probe)	working (probe)
 LogLevel	working (probe)	working (probe)
-MarkdownString	unverified	unverified
+MarkdownString	working (probe)	working (probe)
 McpHttpServerDefinition	unverified	unverified
 McpStdioServerDefinition	unverified	unverified
 NotebookCellData	working (probe)	working (probe)
@@ -132,15 +132,15 @@ SemanticTokensEdits	working (probe)	working (probe)
 SemanticTokensLegend	working (probe)	working (probe)
 ShellExecution	unverified	unverified
 ShellQuoting	working (probe)	working (probe)
-SignatureHelp	unverified	unverified
+SignatureHelp	working (probe)	working (probe)
 SignatureHelpTriggerKind	working (probe)	working (probe)
-SignatureInformation	unverified	unverified
+SignatureInformation	working (probe)	working (probe)
 SnippetString	working (probe)	working (probe)
 SnippetTextEdit	working (probe)	working (probe)
 SourceBreakpoint	working (probe)	working (probe)
 StatementCoverage	working (probe)	working (probe)
 StatusBarAlignment	working (probe)	working (probe)
-SymbolInformation	unverified	unverified
+SymbolInformation	working (probe)	working (probe)
 SymbolKind	working (probe)	working (probe)
 SymbolTag	working (probe)	working (probe)
 SyntaxTokenType	working (probe)	working (probe)
@@ -152,7 +152,7 @@ TabInputText	unverified	unverified
 TabInputTextDiff	unverified	unverified
 TabInputWebview	unverified	unverified
 Task	unverified	unverified
-TaskGroup	unverified	unverified
+TaskGroup	working (probe)	working (probe)
 TaskPanelKind	working (probe)	working (probe)
 TaskRevealKind	working (probe)	working (probe)
 TaskScope	working (probe)	working (probe)
@@ -184,7 +184,7 @@ TreeItemCheckboxState	working (probe)	working (probe)
 TreeItemCollapsibleState	working (probe)	working (probe)
 TypeHierarchyItem	working (probe)	working (probe)
 UIKind	working (probe)	working (probe)
-Uri	unverified	unverified
+Uri	working (probe)	working (probe)
 ViewColumn	working (probe)	working (probe)
 WorkspaceEdit	working (probe)	working (probe)
 authentication	unverified	unverified

@@ -191,7 +191,7 @@ async function workspaceFileCall<T>(
   run: (p: Operations) => T | PromiseLike<T>,
 ): Promise<T> {
   try {
-    if ("target" in call && uri.scheme !== Uri.parse(call.target).scheme)
+    if ("target" in call && uri.scheme !== Uri.parse(call.target, true).scheme)
       throw FileSystemError.Unavailable("Transfer between filesystem schemes");
     if (call.method === "delete" && call.options?.useTrash)
       throw FileSystemError.Unavailable("Trash is unavailable through workspace.fs");
@@ -292,7 +292,7 @@ async function receiveFilesystem(message: FileMessage) {
     record.watches.get(id)?.dispose();
     record.watches.delete(id);
     if (op === "watch") {
-      const handle = startWatch(record, Uri.parse(message.uri));
+      const handle = startWatch(record, Uri.parse(message.uri, true));
       if (handle) record.watches.set(id, handle);
     }
     return;
@@ -313,7 +313,7 @@ async function receiveFilesystem(message: FileMessage) {
   pendingFileCalls.add(id);
   const active = () => pendingFileCalls.has(id);
   try {
-    const uri = Uri.parse(params.uri);
+    const uri = Uri.parse(params.uri, true);
     let record = fileProviders.get(uri.scheme);
     if (!record) {
       const owner = [...extensions.values()].find((ext) =>
@@ -407,7 +407,7 @@ async function receiveFilesystem(message: FileMessage) {
             provider,
             method,
             uri,
-            Uri.parse(params.target),
+            Uri.parse(params.target, true),
             !!params.options?.overwrite,
           );
           break;
@@ -543,7 +543,7 @@ async function findFiles(
 const virtualWatchers = new Set<(type: number, uri: vscode.Uri) => void>();
 function deliverChanges(changes: Change[] = []) {
   for (const event of changes) {
-    const uri = Uri.parse(event.uri);
+    const uri = Uri.parse(event.uri, true);
     for (const handler of virtualWatchers) handler(event.type, uri);
   }
 }
