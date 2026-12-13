@@ -956,6 +956,7 @@ type Manifest = {
   activationEvents?: string[];
   extensionDependencies?: string[];
   contributes?: {
+    notebookRenderer?: import("./notebook_renderers").Definition[];
     walkthroughs?: {
       id: string;
       title: string;
@@ -1034,6 +1035,10 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
       authentication: extensionAuthentication(id),
       notebooks: Object.assign(Object.create(notebooks), {
         createNotebookController: scoped(notebooks.createNotebookController),
+        createRendererMessaging: scoped(notebooks.createRendererMessaging),
+        registerNotebookCellStatusBarItemProvider: scoped(
+          notebooks.registerNotebookCellStatusBarItemProvider,
+        ),
       }),
       workspace: Object.assign(Object.create(api.workspace), {
         registerNotebookSerializer: scoped(notebookWorkspace.registerNotebookSerializer),

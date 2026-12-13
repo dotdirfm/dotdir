@@ -18,7 +18,7 @@ pub(crate) struct Choice {
     key: u64,
     version: u64,
     index: Option<usize>,
-    action: &'static str,
+    action: String,
 }
 
 impl Books {
@@ -122,23 +122,21 @@ impl DotDir {
         let mut choices = vec![];
         for book in self.notebooks.0.iter().filter(|b| self.book_available(b)) {
             let data = &book.data;
-            let mut add = |label: String,
-                           detail: Option<String>,
-                           index: Option<usize>,
-                           action: &'static str| {
-                items.push(extension_adapter::QuickPickItem {
-                    label,
-                    description: Some(data.label.clone()),
-                    detail,
-                    separator: false,
-                });
-                choices.push(Choice {
-                    key: book.key,
-                    version: data.version,
-                    index,
-                    action,
-                });
-            };
+            let mut add =
+                |label: String, detail: Option<String>, index: Option<usize>, action: &str| {
+                    items.push(extension_adapter::QuickPickItem {
+                        label,
+                        description: Some(data.label.clone()),
+                        detail,
+                        separator: false,
+                    });
+                    choices.push(Choice {
+                        key: book.key,
+                        version: data.version,
+                        index,
+                        action: action.to_owned(),
+                    });
+                };
             for (i, c) in data.cells.iter().enumerate() {
                 let n = i + 1;
                 add(
@@ -159,6 +157,23 @@ impl DotDir {
                     add(format!("Cancel cell {n}"), None, Some(i), "cancel");
                 } else if c.executable {
                     add(format!("Run cell {n}"), None, Some(i), "run");
+                }
+                for item in &c.status {
+                    let action = item.action.as_ref().map(|id| format!("status:{id}"));
+                    add(
+                        format!("  {}", item.text),
+                        None,
+                        Some(i),
+                        action.as_deref().unwrap_or("output"),
+                    );
+                }
+                if c.renderable {
+                    add(
+                        format!("Open rendered output for cell {n}"),
+                        None,
+                        Some(i),
+                        "render",
+                    );
                 }
                 for line in c.output.lines().take(100) {
                     add(format!("  → {line}"), None, Some(i), "output");

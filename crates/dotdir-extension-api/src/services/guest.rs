@@ -106,7 +106,7 @@ pub const SERVICES: &[Service] = &[
         Call,
         NotebookAction,
         "notebook:notebook",
-        "publish(notebook: {id:string; label:string; version:number; show?:boolean; closed?:boolean; dirty?:boolean; cells?:Array<{language:string; text:string; executable?:boolean; running?:boolean; output?:string}>}): Promise<{action:string; version:number; index?:number; text?:string} | null>"
+        "publish(notebook: {id:string; label:string; version:number; show?:boolean; closed?:boolean; dirty?:boolean; cells?:Array<{language:string; text:string; executable?:boolean; running?:boolean; output?:string; renderable?:boolean; status?:Array<{text:string; action?:string}>}>}): Promise<{action:string; version:number; index?:number; text?:string} | null>"
     ),
     service!(
         "debug",

@@ -211,6 +211,15 @@ source bytes again before saving. An external change prevents the save.
 This check cannot exclude another writer racing the final filesystem call.
 
 The first matching controller is selected by default. This view has no Save As
-for untitled notebooks, rich renderer surface or kernel picker. Mixed file and
+for untitled notebooks or kernel picker. Mixed file and
 cell edit transactions are rejected. The two-host probe covers a two-cell
 notebook, binary output, execution, cancellation, stale saves and disposal.
+
+Cell status providers can contribute text and clickable commands. When a loaded
+extension declares a matching MIME type and a string renderer entry point,
+**Open rendered output** opens the first matching output in an isolated webview
+tab. The renderer receives a snapshot up to 1 MiB. Reopen for newer output.
+Messages are scoped to the declaring extension, renderer ID and editor.
+The fixture runs the output bootstrap with a small DOM substitute and checks
+bidirectional messaging, ownership, targeting and cleanup. It does not exercise
+the platform webview. Renderer inheritance and streaming are not implemented.

@@ -3,7 +3,17 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct StatusItem {
+    pub text: String,
+    pub action: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cell {
+    #[serde(default)]
+    pub status: Vec<StatusItem>,
+    #[serde(default)]
+    pub renderable: bool,
     pub language: String,
     pub text: String,
     #[serde(default)]
@@ -48,6 +58,23 @@ impl Notebook {
                     <= 3 * 1024 * 1024,
             "Notebook preview too large"
         );
+        let mut items = self.cells.iter().flat_map(|c| &c.status);
+        ensure!(
+            items.clone().count() <= 4096
+                && items.all(|s| !s.text.is_empty()
+                    && s.text.len() <= 512
+                    && !s.text.chars().any(char::is_control)
+                    && s.action
+                        .as_ref()
+                        .is_none_or(|a| !a.is_empty() && a.len() <= 128)),
+            "Invalid notebook status items"
+        );
         Ok(())
     }
+}
+
+#[test]
+fn rejects_empty_status_actions() {
+    let book:Notebook=serde_json::from_str(r#"{"id":"a","label":"Unit","version":1,"cells":[{"language":"js","text":"","status":[{"text":"Run","action":""}]}]}"#).unwrap();
+    assert!(book.validate().is_err());
 }

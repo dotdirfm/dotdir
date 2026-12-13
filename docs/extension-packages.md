@@ -437,3 +437,8 @@ The VS Code adapter queries matching providers for the top frame of an open
 document. It requests up to 100 lines before the stop and limits output to
 32 labels. It evaluates expressions only for adapters supporting hover
 evaluation. Variable lookup uses non-expensive scopes.
+
+Cell snapshots can include a bounded list of status items with text and an
+optional provider-local action ID. Selecting an action returns `status:<id>`
+and the cell index. A cell with `renderable: true` also offers `render`.
+The provider decides how to present the output after the user requests it.

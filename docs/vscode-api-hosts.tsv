@@ -106,8 +106,8 @@ NotebookCellData	working (probe)	working (probe)
 NotebookCellKind	working (probe)	working (probe)
 NotebookCellOutput	working (probe)	working (probe)
 NotebookCellOutputItem	working (probe)	working (probe)
-NotebookCellStatusBarAlignment	unverified	unverified
-NotebookCellStatusBarItem	unverified	unverified
+NotebookCellStatusBarAlignment	working (probe)	working (probe)
+NotebookCellStatusBarItem	working (probe)	working (probe)
 NotebookControllerAffinity	unverified	unverified
 NotebookData	working (probe)	working (probe)
 NotebookEdit	working (probe)	working (probe)
@@ -301,8 +301,8 @@ lm.selectChatModels	unverified	unverified
 lm.tools	unverified	unverified
 notebooks	unverified	unverified
 notebooks.createNotebookController	working (probe)	working (probe)
-notebooks.createRendererMessaging	missing	missing
-notebooks.registerNotebookCellStatusBarItemProvider	missing	missing
+notebooks.createRendererMessaging	working (probe)	working (probe)
+notebooks.registerNotebookCellStatusBarItemProvider	working (probe)	working (probe)
 scm	unverified	unverified
 scm.createSourceControl	unverified	unverified
 scm.inputBox	unverified	unverified

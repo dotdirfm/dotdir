@@ -1483,11 +1483,18 @@
     const trust=settings.isTrusted, w=v.workspace, fs=w.fs, read=fs.readFile, write=fs.writeFile;
     const uri=v.Uri.file('/fixture.ddbook'), initial=Buffer.from('["old","2+2"]');
     let bytes=initial, pending=false, cancelled=false;
+    const owner='fixture.render', renderer='fixture.image', web=[],messages=[];
+    const definition={id:renderer,mimeTypes:['image/png'],requiresMessaging:'always',entrypoint:'./renderer.js'};
+    const pkg={version:'1',contributes:{notebookRenderer:[definition]}};
+    installPackages([{extension:owner,root,localization:{packageJson:pkg}}]);
+    const rendererPkg=extensions.get(owner);
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
     const action=(book,action,index=1)=>receiveWindow({kind:'notebookAction',action,index,version:book.version,notebook:book.uri.toString()});
     try{
       fs.readFile=async()=>Buffer.from(bytes);
       fs.writeFile=async(_,value)=>{bytes=Buffer.from(value)};
       windowEvent=event=>{
+        if(event.kind==='webview'){web.push(event);return}
         if(event.action!=='notebook')return saved(event);
         snapshots.push(event.notebook);
         receiveWindow({kind:'documentResponse',id:event.id,value:null});
@@ -1515,9 +1522,52 @@
       settings.isTrusted=false;
       await assert.rejects(w.openNotebookDocument(uri),/trusted/);
       settings.isTrusted=true;
+      assert.throws(()=>commandLog.run('another.extension',()=>api.notebooks.createRendererMessaging(renderer)),/not declared/);
+      const channel=commandLog.run(owner,()=>api.notebooks.createRendererMessaging(renderer));
+      registrations.push(channel.onDidReceiveMessage(event=>messages.push(event)));
+      assert.equal(await channel.postMessage('before'),false);
+      const update=new v.EventEmitter();
+      let label='Ready',clicked=0;
+      registrations.push(v.commands.registerCommand('fixture.click',()=>clicked++));
+      registrations.push(v.notebooks.registerNotebookCellStatusBarItemProvider('ddbook',{
+        onDidChangeCellStatusBarItems:update.event,
+        provideCellStatusBarItems(cell){
+          const item=new v.NotebookCellStatusBarItem(label+cell.index,v.NotebookCellStatusBarAlignment.Left);
+          item.command='fixture.click';return item;
+        }
+      }));
       const book=await w.openNotebookDocument(uri);
       assert.equal(book.cellCount,2);assert.ok(w.notebookDocuments.includes(book));
       const ed=await v.window.showNotebookDocument(book);
+      await tick();
+      assert.equal(snapshots.at(-1).cells[0].status[0].text,'Ready0');
+      label='Run';update.fire();await tick();
+      const status=snapshots.at(-1).cells[0].status[0];
+      assert.equal(status.text,'Run0');
+      await action(book,'status:'+status.action,0);assert.equal(clicked,1);
+      assert.ok(snapshots.at(-1).cells[0].renderable);
+      await action(book,'render',0);
+      const view=web.find(e=>e.action==='open');
+      assert.ok(view.config.scripts);assert.deepEqual(view.config.roots,[root]);
+      const send=data=>receiveWindow({kind:'webview',host:view.host,data});
+      send({event:'ready'});
+      assert.equal(await channel.postMessage('test',ed),true);
+      assert.equal(web.at(-1).value,'test');
+      // Run the actual output bootstrap with a tiny renderer and a fake DOM.
+      const source=view.config.html.match(/<script [^>]+>([\s\S]*?)<\/script>/)[1];
+      const target={},listeners={},AsyncFunction=(async()=>{}).constructor;
+      const script=new AsyncFunction('acquireVsCodeApi','document','addEventListener','loadRenderer',source.replace('import(p.url)','loadRenderer(p.url)'));
+      await script(()=>({postMessage:value=>send({event:'message',value})}),{getElementById:()=>target},
+        (type,callback)=>{listeners[type]=callback},async url=>{
+          assert.match(url,/renderer\.js$/);
+          return {activate(context){context.onDidReceiveMessage(m=>context.postMessage(m.length+38));return {
+            renderOutputItem(item,element){element.textContent=item.mime+':'+item.data()[1]}
+          }}};
+        });
+      assert.equal(target.textContent,'image/png:255');
+      listeners.message({data:web.at(-1).value});
+      assert.equal(messages[0].editor,ed);assert.equal(messages[0].message,42);
+      assert.equal(await channel.postMessage(0,{}),false);
       assert.equal(v.window.activeNotebookEditor,ed);assert.ok(v.window.visibleNotebookEditors.includes(ed));
       const edit=new v.WorkspaceEdit();
       edit.replace(book.cellAt(0).document.uri,new v.Range(0,0,0,3),'new');
@@ -1539,12 +1589,16 @@
       assert.deepEqual(Object.values(data.cells[0].outputs[0].items[0].data),[0,255]);
       assert.equal(data.cells[1].metadata.id,456);assert.equal(data.cells[1].outputs[0].metadata.result,true);
       await action(book,'close');
+      assert.equal(await channel.postMessage('after'),false);
+      assert.equal(web.at(-1).action,'dispose');
+      for(const path of ['NotebookCellStatusBarItem','NotebookCellStatusBarAlignment','notebooks.registerNotebookCellStatusBarItemProvider','notebooks.createRendererMessaging'])verified.add(path);
       assert.ok(book.isClosed);assert.ok(snapshots.at(-1).closed);assert.ok(!w.notebookDocuments.includes(book));
       assert.equal(events.at(-1),'onDidCloseNotebookDocument');
       for(const key of new Set(events))verified.add('workspace.'+key);
       for(const key of ['NotebookCellData','NotebookCellKind','NotebookCellOutput','NotebookCellOutputItem','NotebookData','NotebookEdit','notebooks.createNotebookController','workspace.registerNotebookSerializer','workspace.openNotebookDocument','workspace.notebookDocuments','window.activeNotebookEditor','window.visibleNotebookEditors','window.showNotebookDocument'])verified.add(key);
     }finally{
       for(const reg of registrations)reg.dispose();
+      apiModules.delete(rendererPkg.apiUrl);extensions.delete(owner);
       fs.readFile=read;fs.writeFile=write;windowEvent=saved;settings.isTrusted=trust;
     }
   }
