@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { posix } from "node:path";
 import type * as vscode from "vscode";
-import { EventEmitter } from "./events";
+import { Disposable, EventEmitter } from "./events";
 import { quickIcon } from "./extension_icons";
 import { languageSession, messageContext, send } from "./vscode_host";
 
@@ -30,12 +30,24 @@ class CancellationTokenSource {
   cancelled = new EventEmitter<void>();
   token: { isCancellationRequested: boolean; onCancellationRequested: vscode.Event<void> };
   constructor() {
-    this.token = { isCancellationRequested: false, onCancellationRequested: this.cancelled.event };
+    this.token = {
+      isCancellationRequested: false,
+      onCancellationRequested: (listener, receiver, subscriptions) => {
+        if (!this.token.isCancellationRequested)
+          return this.cancelled.event(listener, receiver, subscriptions);
+        // A late subscription is cancellable until the next turn of the event loop.
+        const handle = setTimeout(() => listener.call(receiver, undefined), 0);
+        const disposable = new Disposable(() => clearTimeout(handle));
+        subscriptions?.push(disposable);
+        return disposable;
+      },
+    };
   }
   cancel() {
     if (this.token.isCancellationRequested) return;
     this.token.isCancellationRequested = true;
     this.cancelled.fire();
+    this.cancelled.dispose();
   }
   dispose() {
     this.cancelled.dispose();

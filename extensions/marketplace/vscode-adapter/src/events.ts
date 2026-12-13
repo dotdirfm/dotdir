@@ -4,12 +4,29 @@ import type * as vscode from "vscode";
 export const commandLog = new AsyncLocalStorage<string>();
 
 export class Disposable implements vscode.Disposable {
-  readonly dispose: () => void;
+  private callback?: () => void;
   constructor(dispose: () => void) {
-    this.dispose = dispose;
+    this.callback = dispose;
+    this.dispose = this.dispose.bind(this);
+  }
+  dispose() {
+    const callback = this.callback;
+    this.callback = undefined;
+    callback?.();
   }
   static from(...items: { dispose(): void }[]) {
-    return new Disposable(() => items.forEach((item) => item.dispose()));
+    return new Disposable(() => {
+      const errors: unknown[] = [];
+      for (const item of items) {
+        try {
+          item.dispose();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, "Multiple disposals failed");
+    });
   }
 }
 
@@ -18,6 +35,7 @@ export function runOwned<T>(owner: string | undefined, callback: () => T) {
 }
 
 export class EventEmitter<T = unknown> implements vscode.EventEmitter<T> {
+  private disposed = false;
   readonly listeners = new Set<(value: T) => void>();
   readonly event: vscode.Event<T> = (listener, receiver, subscriptions) => {
     // Restore the subscriber's identity even when a different extension fires the event.
@@ -26,13 +44,16 @@ export class EventEmitter<T = unknown> implements vscode.EventEmitter<T> {
       owner === undefined
         ? listener.call(receiver, value)
         : commandLog.run(owner, () => listener.call(receiver, value));
-    this.listeners.add(callback);
+    if (!this.disposed) this.listeners.add(callback);
     const disposable = new Disposable(() => this.listeners.delete(callback));
     subscriptions?.push(disposable);
     return disposable;
   };
   fire(value: T) {
-    for (const listener of this.listeners) {
+    // Listeners added during delivery should first see the next event.
+    const delivery = [...this.listeners];
+    for (const listener of delivery) {
+      if (!this.listeners.has(listener)) continue;
       try {
         listener(value);
       } catch (error) {
@@ -41,6 +62,7 @@ export class EventEmitter<T = unknown> implements vscode.EventEmitter<T> {
     }
   }
   dispose() {
+    this.disposed = true;
     this.listeners.clear();
   }
 }
