@@ -17,6 +17,43 @@ const CURSOR_CAPACITY: i64 = 256;
 
 pub(crate) struct StateDb(Connection);
 
+impl dotdir_provider_api::panel::NamedRecords for StateDb {
+    type Item = (SavedLocation, bool);
+    fn names(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.0.prepare("SELECT id,name FROM collections")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    fn insert(&self, name: &str, data: &[Self::Item]) -> Result<Option<i64>> {
+        let changed = self.0.execute(
+            "INSERT INTO collections(name,entries) VALUES (?,?) ON CONFLICT(name) DO NOTHING",
+            params![name, serde_json::to_string(data)?],
+        )?;
+        Ok((changed == 1).then(|| self.0.last_insert_rowid()))
+    }
+    fn replace(&self, id: i64, data: &[Self::Item]) -> Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE collections SET entries=? WHERE id=?",
+            params![serde_json::to_string(data)?, id],
+        )? == 1)
+    }
+    fn remove_named(&self, id: i64, name: &str) -> Result<bool> {
+        Ok(self.0.execute(
+            "DELETE FROM collections WHERE id=? AND name=?",
+            params![id, name],
+        )? == 1)
+    }
+    fn read_named(&self, id: i64) -> Result<(String, Vec<Self::Item>)> {
+        let (name, json): (String, String) = self.0.query_row(
+            "SELECT name,entries FROM collections WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((name, serde_json::from_str(&json)?))
+    }
+}
+
 impl StateDb {
     pub fn connection(path: &Path) -> Result<Connection> {
         if let Some(parent) = path.parent() {
@@ -96,52 +133,6 @@ impl StateDb {
         Ok(Self(db))
     }
 
-    pub fn collections(&self) -> Result<Vec<(i64, String)>> {
-        let mut stmt = self
-            .0
-            .prepare("SELECT id,name FROM collections ORDER BY name COLLATE NOCASE,id")?;
-        Ok(stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-    pub fn create_collection(&self, name: &str, entries: &[(SavedLocation, bool)]) -> Result<i64> {
-        let name = name.trim();
-        anyhow::ensure!(
-            !name.is_empty() && !name.chars().any(char::is_control),
-            "Enter a collection name"
-        );
-        let inserted = self.0.execute(
-            "INSERT INTO collections(name,entries) VALUES (?,?) ON CONFLICT(name) DO NOTHING",
-            params![name, serde_json::to_string(entries)?],
-        )?;
-        anyhow::ensure!(inserted == 1, "A collection with that name already exists");
-        Ok(self.0.last_insert_rowid())
-    }
-    pub fn update_collection(&self, id: i64, entries: &[(SavedLocation, bool)]) -> Result<()> {
-        anyhow::ensure!(
-            self.0.execute(
-                "UPDATE collections SET entries=? WHERE id=?",
-                params![serde_json::to_string(entries)?, id]
-            )? == 1,
-            "Collection no longer exists"
-        );
-        Ok(())
-    }
-    pub fn delete_collection(&self, id: i64) -> Result<()> {
-        self.0.execute("DELETE FROM collections WHERE id=?", [id])?;
-        Ok(())
-    }
-    pub fn collection(&self, id: i64) -> Result<(String, Vec<(SavedLocation, bool)>)> {
-        let (name, json): (String, String) = self
-            .0
-            .query_row(
-                "SELECT name,entries FROM collections WHERE id=?",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .context("Could not open saved collection")?;
-        Ok((name, serde_json::from_str(&json)?))
-    }
     pub fn layout(&self, key: &str) -> Result<Option<crate::virtual_panel::Layout>> {
         self.0
             .query_row(

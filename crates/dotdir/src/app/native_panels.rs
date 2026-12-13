@@ -119,6 +119,12 @@ impl DotDir {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(linked) =
+            crate::bundled::find(owner).filter(|m| m.available && m.references.is_some())
+        {
+            self.open_reference_panel(pane, linked, w, cx);
+            return;
+        }
         let Some(title) = self
             .native_services
             .panels()

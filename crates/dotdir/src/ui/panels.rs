@@ -271,7 +271,7 @@ impl DotDir {
                     } else {
                         "Permanent tab"
                     })
-                    .when(matches!(tab.content, TabContent::Directory(_))||matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.temporary()), |header| {
+                    .when(matches!(tab.content, TabContent::Directory(_))||matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.accepts_references()), |header| {
                         header
                             .on_drop(cx.listener(
                                 move |this, files: &crate::panels::FileDrag, w, cx| {

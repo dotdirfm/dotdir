@@ -195,3 +195,55 @@ fn destructive_bindings_are_unambiguous_and_confirmed() {
     v.rows[0].presentation.actions.push(duplicate);
     assert!(v.validate().is_err());
 }
+
+/// Linked providers operate on a single edit at a time. Handles are scoped
+/// to the call. Display strings never grant access to filesystem locations.
+pub mod references {
+    use super::VirtualPanel;
+    use std::collections::HashSet;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct Handle(pub usize);
+    pub struct Entry {
+        pub handle: Handle,
+        pub name: String,
+        pub display_path: String,
+        pub directory: bool,
+        pub missing: bool,
+    }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Row {
+        pub handle: Handle,
+        pub cells: Vec<String>,
+    }
+    pub enum Edit {
+        Add(Vec<Entry>),
+        Restore(Vec<Entry>),
+        Remove(HashSet<Handle>),
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Action {
+        SaveAs,
+        OpenCollection,
+        Reveal,
+        RemoveReferences,
+    }
+    /// The host owns focus, persistence and filesystem operations. A linked
+    /// provider defines the schema, collection policy and toolbar intents.
+    pub trait ReferencePanel: Send + Sync {
+        fn schema(&self) -> VirtualPanel;
+        fn update(&self, current: Vec<Row>, edit: Edit) -> Vec<Row>;
+        fn action(&self, id: &str) -> Option<Action>;
+    }
+}
+
+/// Scoped, opaque persistent records for a linked panel. The host chooses how
+/// to encode locations and supplies only the panel's own storage.
+pub trait NamedRecords {
+    type Item;
+    fn names(&self) -> Result<Vec<(i64, String)>>;
+    fn insert(&self, name: &str, data: &[Self::Item]) -> Result<Option<i64>>;
+    fn replace(&self, id: i64, data: &[Self::Item]) -> Result<bool>;
+    fn remove_named(&self, id: i64, name: &str) -> Result<bool>;
+    fn read_named(&self, id: i64) -> Result<(String, Vec<Self::Item>)>;
+}

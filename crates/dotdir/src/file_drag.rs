@@ -417,7 +417,8 @@ impl DotDir {
         else {
             return;
         };
-        if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.temporary()) {
+        if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.accepts_references())
+        {
             self.set_tab(pane, index, w, cx);
             self.collect_into(pane, drag.references(), cx);
             return;

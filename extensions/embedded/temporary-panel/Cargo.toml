@@ -1,0 +1,9 @@
+[package]
+name = "dotdir-temporary-panel"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
+anyhow.workspace = true

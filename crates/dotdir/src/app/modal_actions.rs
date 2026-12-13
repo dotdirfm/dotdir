@@ -162,8 +162,9 @@ impl DotDir {
                 }
                 PromptKind::SaveCollection => self.name_collection(value.trim(), cx)?,
                 PromptKind::ForgetCollection(id, name) => {
-                    anyhow::ensure!(value.trim() == name, "Enter the collection name to confirm");
-                    self.workspace.panel_db(|db| db.delete_collection(id))?;
+                    use dotdir_temporary_panel::collections::Collections;
+                    self.workspace
+                        .panel_db(|db| db.delete_collection(id, &name, &value))?;
                     self.sync_collection(id, None, cx);
                 }
                 PromptKind::IconTheme => {

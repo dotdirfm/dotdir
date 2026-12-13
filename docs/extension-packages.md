@@ -223,6 +223,26 @@ marker symlinks. The host checks package approval and signatures before launch.
 Read-only repository discovery and status must work without running workspace
 hooks, filters or commands in Restricted Mode.
 
+### Bundled file-reference panels
+
+[Temporary Panel](../extensions/embedded/temporary-panel) is a linked Rust
+provider. Its manifest contributes a virtual panel and its
+[ReferencePanel implementation](../extensions/embedded/temporary-panel/src/lib.rs)
+supplies a VirtualPanel schema, actions and collection edits. It uses the
+same grid as directories and process listings. Multiple tabs can hold
+independent collections.
+
+For each add, restore or removal, DotDir issues handles for the original
+locations. Equal locations receive the same handle within the edit. The
+provider returns handles and display cells. DotDir checks the handles,
+uniqueness and column count before replacing any rows. Paths in display cells
+are labels. Open, edit and transfer operations use the original location.
+
+The extension owns naming, duplicate handling, confirmation and the choice
+between a named record and an inline session snapshot. The host supplies
+SQLite storage and synchronizes open windows. This interface is for linked
+providers only. Marketplace workers continue to use the protocol below.
+
 ### Native virtual panels
 
 A signed native provider can register a file-style panel in F1 and both

@@ -29,6 +29,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core.workspace = true
 dotdir-storage = { path = "../dotdir-storage" }
 dotdir-image-viewer = { path = "../../extensions/embedded/image-viewer" }
+dotdir-temporary-panel = { path = "../../extensions/embedded/temporary-panel" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }

@@ -1,72 +1,105 @@
 //! A collection owns references only. File operations always receive original locations.
 use super::*;
-use crate::virtual_panel::{Cell, Key, Listing, PanelAction, Provider, Row};
-use std::collections::HashSet;
+use crate::virtual_panel::{Key, Listing, Row};
+use dotdir_provider_api::panel::references::{self, Action, Edit, Handle};
+use dotdir_temporary_panel::collections::{Checkpoint, Collections, checkpoint};
+use std::collections::{HashMap, HashSet};
 
-static TEMP: Provider = Provider {
-    title: "Temporary Panel",
-    columns: &[("Name", 0.32), ("Kind", 0.16), ("Original path", 0.52)],
-    actions: &[
-        PanelAction {
-            label: "Save As…",
-            run: |a, _, w, c| a.run("temp-save", w, c),
-        },
-        PanelAction {
-            label: "Open…",
-            run: |a, _, w, c| a.run("temp-open", w, c),
-        },
-        PanelAction {
-            label: "Reveal original",
-            run: |a, _, w, c| a.run("temp-reveal", w, c),
-        },
-        PanelAction {
-            label: "Remove references",
-            run: |a, _, w, c| a.run("trash", w, c),
-        },
-    ],
-};
+// The table lives for one edit. Only the host can turn a returned handle
+// into an original (including an archive member or a remote location).
+#[derive(Default)]
+struct Handles {
+    ids: HashMap<Location, Handle>,
+    originals: Vec<(Location, bool)>,
+}
+impl Handles {
+    fn issue(&mut self, path: Location, folder: bool) -> Handle {
+        *self.ids.entry(path.clone()).or_insert_with(|| {
+            let handle = Handle(self.originals.len());
+            self.originals.push((path, folder));
+            handle
+        })
+    }
+    fn resolve(self, rows: Vec<references::Row>, columns: usize) -> anyhow::Result<Vec<Row>> {
+        let mut seen = HashSet::new();
+        rows.into_iter()
+            .map(|r| {
+                let (path, folder) = self
+                    .originals
+                    .get(r.handle.0)
+                    .context("Unknown file reference")?;
+                anyhow::ensure!(
+                    seen.insert(r.handle) && r.cells.len() == columns,
+                    "Invalid file-reference row"
+                );
+                Ok(Row {
+                    key: Key::File(path.clone()),
+                    folder: *folder,
+                    cells: r.cells.into_iter().map(Into::into).collect(),
+                })
+            })
+            .collect()
+    }
+}
+enum Change {
+    Add(Vec<(Location, bool)>),
+    Restore(Vec<(Location, bool)>),
+    Remove(HashSet<Location>),
+}
 impl Listing {
-    pub(crate) fn temporary(&self) -> bool {
-        self.is_provider(&TEMP)
-    }
     fn collection() -> Self {
-        Listing::new(
-            &TEMP,
-            "temp://  ·  F5 adds references. Delete removes references only.".into(),
-            vec![],
-        )
+        Self::reference_panel(&crate::bundled::TEMPORARY)
     }
-    fn collect_paths(&mut self, entries: impl IntoIterator<Item = (Location, bool)>) {
-        let mut seen: HashSet<_> = self.all_rows().iter().map(|r| r.key.clone()).collect();
-        let mut rows = self.all_rows().to_vec();
-        for (path, folder) in entries {
-            let key = Key::File(path.clone());
-            if !seen.insert(key.clone()) {
-                continue;
+    fn change_references(&mut self, change: Change) -> anyhow::Result<()> {
+        let binding = self
+            .provider
+            .and_then(|m| m.references.as_ref())
+            .context("Not a reference panel")?;
+        let mut table = Handles::default();
+        let current = self
+            .all_rows()
+            .iter()
+            .map(|r| {
+                let path = self.original(&r.key).context("Missing file reference")?;
+                Ok(references::Row {
+                    handle: table.issue(path.clone(), r.folder),
+                    cells: r.cells.iter().map(|c| c.text.clone()).collect(),
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let restore = matches!(change, Change::Restore(_));
+        let edit = match change {
+            Change::Remove(paths) => Edit::Remove(
+                paths
+                    .iter()
+                    .filter_map(|p| table.ids.get(p).copied())
+                    .collect(),
+            ),
+            Change::Add(entries) | Change::Restore(entries) => {
+                let display = |s: String| crate::display_name::display_name(&s).into_owned();
+                let entries = entries
+                    .into_iter()
+                    .map(|(path, directory)| references::Entry {
+                        name: display(path.label()),
+                        display_path: display(path.display()),
+                        missing: path
+                            .local()
+                            .is_some_and(|p| matches!(p.try_exists(), Ok(false))),
+                        directory,
+                        handle: table.issue(path, directory),
+                    })
+                    .collect();
+                if restore {
+                    Edit::Restore(entries)
+                } else {
+                    Edit::Add(entries)
+                }
             }
-            let missing = path
-                .local()
-                .is_some_and(|p| matches!(p.try_exists(), Ok(false)));
-            let kind = if missing {
-                "Missing"
-            } else if folder {
-                "Folder"
-            } else {
-                "File"
-            };
-            let display =
-                |s: String| Cell::from(crate::display_name::display_name(&s).into_owned());
-            rows.push(Row {
-                key,
-                folder,
-                cells: vec![
-                    display(path.label()),
-                    Cell::from(kind.to_owned()),
-                    display(path.display()),
-                ],
-            });
-        }
+        };
+        let rows = binding.provider.update(current, edit);
+        let rows = table.resolve(rows, binding.schema.columns.len())?;
         self.refresh(rows);
+        Ok(())
     }
     pub(crate) fn originals(&self, selected: bool) -> impl Iterator<Item = (Location, bool)> + '_ {
         let mut seen = HashSet::new();
@@ -98,33 +131,38 @@ impl Listing {
     }
     pub(crate) fn load_named(db: &crate::state_db::StateDb, id: i64) -> anyhow::Result<Self> {
         let (name, entries) = db.collection(id)?;
-        let mut l = Self::restored_collection(entries);
+        let mut l = Self::restored_collection(entries)?;
         l.collection_id = Some(id);
         l.title = name;
         Ok(l)
     }
     pub(crate) fn saved_collection(&self) -> SavedTab {
-        if let Some(id) = self.collection_id {
-            return SavedTab::NamedCollection { id };
-        }
-        SavedTab::Temporary {
-            entries: self.entries(),
+        match checkpoint(self.collection_id, || self.entries()) {
+            Checkpoint::Named(id) => SavedTab::NamedCollection { id },
+            Checkpoint::Inline(entries) => SavedTab::Temporary { entries },
         }
     }
-    pub(crate) fn restored_collection(entries: Vec<(SavedLocation, bool)>) -> Self {
+    pub(crate) fn restored_collection(entries: Vec<(SavedLocation, bool)>) -> anyhow::Result<Self> {
         let mut list = Self::collection();
-        list.collect_paths(entries.into_iter().filter_map(|(p, d)| {
-            Some((
-                match p {
-                    SavedLocation::Local(path) => Location::Local(path),
-                    other => other.restore_file(&ARCHIVE_FORMATS)?,
-                },
-                d,
-            ))
-        }));
-        list
+        let restored = entries
+            .into_iter()
+            .filter_map(|(p, d)| {
+                Some((
+                    match p {
+                        SavedLocation::Local(path) => Location::Local(path),
+                        other => other.restore_file(&ARCHIVE_FORMATS)?,
+                    },
+                    d,
+                ))
+            })
+            .collect();
+        list.change_references(Change::Restore(restored))?;
+        Ok(list)
     }
-    fn remove_refs(&mut self, paths: &HashSet<Location>) {
+    fn remove_refs(&mut self, paths: HashSet<Location>) -> anyhow::Result<()> {
+        if self.accepts_references() {
+            return self.change_references(Change::Remove(paths));
+        }
         self.refresh(
             self.all_rows()
                 .iter()
@@ -135,9 +173,41 @@ impl Listing {
         if let Some(g) = &mut self.guest {
             g.files.retain(|_, (_, p, _)| !paths.contains(p));
         }
+        Ok(())
     }
 }
 impl DotDir {
+    pub(crate) fn reference_action(
+        &mut self,
+        action: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.temp(self.active).is_none() {
+            return;
+        }
+        match action {
+            Action::SaveAs => self.run("temp-save", w, cx),
+            Action::OpenCollection => self.run("temp-open", w, cx),
+            Action::Reveal => self.run("temp-reveal", w, cx),
+            // Never route reference deletion through a filesystem command.
+            Action::RemoveReferences => self.remove_selected_references(cx),
+        }
+    }
+    fn remove_selected_references(&mut self, cx: &mut Context<Self>) {
+        let pane = self.active;
+        let Some(list) = self.listing_mut(pane).filter(|l| l.accepts_references()) else {
+            return;
+        };
+        let paths = list.originals(true).map(|(p, _)| p).collect();
+        if let Err(e) = list.remove_refs(paths) {
+            self.error(e, cx);
+            return;
+        }
+        self.store_collection(self.panes[pane].tabs[self.panes[pane].active].id(), cx);
+        self.persist(cx);
+        cx.notify();
+    }
     pub(super) fn name_collection(
         &mut self,
         name: &str,
@@ -229,7 +299,7 @@ impl DotDir {
                     l.refresh(rows.to_vec())
                 } else {
                     l.collection_id = None;
-                    l.title = TEMP.title.into()
+                    l.title = l.provider.map_or("", |p| p.name()).into()
                 }
                 changed = true;
             }
@@ -310,16 +380,25 @@ impl DotDir {
     pub(crate) fn temp(&self, pane: usize) -> Option<&Listing> {
         let panel = &self.panes[pane];
         match &panel.tabs.get(panel.active)?.content {
-            TabContent::Listing { snapshot, .. } if snapshot.temporary() => Some(snapshot),
+            TabContent::Listing { snapshot, .. } if snapshot.accepts_references() => Some(snapshot),
             _ => None,
         }
     }
-    pub(crate) fn open_temp(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
+    fn open_temp(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_reference_panel(pane, &crate::bundled::TEMPORARY, w, cx)
+    }
+    pub(super) fn open_reference_panel(
+        &mut self,
+        pane: usize,
+        provider: &'static crate::bundled::Linked,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.id();
         let tabs = &mut self.panes[pane].tabs;
         tabs.push(Tab::new(TabContent::Listing {
             id,
-            snapshot: Listing::collection(),
+            snapshot: Listing::reference_panel(provider),
         }));
         self.set_tab(pane, self.panes[pane].tabs.len() - 1, w, cx);
     }
@@ -332,8 +411,11 @@ impl DotDir {
         if self.has_dialog() {
             return;
         }
-        if let Some(list) = self.listing_mut(pane).filter(|l| l.temporary()) {
-            list.collect_paths(entries);
+        if let Some(list) = self.listing_mut(pane).filter(|l| l.accepts_references()) {
+            if let Err(e) = list.change_references(Change::Add(entries)) {
+                self.error(e, cx);
+                return;
+            }
             self.store_collection(self.panes[pane].tabs[self.panes[pane].active].id(), cx);
             self.persist(cx);
             cx.notify();
@@ -344,6 +426,7 @@ impl DotDir {
             return;
         }
         let mut named = std::collections::HashMap::new();
+        let mut failure = None;
         let mut changed = false;
         for panel in &mut self.panes {
             for tab in &mut panel.tabs {
@@ -359,7 +442,10 @@ impl DotDir {
                         .map(|(p, _)| p)
                         .collect::<HashSet<_>>();
                     if !paths.is_empty() {
-                        snapshot.remove_refs(&paths);
+                        if let Err(e) = snapshot.remove_refs(paths) {
+                            failure = Some(e);
+                            continue;
+                        }
                         if let Some(id) = snapshot.collection_id {
                             named.insert(id, *tab_id);
                         }
@@ -367,6 +453,9 @@ impl DotDir {
                     }
                 }
             }
+        }
+        if let Some(e) = failure {
+            self.error(e, cx);
         }
         for id in named.into_values() {
             self.store_collection(id, cx)
@@ -485,15 +574,7 @@ impl DotDir {
         let sources: Vec<_> = list.originals(true).map(|(p, _)| p).collect();
         match id {
             "trash" | "delete-permanently" => {
-                if !list.temporary() {
-                    return true;
-                }
-                self.listing_mut(pane)
-                    .unwrap()
-                    .remove_refs(&sources.into_iter().collect());
-                self.store_collection(self.panes[pane].tabs[self.panes[pane].active].id(), cx);
-                self.persist(cx);
-                cx.notify();
+                self.remove_selected_references(cx);
             }
             "copy" | "move" => {
                 if self.temp(other).is_some() {
@@ -552,7 +633,39 @@ impl DotDir {
 
 #[cfg(test)]
 mod tests {
-    use super::{Listing, Location, SavedTab};
+    use super::{Change, Collections, Listing, Location, SavedTab};
+    impl Listing {
+        fn collect_paths(&mut self, entries: impl IntoIterator<Item = (Location, bool)>) {
+            self.change_references(Change::Add(entries.into_iter().collect()))
+                .unwrap()
+        }
+    }
+    #[test]
+    fn host_rejects_unissued_and_duplicate_handles() {
+        use super::{Handle, Handles, references::Row};
+        let row = || Row {
+            handle: Handle(0),
+            cells: vec!["/other".into()],
+        };
+        assert!(Handles::default().resolve(vec![row()], 1).is_err());
+        let mut table = Handles::default();
+        table.issue(Location::Local("/original".into()), false);
+        assert!(table.resolve(vec![row(), row()], 1).is_err());
+    }
+    #[test]
+    fn bundled_collection_uses_the_manifest_and_retains_focus_on_add() {
+        let mut list = Listing::collection();
+        assert_eq!(list.provider.unwrap().id(), "dotdir.temporary-panel");
+        assert!(list.accepts_references() && list.guest.is_none() && list.native_owner.is_none());
+        let paths = ["/a", "/b", "/c"].map(|p| Location::Local(p.into()));
+        list.collect_paths(paths[..2].iter().cloned().map(|p| (p, false)));
+        list.move_cursor("down");
+        list.collect_paths(paths.iter().cloned().map(|p| (p, false)));
+        assert_eq!(list.rows.len(), 3);
+        assert_eq!(list.focused_original(), Some(&paths[1]));
+        list.remove_refs([paths[1].clone()].into()).unwrap();
+        assert_eq!(list.focused_original(), Some(&paths[2]));
+    }
     #[test]
     fn removing_references_leaves_originals_and_other_collections_intact() {
         let dir = tempfile::tempdir().unwrap();
@@ -565,7 +678,7 @@ mod tests {
         let other = list.duplicate();
         let original = list.originals(true).next().unwrap().0;
         std::fs::write(original.local().unwrap(), "after").unwrap();
-        list.remove_refs(&[path].into_iter().collect());
+        list.remove_refs([path].into_iter().collect()).unwrap();
         assert!(list.rows.is_empty());
         assert_eq!(other.rows.len(), 1);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "after");
@@ -579,7 +692,7 @@ mod tests {
         l.marked.insert(crate::virtual_panel::Key::File(a.clone()));
         l.filter_by("BRAVO");
         assert_eq!(l.originals(true).collect::<Vec<_>>(), [(b.clone(), false)]);
-        l.remove_refs(&[b].into_iter().collect());
+        l.remove_refs([b].into_iter().collect()).unwrap();
         assert!(l.rows.is_empty());
         assert_eq!(l.originals(false).next(), Some((a, false)));
     }
@@ -610,7 +723,10 @@ mod tests {
         assert!(matches!(reopened.saved_collection(),SavedTab::NamedCollection{id} if id==a));
         assert_eq!(reopened.entries(), l.entries());
         assert!(Listing::load_named(&db, b).unwrap().rows.is_empty());
-        db.delete_collection(a).unwrap();
+        assert!(db.delete_collection(a, "Alpha", "Beta").is_err());
+        assert!(db.delete_collection(a, "Beta", "Beta").is_err());
+        assert!(db.collection(a).is_ok());
+        db.delete_collection(a, "Alpha", " Alpha ").unwrap();
         assert!(Listing::load_named(&db, a).is_err());
         assert_ne!(db.create_collection("Alpha", &[]).unwrap(), a);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "after");
@@ -626,7 +742,7 @@ mod tests {
         let SavedTab::Temporary { entries: stored } = serde_json::from_slice(&json).unwrap() else {
             panic!()
         };
-        let mut restored = Listing::restored_collection(stored);
+        let mut restored = Listing::restored_collection(stored).unwrap();
         assert_eq!(restored.originals(false).collect::<Vec<_>>(), entries);
         assert_eq!(restored.rows[0].cells[1].text, "Missing");
         restored.move_cursor("down");

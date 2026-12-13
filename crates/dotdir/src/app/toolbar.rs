@@ -328,7 +328,9 @@ impl DotDir {
             Some(TabContent::Listing { snapshot, .. }) if snapshot.native_owner.is_some() => {
                 "Virtual"
             }
-            Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
+            Some(TabContent::Listing { snapshot, .. }) if snapshot.accepts_references() => {
+                "Temporary"
+            }
             Some(TabContent::Listing { snapshot, .. }) if snapshot.file_panel() => "FileReferences",
             Some(TabContent::Directory(_)) => match self.pane_location(self.active) {
                 Location::Archive { .. } => "Archive",

@@ -436,10 +436,13 @@ impl Pane {
                     };
                     Tab::new(TabContent::Listing { id, snapshot })
                 }
-                SavedTab::Temporary { entries } => Tab::new(TabContent::Listing {
-                    id,
-                    snapshot: crate::virtual_panel::Listing::restored_collection(entries),
-                }),
+                SavedTab::Temporary { entries } => {
+                    let Ok(snapshot) = crate::virtual_panel::Listing::restored_collection(entries)
+                    else {
+                        continue;
+                    };
+                    Tab::new(TabContent::Listing { id, snapshot })
+                }
                 SavedTab::Directory {
                     path,
                     columns,
