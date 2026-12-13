@@ -51,7 +51,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.26.0"
+version = "2.26.1"
 
 [workspace.dependencies]
 dotdir-core = { path = "crates/dotdir-core" }
