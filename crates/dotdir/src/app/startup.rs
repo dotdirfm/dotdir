@@ -204,6 +204,7 @@ impl DotDir {
             last_window_activity: std::rc::Rc::new(std::cell::Cell::new(Instant::now())),
             color_theme_name: shared.color_theme_name,
             icon_theme: shared.icon_theme,
+            icon_styles: Default::default(),
             command_owner: None,
             command_line,
             dialog_input,

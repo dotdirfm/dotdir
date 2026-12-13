@@ -202,7 +202,8 @@ impl DotDir {
                     let path = &browser.current().path;
                     let archive_root = matches!(path, Location::Archive { member, .. } if member.as_os_str().is_empty());
                     let label = path.label();
-                    self.file_tab_label(
+                    self.file_tab_at(
+                        browser.current().settings_root.as_deref(),
                         OsStr::new(&label),
                         if archive_root {
                             IconKind::File
@@ -213,7 +214,21 @@ impl DotDir {
                 }
                 TabContent::Document(id) => {
                     let doc = &self.documents[id];
-                    self.file_tab_label(doc.path.file_name().unwrap_or_default(), IconKind::File)
+                    let root = doc.path.local().and_then(|path| {
+                        self.settings
+                            .vscode
+                            .project_layers
+                            .keys()
+                            .chain(self.settings.vscode.workspaces.keys())
+                            .filter(|p| path.starts_with(p))
+                            .max_by_key(|p| p.as_os_str().len())
+                            .map(|p| p.as_path())
+                    });
+                    self.file_tab_at(
+                        root,
+                        doc.path.file_name().unwrap_or_default(),
+                        IconKind::File,
+                    )
                 }
                 TabContent::Hex { path, .. }
                 | TabContent::Image { path, .. }

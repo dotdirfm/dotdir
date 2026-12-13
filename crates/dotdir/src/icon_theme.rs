@@ -1,7 +1,10 @@
 //! Declarative VS Code file-icon themes. No extension code is executed.
 #[path = "icon_font.rs"]
 mod icon_font;
+mod preferences;
 use anyhow::{Context, Result, bail};
+pub(crate) use preferences::Cache;
+use preferences::{Customization, Paint};
 use serde::Deserialize;
 use std::sync::Arc;
 use std::{
@@ -116,6 +119,8 @@ struct Definition {
 #[serde(rename_all = "camelCase")]
 struct ThemeFile {
     #[serde(default)]
+    customization: Customization,
+    #[serde(default)]
     fonts: Vec<icon_font::Font>,
     icon_definitions: HashMap<String, Definition>,
     #[serde(flatten)]
@@ -150,6 +155,7 @@ pub(crate) enum ThemeIcon {
 }
 
 pub struct IconTheme {
+    customization: Customization,
     pub root: PathBuf,
     pub id: String,
     pub name: String,
@@ -162,6 +168,9 @@ pub struct IconTheme {
     icons: HashMap<String, ThemeIcon>,
 }
 impl IconTheme {
+    pub fn preferences(&self) -> Option<&str> {
+        (!self.customization.prefix.is_empty()).then_some(&self.customization.prefix)
+    }
     pub fn choices(extension: &Path, locale: Option<&str>) -> Result<Vec<(String, String)>> {
         let package = Self::package(extension)?;
         let messages = crate::vscode_nls::Locale::detect(locale).manifest(extension);
@@ -269,6 +278,7 @@ impl IconTheme {
                 variants
             });
         Ok(Self {
+            customization: theme.customization,
             root,
             id: contribution.id.clone(),
             name: contribution
@@ -439,7 +449,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn fixture() -> tempfile::TempDir {
+    pub(super) fn fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("dist")).unwrap();
         std::fs::create_dir(dir.path().join("icons")).unwrap();
@@ -840,18 +850,18 @@ impl std::hash::Hash for GlyphKey {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum SvgSource {
-    File(PathBuf, std::time::SystemTime),
+    File(PathBuf, std::time::SystemTime, Paint, Option<PathBuf>),
     Glyph(GlyphKey, u32),
 }
 impl SvgSource {
     fn bytes(&self) -> std::io::Result<Vec<u8>> {
         match self {
-            Self::File(path, _) => {
+            Self::File(path, _,paint,overlay) => {
                 let bytes = std::fs::read(path)?;
-                Ok(match svg_icon_paints(&bytes) {
+                Ok(paint.apply(match svg_icon_paints(&bytes) {
                     Cow::Borrowed(_) => bytes,
                     Cow::Owned(converted) => converted,
-                })
+                },overlay.as_deref()))
             }
             Self::Glyph(GlyphKey(shape), color) => Ok(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100' fill='#{color:08x}'>{shape}</svg>").into_bytes()),
         }
@@ -887,13 +897,23 @@ impl ThemeIcon {
         foreground: gpui_kit::Hsla,
         revision: std::time::SystemTime,
     ) -> gpui_kit::ImageSource {
+        self.painted(logical_size, foreground, revision, Paint::default(), None)
+    }
+    fn painted(
+        &self,
+        logical_size: f32,
+        foreground: gpui_kit::Hsla,
+        revision: std::time::SystemTime,
+        paint: Paint,
+        overlay: Option<PathBuf>,
+    ) -> gpui_kit::ImageSource {
         let source = match self {
             Self::Image(path)
                 if path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("svg")) =>
             {
-                SvgSource::File(path.clone(), revision)
+                SvgSource::File(path.clone(), revision, paint, overlay)
             }
             Self::Image(path) => return path.clone().into(),
             Self::Glyph { shape, color } => SvgSource::Glyph(

@@ -147,6 +147,27 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn configure_icons(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(prefix) = self
+            .icon_theme
+            .as_ref()
+            .and_then(|t| t.preferences())
+            .map(str::to_string)
+        else {
+            return self.pick_appearance(true, w, cx);
+        };
+        self.open_settings(None, w, cx);
+        let pane = &mut self.panes[self.active];
+        if let TabContent::Settings(page) = self
+            .floating
+            .page
+            .as_mut()
+            .unwrap_or(&mut pane.tabs[pane.active].content)
+        {
+            page.search.update(cx, |s, cx| s.set_value(prefix, w, cx));
+            cx.notify();
+        }
+    }
     pub(crate) fn open_auto_fetch_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(None, w, cx);
         let pane = &mut self.panes[self.active];

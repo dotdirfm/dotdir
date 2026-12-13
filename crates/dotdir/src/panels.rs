@@ -238,7 +238,28 @@ impl DotDir {
         } else {
             entry.name.as_str().into()
         };
-        let icon = self.entry_icon(&icon_name, icon_kind, if icons { 56. } else { 16. });
+        let (folders, arrows) = self
+            .icon_theme
+            .as_ref()
+            .filter(|_| entry.directory)
+            .map(|t| {
+                self.icon_styles.borrow_mut().folder_visibility(
+                    t,
+                    &self.settings.vscode,
+                    directory.settings_root.as_deref(),
+                )
+            })
+            .unwrap_or((true, true));
+        let icon = if folders {
+            self.entry_icon_at(
+                directory.settings_root.as_deref(),
+                &icon_name,
+                icon_kind,
+                if icons { 56. } else { 16. },
+            )
+        } else {
+            div().into_any_element()
+        };
         let decorations =
             self.file_decorations
                 .badges(entry.path.local().filter(|_| !entry.parent), p, cx);
@@ -352,7 +373,7 @@ impl DotDir {
                             .text_size(px(11.)),
                     );
             } else if presentation == Presentation::Columns {
-                if entry.directory {
+                if entry.directory && (entry.parent || arrows) {
                     item =
                         item.child(text(if entry.parent { "↑" } else { "›" }).text_color(p.muted));
                 }

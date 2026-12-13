@@ -584,7 +584,25 @@ mod terminal_panel;
 
 impl DotDir {
     fn themed_file_icon(&self, name: &str, kind: IconKind, size: f32) -> Option<ImageSource> {
-        self.icon_theme.as_ref()?.image(
+        self.themed_icon_at(
+            self.directory(self.active)
+                .and_then(|d| d.settings_root.as_deref()),
+            name,
+            kind,
+            size,
+        )
+    }
+    fn themed_icon_at(
+        &self,
+        root: Option<&std::path::Path>,
+        name: &str,
+        kind: IconKind,
+        size: f32,
+    ) -> Option<ImageSource> {
+        self.icon_styles.borrow_mut().image(
+            self.icon_theme.as_ref()?,
+            &self.settings.vscode,
+            root,
             name,
             kind,
             !self.palette.mode.is_dark(),
@@ -594,13 +612,37 @@ impl DotDir {
         )
     }
     fn file_tab_label(&self, name: &OsStr, kind: IconKind) -> (String, TabIcon) {
+        self.file_tab_at(
+            self.directory(self.active)
+                .and_then(|d| d.settings_root.as_deref()),
+            name,
+            kind,
+        )
+    }
+    fn file_tab_at(
+        &self,
+        root: Option<&std::path::Path>,
+        name: &OsStr,
+        kind: IconKind,
+    ) -> (String, TabIcon) {
         let name = name.to_string_lossy();
         let label = crate::display_name::display_name(&name).into_owned();
         let icon = self
-            .themed_file_icon(&name, kind, 16.)
+            .themed_icon_at(root, &name, kind, 16.)
             .map(TabIcon::Themed)
             .unwrap_or(TabIcon::File(kind));
         (label, icon)
+    }
+    pub(crate) fn entry_icon_at(
+        &self,
+        root: Option<&std::path::Path>,
+        name: &str,
+        kind: IconKind,
+        size: f32,
+    ) -> AnyElement {
+        self.themed_icon_at(root, name, kind, size)
+            .map(|src| icon_image(src, size))
+            .unwrap_or_else(|| file_icon(kind, self.palette, size))
     }
     pub(crate) fn entry_icon(&self, name: &str, kind: IconKind, size: f32) -> AnyElement {
         self.themed_file_icon(name, kind, size)
