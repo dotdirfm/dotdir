@@ -457,7 +457,9 @@ fn copy_single_file_platform(
         _dest_handle: *mut std::ffi::c_void,
         data: *const std::ffi::c_void,
     ) -> u32 {
-        let data = &mut *(data as *mut CallbackData);
+        // SAFETY: CopyFileExW passes back the unique pointer to cb_data below.
+        // The synchronous call keeps it alive and exclusively borrowed until return.
+        let data = unsafe { &mut *(data as *mut CallbackData) };
         if data.token.is_cancelled() {
             return 1; // PROGRESS_CANCEL
         }
