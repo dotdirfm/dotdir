@@ -27,7 +27,12 @@ impl DotDir {
             .map(|error| ErrorMessage::from_error("Could Not List Folder", error));
         let reveal = directory.restore_name.is_some() && directory.restore_top.is_none();
         let canonical = canonical_folder.clone();
-        directory.settings_root = settings_root;
+        directory.is_workspace_root = canonical_folder.as_ref().is_some_and(|path| {
+            path.parent().is_none()
+                || Some(path) == settings_root.as_ref()
+                || Some(path) == git_root.as_ref()
+        });
+        directory.settings_root = settings_root.or_else(|| canonical.clone());
         directory.canonical_folder = canonical_folder;
         directory.apply(generation, result);
         let local = directory.path.local().map(PathBuf::from);

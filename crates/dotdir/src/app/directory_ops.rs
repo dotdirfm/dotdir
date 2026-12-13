@@ -41,12 +41,15 @@ impl DotDir {
                     .as_deref()
                     .filter(|_| git_enabled)
                     .and_then(crate::git_client::discover);
-                let settings_root = canonical.as_deref().map(|dir| {
-                    crate::activation::settings_workspace(dir)
-                        .unwrap_or(dir)
-                        .to_owned()
-                });
-                let rules = file_rules::load(&catalog, &prefs, settings_root.as_deref());
+                let settings_root = canonical
+                    .as_deref()
+                    .and_then(crate::activation::settings_workspace)
+                    .map(Path::to_owned);
+                let rules = file_rules::load(
+                    &catalog,
+                    &prefs,
+                    settings_root.as_deref().or(canonical.as_deref()),
+                );
                 let result = read_location_sorted_cancellable(
                     &path,
                     &filesystems,
