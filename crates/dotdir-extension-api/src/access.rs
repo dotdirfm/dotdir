@@ -17,6 +17,7 @@ pub enum Permission {
     Notebooks,
     Debugging,
     Testing,
+    Tasks,
     Terminal,
 }
 pub type Permissions = std::collections::BTreeSet<Permission>;
@@ -36,6 +37,7 @@ impl Permission {
                         | Self::DocumentsWrite
                         | Self::Notebooks
                         | Self::Debugging
+                        | Self::Tasks
                         | Self::Testing
                         | Self::Terminal
                 ),

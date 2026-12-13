@@ -31,6 +31,10 @@ declare const dotdir: {
     /** Requires debugging. */
     session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number; values?:Array<{line:number; text:string; source:string}>}>}): Promise<string | null>
   }
+  tasks: {
+    /** Requires tasks. */
+    pick(tasks: Array<{id:string; label:string; description?:string; detail?:string}>): Promise<string | null>
+  }
   tests: {
     /** Requires testing. */
     publish(controller: {id:string; label?:string; disposed?:boolean; running?:boolean; run?:number; output?:string; profiles?:Array<{id:string; label:string; command:string; tag?:string}>; items?:Array<{id:string; label:string; parent?:string; tags?:string[]; state?:'idle'|'queued'|'running'|'passed'|'failed'|'skipped'|'errored'|'cancelled'; message?:string}>}): Promise<boolean>

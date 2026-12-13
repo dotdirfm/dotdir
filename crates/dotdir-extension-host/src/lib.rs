@@ -513,6 +513,9 @@ globalThis.dotdir = Object.freeze({
   debug: Object.freeze({
     session(session) { return __windowCall({action:'debugSession', session}); },
   }),
+  tasks: Object.freeze({
+    pick(tasks) { return __windowCall({action:'pickTask', tasks}); },
+  }),
   tests: Object.freeze({
     publish(controller) { return __windowCall({action:'publishTests', controller}); },
   }),
@@ -1365,6 +1368,59 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("saved"));
+    }
+    #[test]
+    fn task_picker_requires_trust_and_returns_an_opaque_id() {
+        let (_temp, dir, cache) = fixture(
+            r#"
+          dotdir.registerCommand('demo','Demo',async () => {
+            const id = await dotdir.tasks.pick([{id:'42',label:'Build'}]);
+            return {message:id};
+          });
+        "#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call| tx.send(call).unwrap())),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let result = host.invoke(
+            "demo.test".into(),
+            "demo".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        use dotdir_extension_api::{
+            access::Permission,
+            services::{
+                Request,
+                guest::{Call, Mode, authorize},
+            },
+        };
+        let grants = [Permission::Tasks].into();
+        assert!(authorize(call.request.clone(), Mode::QuickJs, &grants, true, false).is_err());
+        let (_, Call::Host(Request::PickTask { tasks })) =
+            authorize(call.request, Mode::QuickJs, &grants, true, true).unwrap()
+        else {
+            panic!("wrong test message");
+        };
+        assert_eq!(tasks[0]["id"], "42");
+        host.respond(
+            call.extension,
+            serde_json::json!({"id":call.id,"value":"42"}),
+        );
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .message
+                .as_deref(),
+            Some("42")
+        );
     }
     #[test]
     fn test_command_checks_cancellation_through_shared_permission_gate() {

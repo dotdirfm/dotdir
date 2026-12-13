@@ -119,6 +119,16 @@ pub const SERVICES: &[Service] = &[
         "session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number; values?:Array<{line:number; text:string; source:string}>}>}): Promise<string | null>"
     ),
     service!(
+        "tasks",
+        "pickTask",
+        Call::Host(Request::PickTask { .. }),
+        Tasks,
+        Call,
+        OptionalString,
+        "tasks:tasks",
+        "pick(tasks: Array<{id:string; label:string; description?:string; detail?:string}>): Promise<string | null>"
+    ),
+    service!(
         "tests",
         "publishTests",
         Call::Host(Request::PublishTests { .. }),

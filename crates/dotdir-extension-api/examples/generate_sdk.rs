@@ -123,6 +123,7 @@ pub struct Metadata {
                 ),
                 "edits" => ("&[Value]", json!([])),
                 "severity" => ("&str", json!("info")),
+                "tasks" => ("Value", json!([{"id":"build","label":"Build"}])),
                 "controller" => ("Value", json!({"id":"example","label":"Example"})),
                 "session" => (
                     "Value",

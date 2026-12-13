@@ -78,6 +78,9 @@ pub enum Request {
     DebugSession {
         session: Value,
     },
+    PickTask {
+        tasks: Value,
+    },
     PublishTests {
         controller: Value,
     },
