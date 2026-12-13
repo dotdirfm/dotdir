@@ -34,16 +34,46 @@ pub struct ListingRow {
     pub id: String,
     pub cells: Vec<Value>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingAction {
     pub id: String,
     pub label: String,
+    /// Optional file-panel command for the focused row.
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub confirmation: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Request {
+    Refresh {
+        host: u32,
+    },
+    Action {
+        id: String,
+        focused: Option<String>,
+        selected: Vec<String>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reply {
+    Snapshot(VirtualPanel),
+    Preview { name: String, text: String },
+    Reveal(std::path::PathBuf),
+    Refresh,
+}
+pub type Response = Result<Reply, String>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VirtualPanel {
     #[serde(default)]
     pub refresh_interval_ms: Option<u64>,
+    #[serde(default)]
+    pub single_selection: bool,
     #[serde(default)]
     pub description: String,
     pub columns: Vec<ListingColumn>,
@@ -80,6 +110,26 @@ impl VirtualPanel {
         for row in &self.rows {
             let style = &row.presentation;
             let mut actions = HashSet::new();
+            let mut commands = HashSet::new();
+            for a in &style.actions {
+                if let Some(command) = &a.command {
+                    if !matches!(
+                        command.as_str(),
+                        "open" | "view" | "trash" | "delete-permanently"
+                    ) || !commands.insert(command)
+                    {
+                        bail!("Invalid or duplicate row command");
+                    }
+                    if matches!(command.as_str(), "trash" | "delete-permanently")
+                        && a.confirmation.is_none()
+                    {
+                        bail!("Destructive row command requires confirmation");
+                    }
+                }
+                if a.confirmation.as_deref().is_some_and(|s| !valid(s)) {
+                    bail!("Invalid row confirmation");
+                }
+            }
             if style.icon.iter().chain(&style.color).any(|v| !valid(v))
                 || style.actions.len() > 16
                 || style
@@ -104,7 +154,12 @@ impl VirtualPanel {
         }
         ids.clear();
         for a in &self.actions {
-            if !valid(&a.id) || !valid(&a.label) || !ids.insert(&a.id) {
+            if a.command.is_some()
+                || a.confirmation.is_some()
+                || !valid(&a.id)
+                || !valid(&a.label)
+                || !ids.insert(&a.id)
+            {
                 bail!("Invalid or duplicate virtual panel action")
             }
         }
@@ -127,4 +182,16 @@ fn rejects_broken_cell_or_schema() {
     panel.columns[0].hidden = false;
     panel.rows[0].cells[0]["value"] = "3".into();
     assert!(panel.validate().is_err());
+}
+
+#[test]
+fn destructive_bindings_are_unambiguous_and_confirmed() {
+    let mut v:VirtualPanel=serde_json::from_value(serde_json::json!({"columns":[{"label":"Item"}],"rows":[{"id":"a","cells":[1],"actions":[{"id":"del","command":"trash","label":"Delete"}]}]})).unwrap();
+    assert!(v.validate().is_err());
+    v.rows[0].presentation.actions[0].confirmation = Some("Delete?".into());
+    v.validate().unwrap();
+    let mut duplicate = v.rows[0].presentation.actions[0].clone();
+    duplicate.id = "other".into();
+    v.rows[0].presentation.actions.push(duplicate);
+    assert!(v.validate().is_err());
 }

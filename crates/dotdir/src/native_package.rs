@@ -247,7 +247,15 @@ fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
                 crate::app::native_commands::contributions(m)?;
             }
             Panel => {
-                process_layout(m)?;
+                if m["contributes"].get("virtualPanel").is_some() {
+                    ensure!(
+                        m["contributes"].get("processPanel").is_none(),
+                        "Conflicting panel declarations"
+                    );
+                    panel_title(m)?;
+                } else {
+                    process_layout(m)?;
+                }
             }
             SourceControl => {
                 ensure!(
@@ -810,6 +818,7 @@ impl Services {
                 }
             }
             if roles.contains(Capability::Panel)
+                && manifest["contributes"].get("processPanel").is_some()
                 && let Some((other, _)) = result.process_service()
             {
                 diagnostic(format!(
@@ -832,6 +841,10 @@ impl Services {
     }
     pub fn provides(&self, owner: &str, role: Capability) -> bool {
         self.matching(role).any(|(service, _)| service.id == owner)
+    }
+    pub(crate) fn panels(&self) -> impl Iterator<Item = (&Service, &str)> {
+        self.matching(Capability::Panel)
+            .filter_map(|(service, m)| Some((service, panel_title(m).ok()?)))
     }
     pub fn process_service(&self) -> Option<(Service, ProcessLayout)> {
         self.matching(Capability::Panel)
@@ -1463,4 +1476,42 @@ fn shared_registration_scopes_services_and_reports_conflicts() {
     assert!(!next.provides("demo.a", Capability::Viewer));
     assert_eq!(next.remotes["fixture"].1.id, "demo.b");
     assert_eq!(active.remotes["fixture"].1.id, "demo.a");
+}
+
+fn panel_title(m: &serde_json::Value) -> Result<&str> {
+    let title = m["contributes"]["virtualPanel"]["title"]
+        .as_str()
+        .context("Missing virtual panel title")?;
+    ensure!(
+        !title.trim().is_empty() && title.len() <= 128 && !title.chars().any(char::is_control),
+        "Invalid virtual panel title"
+    );
+    Ok(title)
+}
+
+#[test]
+fn independent_panels_require_valid_enabled_declarations() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut packages = crate::extension_inventory::Packages::new();
+    for (id, title) in [
+        ("example.jobs", "Jobs"),
+        ("example.queues", "Queues"),
+        ("example.bad", " "),
+    ] {
+        packages.insert(id.to_owned(),(crate::extension_inventory::version_key("1.0.0"),dir.path().join(id),serde_json::json!({
+            "dotdirManifestSha256":"fixture","dotdirNative":{"protocol":1,"capabilities":["panel"]},
+            "contributes":{"virtualPanel":{"title":title}}
+        })));
+    }
+    let off = Services::from_packages(dir.path(), &packages, &[], |_| panic!());
+    assert_eq!(off.panels().count(), 0);
+    let mut errors = vec![];
+    let active = Services::from_packages(
+        dir.path(),
+        &packages,
+        &packages.keys().cloned().collect::<Vec<_>>(),
+        |e| errors.push(e),
+    );
+    assert_eq!(errors.len(), 1);
+    assert_eq!(active.panels().count(), 2);
 }

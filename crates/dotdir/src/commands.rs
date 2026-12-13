@@ -18,6 +18,8 @@ pub struct CommandState {
     pub auto_fetch_setting: bool,
     pub remote_provider: bool,
     pub saved_connections: bool,
+    pub panel_actions: [bool; 4],
+    pub registered_panel: bool,
     pub process_provider: bool,
     pub processes: bool,
     pub process_entry: bool,
@@ -259,6 +261,7 @@ pub struct Command {
     pub context: &'static str,
     pub availability: Availability,
 }
+pub(crate) const ROW_COMMANDS: [&str; 4] = ["open", "view", "trash", "delete-permanently"];
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
         if matches!(self.id, "run-in-terminal" | "source-in-current-shell") {
@@ -275,6 +278,14 @@ impl Command {
         }
         if self.id == "temp-reveal" {
             return state.temp_entry;
+        }
+        if let Some(i) = ROW_COMMANDS.iter().position(|&id| id == self.id)
+            && state.panel_actions[i]
+        {
+            return true;
+        }
+        if state.registered_panel && self.id == "refresh" {
+            return true;
         }
         if state.processes {
             match self.id {

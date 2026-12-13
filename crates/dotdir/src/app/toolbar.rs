@@ -325,6 +325,9 @@ impl DotDir {
         }
         let pane = &self.panes[self.active];
         match pane.tabs.get(pane.active).map(|t| &t.content) {
+            Some(TabContent::Listing { snapshot, .. }) if snapshot.native_owner.is_some() => {
+                "Virtual"
+            }
             Some(TabContent::Listing { snapshot, .. }) if snapshot.processes() => "Processes",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.file_panel() => "FileReferences",
@@ -360,7 +363,7 @@ impl DotDir {
     }
     fn toolbar_title(&self, id: &str, state: &CommandState) -> Option<String> {
         if let Some(c) = COMMANDS.iter().find(|c| c.id == id) {
-            return Some(c.title(state).into());
+            return Some(self.panel_action_title(id).unwrap_or(c.title(state)).into());
         }
         if let Some((_, s, _)) = EXTRA.iter().find(|(k, _, _)| *k == id) {
             return Some((*s).into());
@@ -732,6 +735,7 @@ impl DotDir {
             let Some(main) = item(&id) else { continue };
             let split = match scope {
                 "Temporary" | "FileReferences" => false,
+                "Virtual" => id == "trash" && self.command_available("delete-permanently", w, cx),
                 "Processes" => id == "trash" && !cfg!(windows),
                 _ => true,
             };
@@ -1199,6 +1203,7 @@ mod tests {
             "Video",
             "Temporary",
             "FileReferences",
+            "Virtual",
             "Processes",
             "Source Control",
             "Terminal",

@@ -47,6 +47,9 @@ impl DotDir {
                 return;
             }
         }
+        if self.virtual_command(id, window, cx) {
+            return;
+        }
         if self.process_command(id, window, cx) || self.temp_command(id, window, cx) {
             return;
         }

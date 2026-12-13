@@ -423,6 +423,10 @@ impl Pane {
                         panel: webview_tabs::Panel::pending(owner, title, view_type, state),
                     })))
                 }
+                SavedTab::VirtualPanel { owner, title } => Tab::new(TabContent::Listing {
+                    id,
+                    snapshot: crate::virtual_panel::Listing::pending(owner, title),
+                }),
                 SavedTab::Processes => Tab::new(TabContent::Listing {
                     id,
                     snapshot: crate::virtual_panel::Listing::process_table(),

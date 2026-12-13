@@ -784,6 +784,7 @@ impl Modal {
                     | PromptKind::DeleteArchive(_)
                     | PromptKind::DeleteRemote(_)
                     | PromptKind::CloseTerminal(_)
+                    | PromptKind::PanelAction(_)
                     | PromptKind::Terminate { .. }
                     | PromptKind::OpenExternal { .. }
                     | PromptKind::ForgetCollection(..)

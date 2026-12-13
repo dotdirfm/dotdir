@@ -31,6 +31,10 @@ pub(crate) enum SavedTab {
         view_type: String,
         state: serde_json::Value,
     },
+    VirtualPanel {
+        owner: String,
+        title: String,
+    },
     Processes,
     NamedCollection {
         id: i64,

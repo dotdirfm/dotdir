@@ -223,6 +223,49 @@ marker symlinks. The host checks package approval and signatures before launch.
 Read-only repository discovery and status must work without running workspace
 hooks, filters or commands in Restricted Mode.
 
+### Native virtual panels
+
+A signed native provider can register a file-style panel in F1 and both
+location menus. Its command is `panel:<extension ID>`. Each pane can have
+one such tab per provider. The host saves the extension ID and panel title,
+then asks the enabled provider for fresh rows on restore.
+
+```yaml
+native:
+  protocol: 1
+  capabilities: [panel]
+contributes:
+  virtualPanel:
+    title: Build jobs
+```
+
+Use the [shared panel types](../crates/dotdir-provider-api/src/panel.rs)
+with the standard framed native worker transport. Keep reading requests until
+EOF. DotDir runs a worker per visible tab so a provider can compute changes
+between snapshots. Hiding or closing the tab, disabling the provider, or
+reloading extensions ends the session. A transport failure retires the
+worker. DotDir never automatically repeats a failed action.
+
+* A `refresh` request includes the desktop PID in `host`. Return a
+  `Reply::Snapshot`. An optional `refreshIntervalMs` of 250 to 86400000
+  schedules another refresh after the snapshot arrives.
+* Define 1–32 columns with positive relative widths and at least one visible
+  column. Use `hidden: true` for initially hidden columns. Each row has a
+  stable string ID and one cell per column. Cells accept strings, numbers
+  or an object such as `{"text":"12 MiB","value":12582912}` for numeric sorting.
+  The first cell labels the item in Brief and Large Icons. Details uses the
+  full schema. Set `parentId` to another row ID to enable tree grouping.
+* Set `singleSelection` for focused-item operations. Row actions appear
+  in the context menu. Bind `command` to `open`, `view`, `trash` or
+  `delete-permanently` for the usual file panel shortcuts. Both delete
+  bindings require a nonempty `confirmation` message. DotDir checks the
+  generation, tab, focused ID and action again when the user confirms.
+* An `action` request supplies the action ID, focused ID and selected IDs.
+  Revalidate the target in the worker immediately before changing anything.
+  Return a replacement snapshot, `Reply::Refresh`, a read-only text
+  `Reply::Preview` or `Reply::Reveal` with an absolute local path for the
+  opposite pane. Actions cannot turn display strings into file references.
+
 ### Process and remote services
 
 Enabled, signed native providers declare their services in the manifest. For

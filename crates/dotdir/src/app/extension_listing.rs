@@ -167,6 +167,10 @@ impl DotDir {
         let TabContent::Listing { snapshot, .. } = &self.panes[p].tabs[i].content else {
             return;
         };
+        if snapshot.native_owner.is_some() {
+            self.enqueue_native(id, event);
+            return;
+        }
         let Some(g) = &snapshot.guest else { return };
         self.queue_extension(
             g.extension.clone(),
@@ -260,6 +264,9 @@ impl DotDir {
             else {
                 continue;
             };
+            if snapshot.native_owner.is_some() {
+                continue;
+            }
             let Some(guest) = &mut snapshot.guest else {
                 continue;
             };

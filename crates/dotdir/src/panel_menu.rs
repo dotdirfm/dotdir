@@ -26,6 +26,7 @@ impl PanelMenu {
 }
 
 enum Action {
+    Virtual(String),
     Processes,
     Temporary,
     Location(Location),
@@ -131,6 +132,9 @@ impl DotDir {
     fn panel_menu_items(&self, menu: &PanelMenu) -> Vec<Item> {
         let opposite = self.pane_location(1 - menu.pane);
         let mut items = Self::location_actions(opposite, self.has_process_provider());
+        items.extend(self.registered_panels().map(|(owner, title)| {
+            Item::new(title.to_owned(), Some(Action::Virtual(owner.to_owned())))
+        }));
         for (index, (alias, path)) in self
             .aliases()
             .iter()
@@ -211,6 +215,10 @@ impl DotDir {
             return;
         };
         match action {
+            Action::Virtual(owner) => {
+                self.modal = None;
+                self.open_native_panel(pane, &owner, window, cx);
+            }
             Action::Processes => {
                 self.modal = None;
                 self.open_processes(pane, window, cx);

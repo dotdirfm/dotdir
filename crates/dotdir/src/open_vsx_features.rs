@@ -115,6 +115,7 @@ fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
         "guestCommands"
+        | "virtualPanel"
         | "processPanel"
         | "remoteProtocols"
         | "languageServices"
@@ -242,6 +243,10 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
                     add("Additional mpv formats".into(), list("mpvVideos"));
                 }
             }
+            "virtualPanel" => add(
+                value["title"].as_str().unwrap_or_default().into(),
+                "Virtual panel".into(),
+            ),
             "processPanel" => {
                 for col in value["columns"].as_array().into_iter().flatten() {
                     add(col[0].as_str().unwrap_or_default().into(), "Column".into())
@@ -265,6 +270,7 @@ pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
+            "virtualPanel" => ("Virtual Panels".into(), String::new()),
             "guestCommands" | "processPanel" | "remoteProtocols" | "languageServices"
             | "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
             "themes" => ("Themes".into(), "Color Themes".into()),

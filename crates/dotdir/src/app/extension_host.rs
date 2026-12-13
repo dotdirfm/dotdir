@@ -11,6 +11,7 @@ impl DotDir {
 
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
+        self.native_panels.clear();
         self.native_commands = Default::default();
         self.guest_lifetime = Arc::new(());
         self.test_explorer.clear_guests();
@@ -78,6 +79,7 @@ impl DotDir {
         for error in snapshot.diagnostics.iter().cloned() {
             self.report_extension_error(error);
         }
+        self.native_panels.clear();
         self.native_services = snapshot.services.clone();
         self.remote_protocols = self.native_services.remote_protocols();
         self.processes
