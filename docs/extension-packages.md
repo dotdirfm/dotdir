@@ -455,3 +455,21 @@ Optional description and detail are searchable. Look up the returned ID in
 your original list. Null indicates cancellation, an empty list, another
 active dialog or a workspace change. The desktop never interprets a task
 label as shell input. Running a terminal requires separate permission.
+
+### Interactive sessions
+
+Test controllers can expose a continuous run as a separate profile with a
+unique ID. Keep publishing running snapshots until cancellation, even
+between batches. The optional `coverage` list contains up to 512 file rows
+with `path`, `covered` and `total` statement counts. The explorer displays
+these separately from test output. Stopped debug frames accept a list of
+`variables` strings for the session view, separate from source annotations.
+Keep the combined list within 128 single-line strings of 1,024 bytes each.
+These fields work through the same guest calls in QuickJS, Wasm and Rust.
+
+The VS Code adapter maps continuous profiles to Watch actions. It lists
+non-expensive top-frame variables and asks before launching a debugger's
+literal argument list in an integrated terminal. External terminals and
+shell-interpreted arguments are unsupported. Notebook output views update
+in place when the same renderer handles replacement bytes. Removing the
+cell or switching to an incompatible output closes its view.

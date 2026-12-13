@@ -269,3 +269,7 @@ export {
   windowRequest,
   windowRequests,
 };
+
+// A package can be upgraded independently of the desktop.
+export const interactiveServices = process.env.DOTDIR_INTERACTIVE_SERVICES === "1";
+delete process.env.DOTDIR_INTERACTIVE_SERVICES;

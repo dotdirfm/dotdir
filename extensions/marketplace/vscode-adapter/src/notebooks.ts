@@ -3,6 +3,7 @@ import {
   createRendererMessaging,
   rendererFor,
   renderCell,
+  refreshRenderers,
 } from "./notebook_renderers";
 import type * as vscode from "vscode";
 import { basename } from "node:path";
@@ -216,6 +217,7 @@ class Book {
     this.refresh();
   }
   async publish(show = false) {
+    if (this.editor) refreshRenderers(this.editor);
     const controller = this.controller;
     let remaining = 4096;
     const notebook = {
@@ -547,7 +549,7 @@ export async function notebookAction(e: {
     return;
   }
   const cell = book.cellAt(e.index ?? -1);
-  if (e.action === "render" && book.editor) return renderCell(book.editor, cell.outputs);
+  if (e.action === "render" && book.editor) return renderCell(book.editor, cell);
   if (e.action.startsWith("status:")) {
     const run = cell.commands.get(e.action.slice(7));
     if (!run) throw Error("Stale status command");

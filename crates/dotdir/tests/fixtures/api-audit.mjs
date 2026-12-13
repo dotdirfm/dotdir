@@ -1629,10 +1629,23 @@
       assert.deepEqual(snapshots.at(-1).items.slice(1).map(i=>i.state),['passed','failed','skipped']);
       assert.match(snapshots.at(-1).output,/fixture output/);
       assert.match(snapshots.at(-1).items[2].message,/mismatch/);
+      assert.deepEqual(snapshots.at(-1).coverage,[{path:'/demo',covered:1,total:1}]);
       const slow=receiveWindow({...action,profile:tree.profiles[1].id,run:12});await tick();
       await receiveWindow({...action,type:'cancel',run:11});assert.equal(cancelled,false);
       await receiveWindow({...action,type:'cancel',run:12});await slow;await tick();
       assert.equal(cancelled,true);assert.equal(snapshots.at(-1).items[1].state,'cancelled');
+      let watchToken;
+      const watch=controller.createRunProfile('Watch',1,(request,token)=>{
+        assert.ok(request.continuous);watchToken=token;
+        const run=controller.createTestRun(request);run.passed(a);run.end();
+      },false,undefined,true);
+      await tick();
+      const watchProfile=snapshots.at(-1).profiles.find(p=>p.id.startsWith('watch:'));
+      await receiveWindow({...action,profile:watchProfile.id,run:13});await tick();
+      assert.equal(snapshots.at(-1).running,true);
+      await receiveWindow({...action,type:'cancel',run:13});await tick();
+      assert.ok(watchToken.isCancellationRequested);assert.equal(snapshots.at(-1).running,false);
+      watch.dispose();
       group.children.delete('skip');profile.dispose();await tick();
       assert.equal(snapshots.at(-1).items.length,3);assert.equal(snapshots.at(-1).profiles.length,1);
       controller.dispose();await tick();assert.equal(snapshots.at(-1).disposed,true);
@@ -1689,6 +1702,7 @@
             onDidSendMessage:output.event,
             handleMessage(m){
               requests.push(m);
+              if(m.type==='response')return;
               const body=m.command==='initialize'?{supportsConfigurationDoneRequest:true,supportsFunctionBreakpoints:true,supportsEvaluateForHovers:true}:
                 m.command==='scopes'?{scopes:[{variablesReference:11}]}:
                 m.command==='variables'?{variables:[{name:'value',value:'4'}]}:
@@ -1698,6 +1712,8 @@
               output.fire({type:'response',request_seq:m.seq,success:!fail,body});
               if(m.command==='launch')output.fire({type:'event',event:'initialized'});
               if(m.command==='configurationDone'){
+                output.fire({type:'request',command:'runInTerminal',seq:876,arguments:{argsCanBeInterpretedByShell:true,args:['unsafe']}});
+
                 output.fire({type:'event',event:'stopped',body:{reason:'breakpoint',threadId:1}});
                 output.fire({type:'event',event:'fixture',body:{ok:true}});
               }
@@ -1720,8 +1736,10 @@
       assert.ok(d.activeStackItem instanceof v.DebugStackFrame);
       assert.ok(d.activeStackItem instanceof v.DebugThread);
       assert.equal(d.activeStackItem.frameId,7);
+      assert.equal(requests.find(m=>m.request_seq===876).success,false);
       assert.equal(snapshots.at(-1).frames[0].name,'main');
       assert.deepEqual(snapshots.at(-1).frames[0].values?.map(i=>i.text),['value = 4','current','VALUE = 4','value+1 = 5']);
+      assert.deepEqual(snapshots.at(-1).frames[0].variables,['value = 4']);
       const first=pendingToken;changedValues.fire();await tick();
       assert.ok(first.isCancellationRequested);assert.notEqual(first,pendingToken);
       for(const path of ['InlineValueText','InlineValueVariableLookup','InlineValueEvaluatableExpression','EvaluatableExpression','languages.registerInlineValuesProvider','languages.registerEvaluatableExpressionProvider'])verified.add(path);
@@ -1851,6 +1869,15 @@
       listeners.message({data:web.at(-1).value});
       assert.equal(messages[0].editor,ed);assert.equal(messages[0].message,42);
       assert.equal(await channel.postMessage(0,{}),false);
+      const oldOutputs=book.cellAt(0).outputs;
+      book.cellAt(0).outputs=[new v.NotebookCellOutput([new v.NotebookCellOutputItem(Uint8Array.of(0,23),'image/png')])];
+      await book.publish();await tick();
+      const refresh=web.findLast(e=>e.value?.outputUpdate);
+      await listeners.message({data:refresh.value});
+      assert.equal(target.textContent,'image/png:23');
+      assert.equal(messages.length,1);
+      book.cellAt(0).outputs=oldOutputs;
+      await book.publish();
       assert.equal(v.window.activeNotebookEditor,ed);assert.ok(v.window.visibleNotebookEditors.includes(ed));
       const edit=new v.WorkspaceEdit();
       edit.replace(book.cellAt(0).document.uri,new v.Range(0,0,0,3),'new');

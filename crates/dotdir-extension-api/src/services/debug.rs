@@ -11,6 +11,8 @@ pub struct Frame {
     pub line: Option<u32>,
     #[serde(default)]
     pub values: Vec<InlineValue>,
+    #[serde(default)]
+    pub variables: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +58,14 @@ impl Snapshot {
                     |f| f.name.len() <= 1024 && f.path.as_ref().is_none_or(|s| s.len() <= 4096)
                 ),
             "Debug snapshot too large"
+        );
+        let variables = self.frames.iter().flat_map(|f| &f.variables);
+        ensure!(
+            variables.clone().count() <= 128
+                && variables
+                    .clone()
+                    .all(|s| s.len() <= 1024 && !s.chars().any(char::is_control)),
+            "Invalid debug variables"
         );
         let values = self.frames.iter().flat_map(|f| &f.values);
         ensure!(

@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import { commandLog, runOwned, EventEmitter } from "./events";
-import { windowRequest } from "./extension_commands";
+import { interactiveServices, windowRequest } from "./extension_commands";
 import { CancellationTokenSource } from "./vscode_prompts";
 import { api } from "./vscode_host";
 
@@ -190,6 +190,8 @@ function createTestController(id: string, label: string): vscode.TestController 
   const key = String(++serial);
   const owned = new WeakSet<Item>();
   const profiles = new Map<string, vscode.TestRunProfile>();
+  const coverage = new Map<string, { path: string; covered: number; total: number }>();
+  let watching: vscode.TestRunProfile | undefined;
   const states = new WeakMap<Item, Status>();
   const active = new Map<vscode.TestRun, CancellationTokenSource>();
   const nodes = new Map<string, Item>();
@@ -238,7 +240,13 @@ function createTestController(id: string, label: string): vscode.TestController 
         run,
         output,
         running: !!source || active.size > 0,
-        profiles: [...profiles].map(([id, p]) => ({ id, label: p.label, tag: p.tag?.id })),
+        coverage: interactiveServices ? [...coverage.values()] : undefined,
+        profiles: [...profiles].flatMap(([id, p]) => {
+          const profile = { id, label: p.label, tag: p.tag?.id };
+          return p.supportsContinuousRun
+            ? [profile, { ...profile, id: `watch:${id}`, label: `Watch · ${p.label}` }]
+            : [profile];
+        }),
       };
       const current = source;
       void runOwned(owner, () =>
@@ -316,6 +324,13 @@ function createTestController(id: string, label: string): vscode.TestController 
         },
         onDidChangeDefault: defaults.event,
         dispose() {
+          if (watching === profile) {
+            watching = undefined;
+            source?.cancel();
+            for (const [t, token] of active) if (token === source) t.end();
+            source?.dispose();
+            source = undefined;
+          }
           profiles.delete(key);
           defaults.dispose();
           publish();
@@ -370,7 +385,16 @@ function createTestController(id: string, label: string): vscode.TestController 
           }
         },
         addCoverage(file) {
+          if (!active.has(task)) return;
           const c = file.statementCoverage;
+          const path = file.uri.path;
+          if (
+            path &&
+            path.length <= 1024 &&
+            !/[\r\n\t]/.test(path) &&
+            (coverage.size < 512 || coverage.has(path))
+          )
+            coverage.set(path, { path, covered: c.covered, total: c.total });
           task.appendOutput(`${file.uri.path} ${c.covered}/${c.total} statements\n`);
         },
         end() {
@@ -419,6 +443,7 @@ function createTestController(id: string, label: string): vscode.TestController 
       if (!api.workspace.isTrusted || disposed) return;
       if (event.type === "cancel") {
         if (event.run === run) {
+          watching = undefined;
           source?.cancel();
           for (const [t, token] of active) {
             token.cancel();
@@ -430,28 +455,35 @@ function createTestController(id: string, label: string): vscode.TestController 
         }
         return;
       }
-      const profile = profiles.get(event.profile);
+      const continuous = event.profile.startsWith("watch:");
+      const profile = profiles.get(continuous ? event.profile.slice(6) : event.profile);
+      if (continuous && !profile?.supportsContinuousRun) return;
       const item = event.item ? nodes.get(event.item) : undefined;
       if (!profile || source || active.size || (event.item && !item)) return;
       run = event.run;
+      coverage.clear();
+      watching = continuous ? profile : undefined;
       output = "";
       source = new CancellationTokenSource();
       const current = source;
-      const request = new TestRunRequest(item ? [item] : undefined, undefined, profile);
+      const request = new TestRunRequest(item ? [item] : undefined, undefined, profile, continuous);
       try {
         if (item?.canResolveChildren) await resolve?.(item);
         if (!current.token.isCancellationRequested)
           await profile.runHandler(request, current.token);
       } catch (e) {
         if (source === current) {
+          watching = undefined;
           output = String(e).slice(0, 16000);
           for (const [t, token] of active) if (token === current) t.end();
           if (item) states.set(item, { state: "errored", message: output.slice(0, 2000) });
         }
       } finally {
         if (source === current) {
-          source = undefined;
-          if (![...active.values()].includes(current)) current.dispose();
+          if (!watching) {
+            source = undefined;
+            if (![...active.values()].includes(current)) current.dispose();
+          }
           publish();
         }
       }
