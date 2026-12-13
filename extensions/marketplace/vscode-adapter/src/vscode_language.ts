@@ -500,6 +500,7 @@ export function isCommand(action: vscode.CodeAction | vscode.Command): action is
   return typeof action.command === "string";
 }
 type ActionEntry = {
+  registration: object;
   action:
     | vscode.CodeAction
     | (vscode.Command & { edit?: never; isPreferred?: never; kind?: never; disabled?: never });
@@ -723,6 +724,7 @@ class LanguageSession {
     string,
     {
       id: number;
+      registration: object;
       provider: Required<Pick<vscode.CompletionItemProvider, "resolveCompletionItem">>;
       items: vscode.CompletionItem[];
       resolved: Map<number, Promise<ReturnType<typeof wireCompletionItem>>>;
@@ -1287,6 +1289,18 @@ class LanguageSession {
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
+      // A provider object may be registered for several selectors or reused
+      // after disposal. Pending handles belong to this particular registration.
+      if (kind === "CompletionItem") {
+        for (const [uri, batch] of this.completionLists)
+          if (batch.registration === item) this.completionLists.delete(uri);
+      }
+      if (kind === "CodeActions") {
+        for (const [uri, actions] of this.codeActions) {
+          for (const [id, entry] of actions) if (entry.registration === item) actions.delete(id);
+          if (!actions.size) this.codeActions.delete(uri);
+        }
+      }
       if (editing) this.editingGeneration++;
       if (semantic) this.semanticGeneration++;
       if (kind === "CodeLens") this.invalidateLenses();
@@ -1616,7 +1630,9 @@ class LanguageSession {
     );
     const baseline = workspaceBaseline(this.documents);
     const result: ActionEntry[] = [];
-    for (const { selector, provider, codeActionKinds } of this.providers.get("CodeActions") ?? []) {
+    const registrations = this.providers.get("CodeActions");
+    for (const registration of registrations ?? []) {
+      const { selector, provider, codeActionKinds } = registration;
       if (!documentMatches(selector, document)) continue;
       if (
         only &&
@@ -1631,6 +1647,7 @@ class LanguageSession {
         token,
       );
       if (token.isCancellationRequested || document.version !== version) return [];
+      if (!registrations.has(registration)) continue;
       for (const action of items ?? []) {
         if (only && (!action.kind || !only.contains(action.kind))) continue;
         if (
@@ -1639,10 +1656,10 @@ class LanguageSession {
           (!action.edit && !action.command && !provider.resolveCodeAction)
         )
           continue;
-        result.push({ action, provider, baseline });
+        result.push({ registration, action, provider, baseline });
       }
     }
-    return result;
+    return result.filter((entry) => registrations.has(entry.registration));
   }
 
   async listCodeActions(
@@ -1718,12 +1735,14 @@ class LanguageSession {
     pending: ActionEntry,
     token: vscode.CancellationToken,
   ) {
+    const live = () => this.providers.get("CodeActions")?.has(pending.registration);
+    if (!live()) throw new Error("Code action expired");
     let { action, provider, baseline } = pending;
     if (this.commandRequest) this.commandRequest.baseline = baseline;
     if (!action.edit && !isCommand(action) && provider.resolveCodeAction) {
       action = (await provider.resolveCodeAction(action, token)) ?? action;
     }
-    if (action.disabled || token.isCancellationRequested || document.version !== version)
+    if (!live() || action.disabled || token.isCancellationRequested || document.version !== version)
       throw new Error("Code action expired");
     const command = isCommand(action) ? action : action.command;
     if (!action.edit && !command) throw new Error("The provider returned no edit or command");
@@ -1731,7 +1750,10 @@ class LanguageSession {
       if (!(action.edit instanceof WorkspaceEdit)) throw TypeError("Expected a WorkspaceEdit");
       await this.applyWorkspaceEdit(action.edit, baseline);
     }
-    if (command) await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
+    if (command) {
+      if (!live() || token.isCancellationRequested) throw new Error("Code action expired");
+      await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
+    }
   }
 
   async applyWorkspaceEdit(edit: WorkspaceEdit, baseline = workspaceBaseline(this.documents)) {
@@ -2626,7 +2648,9 @@ class LanguageSession {
       if (link) return link;
     }
     if (kind === "CompletionItem") this.completionLists.delete(params.textDocument.uri);
-    for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
+    const registrations = this.providers.get(kind);
+    for (const registration of registrations ?? []) {
+      const { selector, provider, triggerCharacters } = registration;
       if (!documentMatches(selector, document)) continue;
       let context: { triggerKind: number; triggerCharacter?: string } = {
         triggerKind: (params.context?.triggerKind ?? 1) - 1,
@@ -2639,15 +2663,28 @@ class LanguageSession {
       ) {
         context = { triggerKind: 0 };
       }
+      const version = document.version;
       const result = await provider[action](document, position, token, context);
-      if (result == null) continue;
+      if (
+        token.isCancellationRequested ||
+        version !== document.version ||
+        this.documents.get(params.textDocument.uri) !== document
+      )
+        return;
+      if (result == null || !registrations.has(registration)) continue;
       if (kind !== "CompletionItem") return languageResult(kind, result);
       const items = Array.isArray(result) ? result : result.items;
       const uri = params.textDocument.uri;
       const list = ++this.nextCompletionList;
       const canResolve = typeof provider.resolveCompletionItem === "function";
       if (canResolve)
-        this.completionLists.set(uri, { id: list, provider, items, resolved: new Map() });
+        this.completionLists.set(uri, {
+          id: list,
+          registration,
+          provider,
+          items,
+          resolved: new Map(),
+        });
       return {
         isIncomplete: !!result.isIncomplete,
         items: items.map((item: vscode.CompletionItem, index: number) => ({

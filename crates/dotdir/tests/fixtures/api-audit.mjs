@@ -595,6 +595,69 @@
     } finally {for(const s of subscriptions)s.dispose();windowEvent=saved;}
   }
 
+  if (languageSession) {
+    const session = languageSession, uri = doc.uri.toString(), saved = session.send;
+    const previous = liveEditors, original = windowEvent, regs = [];
+    const position = {line:0, character:0}, range = {start:position, end:position};
+    const params = {textDocument:{uri}, position, range, version:doc.version};
+    const request = (method, extra=params) => session.handle(method, extra);
+    try {
+      session.send = () => {};
+      windowEvent = () => {};
+      session.documents.set(uri, doc);
+      liveEditors = {visible:[{document:doc,selection:{active:new v.Position(0,0)},setDecorations(){}}]};
+      let resolved = 0;
+      const provider = {
+        provideCompletionItems(d) { assert.equal(d, doc); return [new v.CompletionItem('example')]; },
+        resolveCompletionItem(item) { resolved++; item.detail = 'detail'; return item; },
+      };
+      const registration = v.languages.registerCompletionItemProvider(doc.languageId, provider);
+      regs.push(registration);
+      const list = await request('textDocument/completion');
+      assert.equal(list.items[0].label,'example');
+      assert.equal((await request('completionItem/resolve',list.items[0])).detail,'detail');
+      const pending = await request('textDocument/completion');
+      registration.dispose();
+      regs.push(v.languages.registerCompletionItemProvider(doc.languageId, provider));
+      assert.equal(await request('completionItem/resolve',pending.items[0]),null);
+      assert.equal(resolved,1);
+      regs.pop().dispose();
+      let finish;
+      const slow = v.languages.registerCompletionItemProvider(doc.languageId,{
+        provideCompletionItems() { return new Promise(resolve=>{finish=resolve}); }
+      });
+      regs.push(slow);
+      const delayed = request('textDocument/completion');
+      await new Promise(resolve=>setImmediate(resolve));
+      slow.dispose();
+      finish([new v.CompletionItem('stale')]);
+      assert.equal(await delayed, undefined);
+      const actions = v.languages.registerCodeActionsProvider(doc.languageId, {
+        provideCodeActions:()=>[{title:'Fix', command:{command:'fixture.invalid',title:'Fix'}}],
+      });
+      regs.push(actions);
+      const [action] = await request('textDocument/codeAction');
+      assert.equal(action.title,'Fix');
+      actions.dispose();
+      await assert.rejects(session.performCodeAction(action.data,{}),/expired/);
+      const links = v.languages.registerDocumentLinkProvider(doc.languageId, {
+        provideDocumentLinks:()=>[new v.DocumentLink(new v.Range(0,0,0,1),v.Uri.file('/linked'))],
+      });
+      regs.push(links);
+      await new Promise(resolve=>setTimeout(resolve,200));
+      const [link]=await request('textDocument/definition');
+      assert.equal(link.targetUri,v.Uri.file('/linked').toString());
+      links.dispose();
+      assert.equal(await request('textDocument/definition'),undefined);
+      for(const name of ['CompletionItem','CodeActions','DocumentLink'])verified.add('languages.register'+name+'Provider');
+    } finally {
+      for (const reg of regs) reg.dispose();
+      liveEditors = previous;
+      session.documents.delete(uri);
+      session.send = saved;
+      windowEvent = original;
+    }
+  }
   if (!languageSession) {
     const original=windowEvent,previous=liveEditors,events=[],regs=[];
     const uri=doc.uri.toString(),revision='42:1',textDocument={uri};
