@@ -116,7 +116,7 @@ NotebookRange	unverified	unverified
 OverviewRulerLane	working (probe)	working (probe)
 ParameterInformation	unverified	unverified
 Position	working (probe)	working (probe)
-ProcessExecution	unverified	unverified
+ProcessExecution	working (probe)	working (probe)
 ProgressLocation	working (probe)	working (probe)
 QuickInputButtonLocation	working (probe)	working (probe)
 QuickInputButtons	unverified	unverified
@@ -130,7 +130,7 @@ SemanticTokensBuilder	working (probe)	working (probe)
 SemanticTokensEdit	working (probe)	working (probe)
 SemanticTokensEdits	working (probe)	working (probe)
 SemanticTokensLegend	working (probe)	working (probe)
-ShellExecution	unverified	unverified
+ShellExecution	working (probe)	working (probe)
 ShellQuoting	working (probe)	working (probe)
 SignatureHelp	working (probe)	working (probe)
 SignatureHelpTriggerKind	working (probe)	working (probe)
@@ -151,7 +151,7 @@ TabInputTerminal	working (probe)	working (probe)
 TabInputText	unverified	unverified
 TabInputTextDiff	unverified	unverified
 TabInputWebview	unverified	unverified
-Task	unverified	unverified
+Task	working (probe)	working (probe)
 TaskGroup	working (probe)	working (probe)
 TaskPanelKind	working (probe)	working (probe)
 TaskRevealKind	working (probe)	working (probe)
@@ -306,34 +306,34 @@ notebooks.registerNotebookCellStatusBarItemProvider	working (probe)	working (pro
 scm	unverified	unverified
 scm.createSourceControl	unverified	unverified
 scm.inputBox	unverified	unverified
-tasks	unverified	unverified
-tasks.executeTask	unverified	unverified
-tasks.fetchTasks	unverified	unverified
-tasks.onDidEndTask	unverified	unverified
-tasks.onDidEndTaskProcess	unverified	unverified
-tasks.onDidStartTask	unverified	unverified
-tasks.onDidStartTaskProcess	unverified	unverified
+tasks	working (probe)	working (probe)
+tasks.executeTask	working (probe)	working (probe)
+tasks.fetchTasks	working (probe)	working (probe)
+tasks.onDidEndTask	working (probe)	working (probe)
+tasks.onDidEndTaskProcess	working (probe)	working (probe)
+tasks.onDidStartTask	working (probe)	working (probe)
+tasks.onDidStartTaskProcess	working (probe)	working (probe)
 tasks.registerTaskProvider	working (probe)	working (probe)
-tasks.taskExecutions	unverified	unverified
+tasks.taskExecutions	working (probe)	working (probe)
 tests	working (probe)	working (probe)
 tests.createTestController	working (probe)	working (probe)
 version	working (probe)	working (probe)
 window	unverified	unverified
 window.activeColorTheme	working (probe)	working (probe)
 window.activeNotebookEditor	working (probe)	working (probe)
-window.activeTerminal	unverified	unverified
+window.activeTerminal	working (probe)	working (probe)
 window.activeTextEditor	unverified	unverified
 window.createInputBox	unverified	unverified
 window.createOutputChannel	unverified	unverified
 window.createQuickPick	working (probe)	working (probe)
 window.createStatusBarItem	unverified	unverified
-window.createTerminal	unverified	unverified
+window.createTerminal	working (probe)	working (probe)
 window.createTextEditorDecorationType	unverified	unverified
 window.createTreeView	unverified	unverified
 window.createWebviewPanel	working (probe)	working (probe)
 window.onDidChangeActiveColorTheme	working (probe)	working (probe)
 window.onDidChangeActiveNotebookEditor	unverified	unverified
-window.onDidChangeActiveTerminal	unverified	unverified
+window.onDidChangeActiveTerminal	working (probe)	working (probe)
 window.onDidChangeActiveTextEditor	unverified	unverified
 window.onDidChangeNotebookEditorSelection	unverified	unverified
 window.onDidChangeNotebookEditorVisibleRanges	unverified	unverified
@@ -346,9 +346,9 @@ window.onDidChangeTextEditorVisibleRanges	unverified	unverified
 window.onDidChangeVisibleNotebookEditors	unverified	unverified
 window.onDidChangeVisibleTextEditors	unverified	unverified
 window.onDidChangeWindowState	working (probe)	working (probe)
-window.onDidCloseTerminal	unverified	unverified
+window.onDidCloseTerminal	working (probe)	working (probe)
 window.onDidEndTerminalShellExecution	working (probe)	working (probe)
-window.onDidOpenTerminal	unverified	unverified
+window.onDidOpenTerminal	working (probe)	working (probe)
 window.onDidStartTerminalShellExecution	working (probe)	working (probe)
 window.registerCustomEditorProvider	unverified	unverified
 window.registerFileDecorationProvider	working (probe)	working (probe)
@@ -370,8 +370,8 @@ window.showTextDocument	unverified	unverified
 window.showWarningMessage	unverified	unverified
 window.showWorkspaceFolderPick	unverified	unverified
 window.state	working (probe)	working (probe)
-window.tabGroups	unverified	unverified
-window.terminals	unverified	unverified
+window.tabGroups	working (probe)	working (probe)
+window.terminals	working (probe)	working (probe)
 window.visibleNotebookEditors	working (probe)	working (probe)
 window.visibleTextEditors	unverified	unverified
 window.withProgress	unverified	unverified

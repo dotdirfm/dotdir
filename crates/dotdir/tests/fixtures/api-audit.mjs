@@ -1392,9 +1392,67 @@
     verified.add(scope + '.registerTaskProvider');
   }
   {
+    const saved=windowEvent, sent=[], lifecycle=[], subs=[];
+    windowEvent=e=>sent.push(e);
+    const settings=languageSession?.request ?? commandConfiguration;
+    const trust=settings.isTrusted;
+    settings.isTrusted=true;
+    try {
+      const tasks=v.tasks;
+      const task=new v.Task({type:'audit'},v.TaskScope.Workspace,'build','audit',
+        new v.ProcessExecution('audit-tool',['two words'],{env:{VALUE:'ok'}}),'matcher');
+      const provider=tasks.registerTaskProvider('audit',{provideTasks:()=>[task]});
+      subs.push(provider,tasks.onDidStartTask(e=>lifecycle.push(['start',e.execution])),
+        tasks.onDidStartTaskProcess(e=>lifecycle.push(['process',e.processId])),
+        tasks.onDidEndTaskProcess(e=>lifecycle.push(['exit',e.exitCode])),
+        tasks.onDidEndTask(e=>lifecycle.push(['end',e.execution])));
+      const [found]=await tasks.fetchTasks({type:'audit'});
+      assert.equal(found,task);
+      assert.deepEqual(found.problemMatchers,['matcher']);
+      const execution=await tasks.executeTask(found);
+      assert.deepEqual(tasks.taskExecutions,[execution]);
+      const {request,shell,args,env}=sent.find(e=>e.action==='create').data;
+      assert.equal(shell,'audit-tool');
+      assert.deepEqual(args,['two words']);
+      assert.deepEqual(env,{VALUE:'ok'});
+      updateTerminals({items:[],ended:[{request,id:876,pid:654,code:4}]});
+      assert.deepEqual(lifecycle,[['start',execution],['process',654],['exit',4],['end',execution]]);
+      assert.equal(tasks.taskExecutions.length,0);
+      provider.dispose();
+      await assert.rejects(tasks.executeTask(found),/disposed/);
+      const shellTask=new v.Task({type:'probe'},'shell','fixture',new v.ShellExecution('echo test'));
+      const shellRun=await tasks.executeTask(shellTask);
+      const create=sent.filter(e=>e.action==='create').at(-1).data;
+      assert.equal(create.args.at(-1),'echo test');
+      updateTerminals({items:[],failed:create.request});
+      assert.deepEqual(lifecycle.slice(4),[['start',shellRun],['end',shellRun]]);
+      let finish,closed=0;
+      const slow=new v.Task({type:'slow'},'slow','fixture',new v.CustomExecution(
+        () => new Promise(resolve=>{finish=resolve})));
+      const registration=tasks.registerTaskProvider('slow',{provideTasks:()=>[slow]});
+      subs.push(registration);
+      const [pending]=await tasks.fetchTasks({type:'slow'});
+      const running=tasks.executeTask(pending);
+      registration.dispose();
+      finish({open(){},close(){closed++}});
+      await assert.rejects(running,/disposed/);
+      assert.equal(closed,1);
+      settings.isTrusted=false;
+      await assert.rejects(tasks.executeTask(shellTask),/trusted/);
+      assert.equal(sent.filter(e=>e.action==='create').length,2);
+      assert.deepEqual(tasks.taskExecutions,[]);
+      for(const path of ['Task','ProcessExecution','ShellExecution','tasks','tasks.fetchTasks','tasks.executeTask',
+            'tasks.taskExecutions','tasks.onDidStartTask','tasks.onDidEndTask','tasks.onDidStartTaskProcess',
+            'tasks.onDidEndTaskProcess'])verified.add(path);
+    } finally {for(const sub of subs)sub.dispose();settings.isTrusted=trust;windowEvent=saved;}
+  }
+  {
     const saved = windowEvent, events = [];
     windowEvent = event => events.push(event);
     try {
+      const opened=[], closed=[], active=[];
+      const listeners=[v.window.onDidOpenTerminal(t=>opened.push(t)),v.window.onDidCloseTerminal(t=>closed.push(t)),
+        v.window.onDidChangeActiveTerminal(t=>active.push(t))];
       assert.equal(v.TerminalLocation.Panel, 1);
       assert.equal(v.TerminalLocation.Editor, 2);
       const panel = v.window.createTerminal({name:'panel',location:v.TerminalLocation.Panel});
@@ -1429,8 +1487,13 @@
       assert.throws(()=>v.window.createTerminal({location:{parentTerminal:editor}}));
       updateTerminals({items:[]});
       assert.equal(v.window.terminals.length,0);
-      verified.add('TerminalLocation');
-      verified.add('TabInputTerminal');
+      for(const listener of listeners)listener.dispose();
+      assert.deepEqual(opened,[panel,editor,split]);
+      assert.deepEqual(closed,[editor,panel,split]);
+      assert.deepEqual(active,[panel,editor,panel,undefined]);
+      for(const name of ['TerminalLocation','TabInputTerminal','window.createTerminal',
+        'window.activeTerminal','window.terminals','window.tabGroups','window.onDidOpenTerminal',
+        'window.onDidCloseTerminal','window.onDidChangeActiveTerminal'])verified.add(name);
     } finally { windowEvent=saved; }
   }
   {
