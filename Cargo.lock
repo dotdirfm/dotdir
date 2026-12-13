@@ -3099,6 +3099,7 @@ version = "2.24.0"
 dependencies = [
  "anyhow",
  "dotdir-extension-api",
+ "dotdir-provider-api",
  "globset",
  "rquickjs",
  "serde",

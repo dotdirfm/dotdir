@@ -1,4 +1,5 @@
 //! Interactive listings keep identity separate from display text and sort order.
+use crate::model::{Motion, PanelLayout, Presentation};
 use crate::{
     app::{DotDir, TabContent},
     archive::Location,
@@ -85,6 +86,8 @@ pub(crate) struct Provider {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Layout {
     #[serde(default)]
+    mode: Option<Presentation>,
+    #[serde(default)]
     tree: bool,
     widths: Vec<f32>,
     hidden: HashSet<usize>,
@@ -106,6 +109,8 @@ impl Render for Resize {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
+    pub mode: Presentation,
+    grid: std::cell::Cell<Option<PanelLayout>>,
     pub tree: bool,
     pub parents: std::collections::HashMap<dotdir_provider_api::processes::Identity, u32>,
     pub depths: Vec<usize>,
@@ -126,6 +131,7 @@ pub(crate) struct Listing {
 pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
 pub(crate) struct Guest {
+    parents: std::collections::HashMap<String, String>,
     styles: std::collections::HashMap<String, RowPresentation>,
     pub next_refresh: Option<std::time::Instant>,
     pub files: std::collections::HashMap<String, (String, Location, bool)>,
@@ -163,8 +169,19 @@ impl Listing {
         v: dotdir_extension_host::VirtualPanel,
         available: &FileRefs,
     ) -> anyhow::Result<Self> {
+        v.validate()?;
+        let mut parents = std::collections::HashMap::new();
+        let hidden = v
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.hidden.then_some(i))
+            .collect();
         let mut files = std::collections::HashMap::new();
         for row in &v.rows {
+            if let Some(parent) = &row.parent_id {
+                parents.insert(row.id.clone(), parent.clone());
+            }
             if let Some(token) = &row.file_ref {
                 let (path, folder) = available
                     .get(token)
@@ -175,12 +192,17 @@ impl Listing {
         let mut styles = std::collections::HashMap::new();
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
+            mode: Presentation::Details,
+            grid: Default::default(),
             tree: false,
             parents: Default::default(),
             depths: vec![],
             collection_id: None,
             filter: Default::default(),
-            layout: Default::default(),
+            layout: Columns {
+                hidden,
+                ..Default::default()
+            },
             provider: None,
             title,
             columns: v
@@ -209,13 +231,17 @@ impl Listing {
                                     text: n.to_string(),
                                     number: Some(n),
                                 },
-                                _ => unreachable!("validated guest cell"),
+                                v => Cell {
+                                    text: v["text"].as_str().unwrap().to_owned(),
+                                    number: v["value"].as_number().cloned(),
+                                },
                             })
                             .collect(),
                     }
                 })
                 .collect(),
             guest: Some(Guest {
+                parents,
                 styles,
                 next_refresh: v
                     .refresh_interval_ms
@@ -234,7 +260,7 @@ impl Listing {
     }
     pub fn update_guest(&mut self, next: Self) {
         if self.columns != next.columns {
-            self.layout = Columns::default();
+            self.layout = next.layout;
             self.sort = None
         }
         self.columns = next.columns;
@@ -278,6 +304,8 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
+            mode: Presentation::Details,
+            grid: Default::default(),
             tree: false,
             parents: Default::default(),
             depths: vec![],
@@ -384,7 +412,43 @@ impl Listing {
             });
         }
         self.depths.clear();
-        if self.tree && self.processes() {
+        if self.tree
+            && let Some(guest) = &self.guest
+        {
+            let ids: std::collections::HashMap<_, _> = self
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| match &r.key {
+                    Key::Guest(k) => Some((k, i)),
+                    _ => None,
+                })
+                .collect();
+            let mut children = vec![Vec::new(); self.rows.len()];
+            let mut roots = Vec::new();
+            for (i, r) in self.rows.iter().enumerate() {
+                if let Key::Guest(k) = &r.key
+                    && let Some(&j) = guest.parents.get(k).and_then(|p| ids.get(p))
+                    && i != j
+                {
+                    children[j].push(i);
+                } else {
+                    roots.push(i);
+                }
+            }
+            // Sorted siblings, orphan roots and a bounded, iterative walk even for cycles.
+            let mut rows: Vec<_> = self.rows.drain(..).map(Some).collect();
+            let mut stack = Vec::new();
+            for root in roots.into_iter().chain(0..rows.len()) {
+                stack.push((root, 0));
+                while let Some((i, depth)) = stack.pop() {
+                    let Some(row) = rows[i].take() else { continue };
+                    stack.extend(children[i].iter().rev().map(|&j| (j, depth + 1)));
+                    self.rows.push(row);
+                    self.depths.push(depth);
+                }
+            }
+        } else if self.tree && self.processes() {
             self.order_process_tree()
         }
         self.cursor = self
@@ -401,6 +465,13 @@ impl Listing {
             self.columns.iter().map(|c| &c.0).collect::<Vec<_>>(),
         ))
         .unwrap()
+    }
+    pub(crate) fn sort_options(&self) -> Vec<(String, bool)> {
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.0.clone(), self.sort.is_some_and(|(j, _)| i == j)))
+            .collect()
     }
     fn width(&self, i: usize) -> f32 {
         self.layout
@@ -429,6 +500,7 @@ impl Listing {
     }
     fn snapshot_layout(&self) -> Layout {
         Layout {
+            mode: Some(self.mode),
             tree: self.tree,
             widths: (0..self.columns.len()).map(|i| self.width(i)).collect(),
             hidden: self.layout.hidden.clone(),
@@ -445,6 +517,10 @@ impl Listing {
         {
             return;
         }
+        self.mode = l
+            .mode
+            .filter(|m| *m != Presentation::Columns)
+            .unwrap_or(Presentation::Details);
         self.tree = l.tree;
         self.layout.widths = l.widths;
         self.layout.hidden = l.hidden;
@@ -494,8 +570,12 @@ impl Listing {
     }
     fn reveal(&self) {
         if !self.rows.is_empty() {
-            self.scroll
-                .scroll_to_item(self.cursor, ScrollStrategy::Nearest)
+            self.scroll.scroll_to_item(
+                self.grid
+                    .get()
+                    .map_or(self.cursor, |g| g.line_of(self.cursor)),
+                ScrollStrategy::Nearest,
+            )
         }
     }
     pub(crate) fn find_prefix(&mut self, query: &str) {
@@ -510,25 +590,34 @@ impl Listing {
     pub(crate) fn move_cursor(&mut self, id: &str) -> bool {
         let key = id.strip_prefix("mark-").unwrap_or(id);
         let last = self.rows.len().saturating_sub(1);
-        let next = match key {
-            "up" => self.cursor.saturating_sub(1),
-            "down" => (self.cursor + 1).min(last),
-            "first" => 0,
-            "last" => last,
-            "page-up" => self.cursor.saturating_sub(10),
-            "page-down" => (self.cursor + 10).min(last),
-            "mark" | "next" => {
-                self.select(self.cursor, true, false);
-                if id == "mark-next" {
-                    self.select((self.cursor + 1).min(last), false, false)
+        let next = match crate::commands::panel::PanelCommand::parse(key) {
+            Some(crate::commands::panel::PanelCommand::Move(motion)) => match motion {
+                Motion::First => 0,
+                Motion::Last => last,
+                m => self
+                    .cursor
+                    .saturating_add_signed(
+                        self.grid
+                            .get()
+                            .unwrap_or_else(|| PanelLayout::new(self.mode, 1., 260.))
+                            .delta(m),
+                    )
+                    .min(last),
+            },
+            _ => match key {
+                "mark" | "next" => {
+                    self.select(self.cursor, true, false);
+                    if id == "mark-next" {
+                        self.select((self.cursor + 1).min(last), false, false)
+                    }
+                    return true;
                 }
-                return true;
-            }
-            "select-all" if !self.processes() => {
-                self.marked = self.rows.iter().map(|r| r.key.clone()).collect();
-                return true;
-            }
-            _ => return false,
+                "select-all" if !self.processes() => {
+                    self.marked = self.rows.iter().map(|r| r.key.clone()).collect();
+                    return true;
+                }
+                _ => return false,
+            },
         };
         self.select(next, false, key != id);
         true
@@ -571,6 +660,31 @@ impl DotDir {
                     cx.notify()
                 }
             }
+        }
+    }
+    pub(crate) fn listing(&self, pane: usize) -> Option<&Listing> {
+        let panel = &self.panes[pane];
+        match &panel.tabs.get(panel.active)?.content {
+            TabContent::Listing { snapshot, .. } => Some(snapshot),
+            _ => None,
+        }
+    }
+    pub(crate) fn set_listing_view(&mut self, pane: usize, mode: Presentation) {
+        if let Some(list) = self.listing_mut(pane)
+            && mode != Presentation::Columns
+        {
+            list.mode = mode;
+            list.grid.set(None);
+            list.layout.editing = false;
+            self.save_listing_layout(pane);
+        }
+    }
+    pub(crate) fn sort_listing(&mut self, pane: usize, index: usize) {
+        if let Some(list) = self.listing_mut(pane)
+            && index < list.columns.len()
+        {
+            list.sort_by(index);
+            self.save_listing_layout(pane)
         }
     }
     fn save_listing_layout(&mut self, pane: usize) {
@@ -632,6 +746,8 @@ impl DotDir {
         let style = list.style(&key);
         let color = style.and_then(|s| row_color(s.color.as_deref()?, p));
         let icon = style.and_then(|s| crate::app::prompt_ui::icon_character(s.icon.as_deref()?));
+        let icons = list.mode == Presentation::Icons;
+        let details = list.mode == Presentation::Details;
         let target = key.clone();
         let element = div()
             .id(("row", index))
@@ -641,35 +757,65 @@ impl DotDir {
             })
             .flex()
             .items_center()
-            .h(px(26.))
+            .h_full()
             .when(list.marked.contains(&key), |s| s.bg(p.marked))
             .when(index == list.cursor, |s| {
                 s.border_1().border_color(p.accent)
             })
             .when_some(color, |s, c| s.text_color(c))
-            .children(list.visible().enumerate().map(|(pos, i)| {
-                let c = &row.cells[i];
-                let label = match list.depths.get(index) {
-                    Some(&depth) if depth > 0 && pos == 0 => format!(
-                        "{}└ {}",
-                        "  ".repeat(depth.saturating_sub(1).min(16)),
-                        c.text
-                    ),
-                    _ => c.text.clone(),
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .w(relative(list.width(i) / total))
-                    .px_2()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .when_some(icon.filter(|_| pos == 0), |s, g| {
-                        s.child(text(g).font_family("codicon"))
+            .when(!details, |s| {
+                let icon = icon.or_else(|| {
+                    crate::app::prompt_ui::icon_character(if row.folder {
+                        "folder"
+                    } else {
+                        "file"
                     })
-                    .child(text(label).min_w_0().truncate())
-            }))
+                });
+                s.gap_1()
+                    .px_2()
+                    .when(icons, |s| s.flex_col().justify_center())
+                    .when_some(icon, |s, g| {
+                        s.child(
+                            text(g)
+                                .font_family("codicon")
+                                .when(icons, |s| s.text_size(px(40.)).line_height(px(48.))),
+                        )
+                    })
+                    .child(
+                        text(row.cells[0].text.clone())
+                            .min_w_0()
+                            .max_w_full()
+                            .truncate(),
+                    )
+            })
+            .children(
+                list.visible()
+                    .filter(|_| details)
+                    .enumerate()
+                    .map(|(pos, i)| {
+                        let c = &row.cells[i];
+                        let label = match list.depths.get(index) {
+                            Some(&depth) if depth > 0 && pos == 0 => format!(
+                                "{}└ {}",
+                                "  ".repeat(depth.saturating_sub(1).min(16)),
+                                c.text
+                            ),
+                            _ => c.text.clone(),
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .w(relative(list.width(i) / total))
+                            .px_2()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .when_some(icon.filter(|_| pos == 0), |s, g| {
+                                s.child(text(g).font_family("codicon"))
+                            })
+                            .child(text(label).min_w_0().truncate())
+                    }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
@@ -784,6 +930,15 @@ impl DotDir {
     ) -> AnyElement {
         let p = self.palette;
         let view = cx.entity();
+        let grid = self.layout_for(pane, window);
+        if list.grid.replace(Some(grid)).is_none_or(|old| {
+            old.rows != grid.rows
+                || old.columns != grid.columns
+                || old.presentation != grid.presentation
+        }) {
+            list.reveal();
+        }
+        let details = list.mode == Presentation::Details;
         let total: f32 = list.visible().map(|i| list.width(i)).sum();
         let mut header = div()
             .id("listing-header")
@@ -932,16 +1087,20 @@ impl DotDir {
                     cx.stop_propagation();
                     return;
                 }
-                let last = list.rows.len().saturating_sub(1);
-                let (i, toggle) = match e.keystroke.key.as_str() {
-                    "up" => (list.cursor.saturating_sub(1), false),
-                    "down" => ((list.cursor + 1).min(last), false),
-                    "home" => (0, false),
-                    "end" => (last, false),
-                    "space" | "insert" => (list.cursor, true),
+                let key = match e.keystroke.key.as_str() {
+                    "home" => "first",
+                    "end" => "last",
+                    "space" | "insert" => "mark",
+                    "pageup" => "page-up",
+                    "pagedown" => "page-down",
+                    k @ ("left" | "right" | "up" | "down") => k,
                     _ => return,
                 };
-                list.select(i, toggle, m.shift);
+                if m.shift && key != "mark" {
+                    list.move_cursor(&format!("mark-{key}"));
+                } else {
+                    list.move_cursor(key);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }))
@@ -952,26 +1111,27 @@ impl DotDir {
                     .gap_2()
                     .flex_wrap()
                     .child(text(list.title.clone()))
-                    .when(list.processes(), |s| {
-                        let label = if list.tree {
-                            "Flat list"
-                        } else {
-                            "Process tree"
-                        };
-                        s.child(self.button(
-                            ("tree", id),
-                            label,
-                            move |this, w, cx| {
-                                this.focus_pane(pane, w, cx);
-                                if let Some(list) = this.listing_mut(pane) {
-                                    list.toggle_tree();
-                                    this.save_listing_layout(pane);
-                                }
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                    })
+                    .when(
+                        details
+                            && (list.processes()
+                                || list.guest.as_ref().is_some_and(|g| !g.parents.is_empty())),
+                        |s| {
+                            let label = if list.tree { "Flat list" } else { "Tree" };
+                            s.child(self.button(
+                                ("tree", id),
+                                label,
+                                move |this, w, cx| {
+                                    this.focus_pane(pane, w, cx);
+                                    if let Some(list) = this.listing_mut(pane) {
+                                        list.toggle_tree();
+                                        this.save_listing_layout(pane);
+                                    }
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                        },
+                    )
                     .when(list.collection_id.is_some(), |s| {
                         s.child(self.button(
                             ("forget", id),
@@ -987,18 +1147,20 @@ impl DotDir {
                         cx,
                     ))
                     .child(div().flex_1())
-                    .child(self.button(
-                        ("columns", id),
-                        "Columns",
-                        move |this, w, cx| {
-                            this.focus_pane(pane, w, cx);
-                            if let Some(l) = this.listing_mut(pane) {
-                                l.layout.editing = !l.layout.editing;
-                            }
-                            cx.notify()
-                        },
-                        cx,
-                    ))
+                    .when(details, |s| {
+                        s.child(self.button(
+                            ("columns", id),
+                            "Columns",
+                            move |this, w, cx| {
+                                this.focus_pane(pane, w, cx);
+                                if let Some(l) = this.listing_mut(pane) {
+                                    l.layout.editing = !l.layout.editing;
+                                }
+                                cx.notify()
+                            },
+                            cx,
+                        ))
+                    })
                     .children(
                         list.guest
                             .iter()
@@ -1114,7 +1276,7 @@ impl DotDir {
                         )),
                 )
             })
-            .child(header)
+            .when(details, |s| s.child(header))
             .child(
                 div()
                     .id("listing-body")
@@ -1140,15 +1302,36 @@ impl DotDir {
                     .child(
                         uniform_list(
                             ("listing-rows", id),
-                            list.rows.len(),
+                            grid.line_count(list.rows.len()),
                             move |range, _, cx| {
                                 view.update(cx, |this, cx| {
                                     let Some(list) = this.listing_mut(pane) else {
                                         return Vec::new();
                                     };
                                     range
-                                        .filter_map(|index| {
-                                            Self::listing_row(pane, id, index, list, p, total, cx)
+                                        .map(|line| {
+                                            div().flex().w_full().h(px(grid.cell_height)).children(
+                                                (0..grid.columns).map(|col| {
+                                                    let index = grid.cell_index(line, col);
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h_full()
+                                                        .when(
+                                                            col + 1 < grid.columns
+                                                                && grid.presentation
+                                                                    == Presentation::Brief,
+                                                            |s| {
+                                                                s.border_r_1().border_color(
+                                                                    p.inactive_outline(),
+                                                                )
+                                                            },
+                                                        )
+                                                        .children(Self::listing_row(
+                                                            pane, id, index, list, p, total, cx,
+                                                        ))
+                                                }),
+                                            )
                                         })
                                         .collect()
                                 })
@@ -1362,5 +1545,93 @@ mod tests {
             list.event(None)["selected"],
             serde_json::json!(["first", "second", "plain"])
         );
+    }
+    #[test]
+    fn file_grid_round_trips_partial_pages_and_virtual_cursor() {
+        use crate::model::{PanelLayout, Presentation};
+        for mode in [
+            Presentation::Brief,
+            Presentation::Icons,
+            Presentation::Details,
+        ] {
+            let grid = PanelLayout::new(mode, 742., 375.);
+            for len in 0..110 {
+                let mut seen = Vec::new();
+                for line in 0..grid.line_count(len) {
+                    for col in 0..grid.columns {
+                        let i = grid.cell_index(line, col);
+                        if i < len {
+                            assert_eq!(grid.line_of(i), line);
+                            seen.push(i);
+                        }
+                    }
+                }
+                seen.sort();
+                assert_eq!(seen, (0..len).collect::<Vec<_>>());
+            }
+            let mut list = Listing::new(
+                &TEST,
+                String::new(),
+                (0..100).map(|i| row(&i.to_string(), i)).collect(),
+            );
+            list.mode = mode;
+            list.grid.set(Some(grid));
+            list.move_cursor("down");
+            assert_eq!(
+                list.cursor,
+                if mode == Presentation::Icons {
+                    grid.columns
+                } else {
+                    1
+                }
+            );
+            list.move_cursor("right");
+            assert_eq!(
+                list.cursor,
+                match mode {
+                    Presentation::Icons => grid.columns + 1,
+                    Presentation::Brief => grid.rows + 1,
+                    _ => 1,
+                }
+            );
+            let mut restored = Listing::new(&TEST, String::new(), vec![]);
+            restored.apply_layout(list.snapshot_layout());
+            assert_eq!(restored.mode, mode);
+        }
+    }
+
+    #[test]
+    fn guest_tree_sorts_by_value_and_keeps_orphans_and_cycles_once() {
+        let make = |parent: &str| {
+            Listing::from_guest(
+                "e".into(),
+                "c".into(),
+                "t".into(),
+                serde_json::from_value(serde_json::json!({
+                    "columns":[{"label":"Name"},{"label":"Count","hidden":true}],
+                    "rows":[{"id":"a","cells":["parent",99],"parentId":parent},
+                        {"id":"b","cells":["ten",{"value":10,"text":"10 kg"}],"parentId":"a"},
+                        {"id":"c","cells":["two",{"value":2,"text":"2 kg"}],"parentId":"a"}]
+                }))
+                .unwrap(),
+                &Default::default(),
+            )
+            .unwrap()
+        };
+        let mut l = make("missing");
+        assert_eq!(l.visible().count(), 1);
+        l.select(1, true, false);
+        l.sort_by(1);
+        l.toggle_tree();
+        assert_eq!(l.depths, [0, 1, 1]);
+        assert_eq!(l.rows[1].cells[1].text, "2 kg");
+        assert_eq!(l.cursor, 2);
+        l.filter_by("ten");
+        assert_eq!(l.depths, [0]);
+        l.filter_by("");
+        l.update_guest(make("b"));
+        assert_eq!(l.rows.len(), 3);
+        assert_eq!(l.event(None)["focused"], "b");
+        assert_eq!(l.visible_marks(), 1);
     }
 }

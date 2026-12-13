@@ -8,6 +8,12 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.listing(pane).is_some() && !self.has_dialog() {
+            self.set_listing_view(pane, presentation);
+            self.focus_pane(pane, window, cx);
+            cx.notify();
+            return;
+        }
         let mut modes = [self.settings.presentation(0), self.settings.presentation(1)];
         if modes[pane] != presentation
             && let Some(directory) = self.directory_mut(pane)
