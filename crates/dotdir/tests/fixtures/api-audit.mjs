@@ -1590,6 +1590,7 @@
       receiveWindow({kind:'documentResponse',id:event.id,value:false});
     };
     const controller=v.tests.createTestController('audit','Fixture tests');
+    const coverageUri=v.Uri.file('/demo');
     const tick=()=>new Promise(resolve=>setImmediate(resolve));
     try{
       const group=controller.createTestItem('suite','Suite');
@@ -1605,7 +1606,7 @@
         failure.stackTrace=[new v.TestMessageStackFrame('test')];
         assert.equal(failure.stackTrace[0].label,'test');
         run.failed(b,failure);run.skipped(c);run.appendOutput('fixture output');
-        const coverage=v.FileCoverage.fromDetails(v.Uri.file('/demo'),[
+        const coverage=v.FileCoverage.fromDetails(coverageUri,[
           new v.StatementCoverage(1,new v.Position(0,0),[new v.BranchCoverage(false)]),
           new v.DeclarationCoverage('demo',1,new v.Position(0,0))]);
         assert.ok(coverage.statementCoverage instanceof v.TestCoverageCount);
@@ -1629,7 +1630,7 @@
       assert.deepEqual(snapshots.at(-1).items.slice(1).map(i=>i.state),['passed','failed','skipped']);
       assert.match(snapshots.at(-1).output,/fixture output/);
       assert.match(snapshots.at(-1).items[2].message,/mismatch/);
-      assert.deepEqual(snapshots.at(-1).coverage,[{path:'/demo',covered:1,total:1}]);
+      assert.deepEqual(snapshots.at(-1).coverage,[{path:coverageUri.path,covered:1,total:1}]);
       const slow=receiveWindow({...action,profile:tree.profiles[1].id,run:12});await tick();
       await receiveWindow({...action,type:'cancel',run:11});assert.equal(cancelled,false);
       await receiveWindow({...action,type:'cancel',run:12});await slow;await tick();
