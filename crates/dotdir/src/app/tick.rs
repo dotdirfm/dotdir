@@ -375,6 +375,7 @@ impl DotDir {
         if before != self.reviews.len() {
             cx.notify()
         }
+        self.poll_native_panels(window, cx);
         self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {
             let pane = &self.panes[self.active];

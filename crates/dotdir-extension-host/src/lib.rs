@@ -2000,6 +2000,8 @@ mod tests {
         .unwrap();
         v.validate().unwrap();
         let action = ListingAction {
+            command: None,
+            confirmation: None,
             id: "toggle".into(),
             label: "Toggle".into(),
         };

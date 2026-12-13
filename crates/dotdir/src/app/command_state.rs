@@ -17,7 +17,24 @@ impl DotDir {
                     && crate::commands::panel::PanelCommand::parse(c.id)
                         .is_none_or(|command| command.in_palette())
             })
-            .map(|c| (c.id.to_string(), c.title(&state).to_string(), "", None))
+            .map(|c| {
+                (
+                    c.id.to_string(),
+                    self.panel_action_title(c.id)
+                        .unwrap_or(c.title(&state))
+                        .to_string(),
+                    "",
+                    None,
+                )
+            })
+            .chain(self.native_services.panels().map(|(s, title)| {
+                (
+                    format!("panel:{}", s.id),
+                    title.to_owned(),
+                    "Extension",
+                    None,
+                )
+            }))
             .chain(
                 self.script_commands()
                     .filter(|(_, cmd)| cmd.in_palette(&values))
@@ -92,6 +109,12 @@ impl DotDir {
             auto_fetch_setting: self.config_catalog.properties.contains_key("git.autofetch"),
             remote_provider: self.has_remote_provider(),
             saved_connections: !self.settings.remote_connections.is_empty(),
+            panel_actions: self.listing(self.active).map_or([false; 4], |l| {
+                crate::commands::ROW_COMMANDS.map(|id| l.row_command(id).is_some())
+            }),
+            registered_panel: self
+                .listing(self.active)
+                .is_some_and(|l| l.native_owner.is_some()),
             process_provider: self.has_process_provider(),
             processes: self.process_list(self.active).is_some(),
             process_entry: self.current_process().is_some(),
@@ -214,6 +237,9 @@ impl DotDir {
     pub fn command_available(&self, id: &str, window: &Window, cx: &App) -> bool {
         if let Some(command) = COMMANDS.iter().find(|command| command.id == id) {
             return command.available(&self.command_state(cx));
+        }
+        if let Some(owner) = id.strip_prefix("panel:") {
+            return self.native_services.panels().any(|(s, _)| s.id == owner);
         }
         if id.starts_with("quickjs:") {
             let values = self.vscode_context(window, cx);

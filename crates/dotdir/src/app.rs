@@ -102,6 +102,7 @@ mod missing_paths;
 mod modal_actions;
 mod named_folders;
 pub(crate) mod native_git;
+pub(crate) mod native_panels;
 mod navigation;
 pub(crate) mod node_ui;
 mod opening;
@@ -357,6 +358,7 @@ pub(crate) enum PromptKind {
     SaveCollection,
     ForgetCollection(i64, String),
     CloseTerminal(u64),
+    PanelAction(native_panels::Target),
     Terminate {
         identity: dotdir_provider_api::processes::Identity,
         force: bool,
@@ -725,6 +727,7 @@ pub(crate) struct DotDir {
     pub pending_watch: HashMap<u64, Instant>,
     pub next_id: u64,
     pending_extensions: std::collections::VecDeque<PendingExtension>,
+    native_panels: native_panels::Sessions,
     processes: processes::State,
     pub last_typeahead: Instant,
     pub typeahead: String,

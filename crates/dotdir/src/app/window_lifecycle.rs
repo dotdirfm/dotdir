@@ -365,6 +365,14 @@ impl DotDir {
     }
 
     pub(super) fn saved_tab(&self, tab: &Tab, cx: &App) -> Option<SavedTab> {
+        if let TabContent::Listing { snapshot, .. } = &tab.content
+            && let Some(owner) = &snapshot.native_owner
+        {
+            return Some(SavedTab::VirtualPanel {
+                owner: owner.clone(),
+                title: snapshot.title.clone(),
+            });
+        }
         if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.processes()) {
             return Some(SavedTab::Processes);
         }

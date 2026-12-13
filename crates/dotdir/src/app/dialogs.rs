@@ -106,6 +106,7 @@ impl DotDir {
         let has_input = !matches!(
             &kind,
             PromptKind::CloseTerminal(_)
+                | PromptKind::PanelAction(_)
                 | PromptKind::Terminate { .. }
                 | PromptKind::RemoveLocal { .. }
                 | PromptKind::DeleteArchive(_)

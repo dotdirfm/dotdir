@@ -109,6 +109,7 @@ impl Render for Resize {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
+    pub native_owner: Option<String>,
     pub mode: Presentation,
     grid: std::cell::Cell<Option<PanelLayout>>,
     pub tree: bool,
@@ -131,6 +132,7 @@ pub(crate) struct Listing {
 pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
 pub(crate) struct Guest {
+    single: bool,
     parents: std::collections::HashMap<String, String>,
     styles: std::collections::HashMap<String, RowPresentation>,
     pub next_refresh: Option<std::time::Instant>,
@@ -141,6 +143,34 @@ pub(crate) struct Guest {
     pub default_action: Option<String>,
 }
 impl Listing {
+    pub(crate) fn pending(owner: String, title: String) -> Self {
+        static WAITING: Provider = Provider {
+            title: "",
+            columns: &[("Name", 1.)],
+            actions: &[],
+        };
+        let mut l = Self::new(&WAITING, "Waiting for provider".into(), vec![]);
+        l.title = title;
+        l.native_owner = Some(owner);
+        l
+    }
+    pub(crate) fn row_actions(&self) -> &[dotdir_extension_host::ListingAction] {
+        self.rows
+            .get(self.cursor)
+            .and_then(|r| self.style(&r.key))
+            .map_or(&[], |s| s.actions.as_slice())
+    }
+    pub(crate) fn row_command(
+        &self,
+        command: &str,
+    ) -> Option<&dotdir_extension_host::ListingAction> {
+        self.row_actions()
+            .iter()
+            .find(|a| a.command.as_deref() == Some(command))
+    }
+    fn single(&self) -> bool {
+        self.processes() || self.guest.as_ref().is_some_and(|g| g.single)
+    }
     pub fn is_provider(&self, p: &Provider) -> bool {
         self.provider.is_some_and(|v| std::ptr::eq(v, p))
     }
@@ -192,6 +222,7 @@ impl Listing {
         let mut styles = std::collections::HashMap::new();
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
+            native_owner: None,
             mode: Presentation::Details,
             grid: Default::default(),
             tree: false,
@@ -241,6 +272,7 @@ impl Listing {
                 })
                 .collect(),
             guest: Some(Guest {
+                single: v.single_selection,
                 parents,
                 styles,
                 next_refresh: v
@@ -259,7 +291,8 @@ impl Listing {
         })
     }
     pub fn update_guest(&mut self, next: Self) {
-        if self.columns != next.columns {
+        if self.columns != next.columns || self.guest.is_none() {
+            self.provider = None;
             self.layout = next.layout;
             self.sort = None
         }
@@ -304,6 +337,7 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
+            native_owner: None,
             mode: Presentation::Details,
             grid: Default::default(),
             tree: false,
@@ -612,7 +646,7 @@ impl Listing {
                     }
                     return true;
                 }
-                "select-all" if !self.processes() => {
+                "select-all" if !self.single() => {
                     self.marked = self.rows.iter().map(|r| r.key.clone()).collect();
                     return true;
                 }
@@ -626,7 +660,7 @@ impl Listing {
         if index >= self.rows.len() {
             return;
         }
-        if self.processes() {
+        if self.single() {
             self.cursor = index;
             self.reveal();
             return;
@@ -836,7 +870,11 @@ impl DotDir {
                     {
                         this.invoke_listing(id, Some(&action), true);
                     } else if e.click_count == 2
-                        && (this.file_listing(pane).is_some() || this.process_list(pane).is_some())
+                        && (this.file_listing(pane).is_some()
+                            || this.process_list(pane).is_some()
+                            || this
+                                .listing(pane)
+                                .is_some_and(|l| l.row_command("open").is_some()))
                     {
                         this.run("open", w, cx);
                     }
@@ -909,7 +947,7 @@ impl DotDir {
                                         .and_then(|l| l.context_event(&key, &action_id))
                                     {
                                         this.focus_pane(pane, w, cx);
-                                        this.invoke_listing_event(id, event, true);
+                                        this.request_row_action(id, event, w, cx);
                                     }
                                 });
                             },
@@ -1111,6 +1149,9 @@ impl DotDir {
                     .gap_2()
                     .flex_wrap()
                     .child(text(list.title.clone()))
+                    .when(list.native_owner.is_some() && list.guest.is_none(), |s| {
+                        s.child(text(list.path.clone()).text_color(p.muted))
+                    })
                     .when(
                         details
                             && (list.processes()
@@ -1285,20 +1326,30 @@ impl DotDir {
                     .flex_1()
                     .min_h_0()
                     .when(self.active == pane, |s| s.track_focus(&self.focus))
-                    .when(list.file_panel() || list.processes(), |s| {
-                        s.key_context(crate::system_open::file_context(
-                            pane,
-                            list.focused_original().is_some()
-                                && list.rows.get(list.cursor).is_some_and(|r| r.folder),
-                            false,
-                            list.focused_original().and_then(|p| p.local()),
-                            window,
-                            cx,
-                        ))
-                    })
-                    .when(!list.file_panel() && !list.processes(), |s| {
-                        s.key_context("ExtensionPane")
-                    })
+                    .when(
+                        list.file_panel()
+                            || list.processes()
+                            || list.native_owner.is_some()
+                            || !list.row_actions().is_empty(),
+                        |s| {
+                            s.key_context(crate::system_open::file_context(
+                                pane,
+                                list.focused_original().is_some()
+                                    && list.rows.get(list.cursor).is_some_and(|r| r.folder),
+                                false,
+                                list.focused_original().and_then(|p| p.local()),
+                                window,
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        !list.file_panel()
+                            && !list.processes()
+                            && list.native_owner.is_none()
+                            && list.row_actions().is_empty(),
+                        |s| s.key_context("ExtensionPane"),
+                    )
                     .child(
                         uniform_list(
                             ("listing-rows", id),

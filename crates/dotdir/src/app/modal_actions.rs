@@ -430,6 +430,7 @@ impl DotDir {
                         self.remove_terminal(i, window, cx)
                     }
                 }
+                PromptKind::PanelAction(target) => self.dispatch_row_action(target)?,
                 PromptKind::Terminate { identity, force } => {
                     self.terminate_process(identity, force)?;
                     self.processes.last = None;
