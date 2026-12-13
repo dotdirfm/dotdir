@@ -64,6 +64,16 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_operations_share_a_lease_across_threads() {
+        let first = file_operation();
+        let second = std::thread::spawn(file_operation).join().unwrap();
+        assert!(Arc::ptr_eq(&first._lease, &second._lease));
+        drop(first);
+        let third = file_operation();
+        assert!(Arc::ptr_eq(&second._lease, &third._lease));
+    }
+
+    #[test]
     fn request_lives_until_last_worker_exits() {
         let (first, rx) = mpsc::channel();
         let second = first.clone();

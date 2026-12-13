@@ -450,6 +450,14 @@ equally. The bar animates when no total is available and turns yellow when
 a file operation needs input. A background failure turns the bar red until
 you return to the window. Cancelling a file operation clears its progress.
 
+After two seconds of file work, DotDir asks macOS, Windows or Linux to
+prevent idle sleep. This covers transfers, deletion, folder size calculation,
+Find and Replace in Files, saves and writes through DotDir’s extension
+filesystem service. Overlapping jobs
+share the request until the last job finishes or stops. The display can still
+turn off. Sleep prevention depends on operating system permissions and does
+not override manual sleep or lid-close policies.
+
 A steady dot marks a running command in its tab. Programs that report
 [OSC 9;4 progress](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences)
 get a progress ring and a percentage in the tab tooltip. DotDir advertises
