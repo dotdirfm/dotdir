@@ -60,14 +60,6 @@ impl From<String> for Cell {
         Self { text, number: None }
     }
 }
-impl Cell {
-    pub fn number(n: u64, text: String) -> Self {
-        Self {
-            text,
-            number: Some(n.into()),
-        }
-    }
-}
 #[derive(Clone)]
 pub(crate) struct Row {
     pub key: Key,
@@ -1477,7 +1469,10 @@ mod tests {
         Row {
             folder: false,
             key: Key::File(Location::Local(path.into())),
-            cells: vec![Cell::number(size, size.to_string())],
+            cells: vec![Cell {
+                text: size.to_string(),
+                number: Some(size.into()),
+            }],
         }
     }
     #[test]
