@@ -72,8 +72,23 @@ class MaterialIcons(unittest.TestCase):
                     self.assertEqual(theme[key], upstream[key], key)
                 self.assertIn("extension/icon.png", z.namelist())
                 self.assertFalse(any(n.endswith((".js", ".mjs", "package.json")) for n in z.namelist()))
+                self.assertIn("extension/NOTICE.txt", z.namelist())
+                self.assertIn("extension/LICENSE-APACHE.txt", z.namelist())
+                properties = manifest["contributes"]["configuration"]["properties"]
+                upstream = json.loads(subprocess.check_output(
+                    ["node", "generate.mjs"], cwd=port["SOURCE"]))
+                self.assertTrue(upstream["settings"].keys() <= properties.keys())
+                targets = {**upstream["packs"], "none": upstream["none"]}
                 for entry in manifest["contributes"]["iconThemes"]:
                     theme = json.loads(z.read("extension/" + entry["path"]))
+                    settings = theme["customization"]
+                    self.assertEqual(set(settings["variants"]),
+                                     set(properties["material-icon-theme.activeIconPack"]["enum"]))
+                    for pack, delta in settings["variants"].items():
+                        for key, entries in delta.items():
+                            effective = {**theme[key], **entries}
+                            self.assertEqual({k:v for k,v in effective.items() if v},
+                                             targets[pack][key], (entry["id"], pack, key))
                     for icon in theme["iconDefinitions"].values():
                         z.getinfo("extension/icons/" + Path(icon["iconPath"]).name)
 

@@ -53,10 +53,10 @@ def stage(folder, update_review=False):
         raise ValueError("Review upstream version and license before generating")
     outputs = json.loads(subprocess.check_output(["node", "generate.mjs"], cwd=SOURCE))
     packs = outputs.pop("packs")
-    manifest = dict(format=1, api_version=1, id="dotdirfm.material-icons",
-                    name="Material Icons for DotDir", version=upstream["packageVersion"],
-                    description="Unofficial Material Icon Theme port with framework icon packs.",
-                    runtime="declarative", contributes={"iconThemes": []})
+    variants = {**packs, "none": outputs.pop("none")}
+    manifest = yaml.safe_load((SOURCE / "extension.yaml").read_bytes())
+    if manifest["version"] != upstream["packageVersion"]:
+        raise ValueError("Update the package version in both extension.yaml and upstream.json")
     folder.mkdir()
     (folder / "themes").mkdir()
     (folder / "icons").mkdir()
@@ -90,7 +90,22 @@ def stage(folder, update_review=False):
                         raise ValueError(f"Unresolved associations in {key}: {missing}")
         raw = encoded(theme)
         mappings[pack] = sha256(raw).hexdigest()
-        (folder / path).write_bytes(raw)
+        # Keep upstream digests independent of DotDir settings. Store only changed keys.
+        overrides = {}
+        for name, target in variants.items():
+            if name == "default":
+                continue
+            delta = {}
+            for key in ("fileExtensions", "fileNames", "folderNames", "folderNamesExpanded", "languageIds"):
+                old, new = theme[key], target[key]
+                delta[key] = {k: new.get(k, "") for k in old.keys() | new.keys()
+                              if old.get(k) != new.get(k)}
+                if any(v and v not in theme["iconDefinitions"] for v in delta[key].values()):
+                    raise ValueError(f"Unknown icon in {name} pack")
+            overrides[name] = delta
+        settings = dict(prefix="material-icon-theme", pack="angular" if pack == "default" else pack,
+                        variants=overrides)
+        (folder / path).write_bytes(encoded(dict(theme, customization=settings)))
     report = encoded(dict(**upstream, integrity=dependency["integrity"], assets=assets,
                           mappings=mappings, **outputs))
     if update_review:
@@ -100,7 +115,7 @@ def stage(folder, update_review=False):
     (folder / "extension.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True))
     (folder / "LICENSE.txt").write_bytes(license_text)
     (folder / "provenance.json").write_bytes(encoded(dict(**upstream, integrity=dependency["integrity"])))
-    for name in ("README.md", "icon.png"):
+    for name in ("README.md", "icon.png", "NOTICE.txt", "LICENSE-APACHE.txt"):
         shutil.copyfile(SOURCE / name, folder / name)
 
 
@@ -110,6 +125,7 @@ if __name__ == "__main__":
     mode.add_argument("--stage", type=Path)
     mode.add_argument("--out", type=Path)
     mode.add_argument("--update-review", action="store_true")
+    parser.add_argument("--registry", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = args.stage or Path(tmp) / "material-icons"
@@ -118,3 +134,6 @@ if __name__ == "__main__":
             assets = [p.relative_to(folder).as_posix() for p in folder.rglob("*")
                       if p.is_file() and p.name != "extension.yaml"]
             print(build(folder, args.out, assets))
+            if args.registry:
+                for target in ("darwin-arm64", "linux-x64", "win32-x64"):
+                    print(build(folder, args.out, assets, target))

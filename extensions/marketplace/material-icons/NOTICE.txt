@@ -1,0 +1,10 @@
+Material Icons for DotDir is an independent port of Material Icon Theme by PKief and Material Extensions.
+https://github.com/material-extensions/vscode-material-icon-theme
+Copyright (c) 2025 Material Extensions. See LICENSE.txt for the MIT license.
+The DotDir package adapts the mappings and settings. The original SVG artwork is bundled unchanged.
+
+Upstream identifies the following icon sources
+Material Symbols by Google, https://fonts.google.com/icons
+Material Design Icons by Pictogrammers and contributors, https://pictogrammers.com/library/mdi/
+See LICENSE-APACHE.txt and https://pictogrammers.com/docs/general/license/
+Brand marks belong to their owners. Their presence identifies files and does not imply endorsement.
