@@ -94,14 +94,33 @@ impl Associations {
         self.language_ids.extend(other.language_ids);
     }
     fn file_icon(&self, name: &str) -> Option<&str> {
-        self.file_names
-            .get(name)
+        self.layered_file_icon(name, None)
+    }
+    // A removed association must fall through to the next matching suffix.
+    fn layered_file_icon<'a>(&'a self, name: &str, layer: Option<&'a Self>) -> Option<&'a str> {
+        let find = |base: &'a HashMap<String, String>,
+                    overrides: Option<&'a HashMap<String, String>>,
+                    key: &str| {
+            overrides
+                .and_then(|m| m.get(key))
+                .or_else(|| base.get(key))
+                .filter(|id| !id.is_empty())
+                .map(String::as_str)
+        };
+        find(&self.file_names, layer.map(|l| &l.file_names), name)
             .or_else(|| {
-                name.match_indices('.')
-                    .find_map(|(i, _)| self.file_extensions.get(&name[i + 1..]))
+                name.match_indices('.').find_map(|(i, _)| {
+                    find(
+                        &self.file_extensions,
+                        layer.map(|l| &l.file_extensions),
+                        &name[i + 1..],
+                    )
+                })
             })
-            .or_else(|| language_id(name).and_then(|id| self.language_ids.get(id)))
-            .map(String::as_str)
+            .or_else(|| {
+                language_id(name)
+                    .and_then(|id| find(&self.language_ids, layer.map(|l| &l.language_ids), id))
+            })
     }
 }
 
@@ -318,6 +337,14 @@ impl IconTheme {
         )
     }
 
+    fn associations(&self, light: bool, high_contrast: bool) -> &Associations {
+        match (&self.high_contrast, high_contrast) {
+            (Some(variants), true) => &variants[usize::from(light)],
+            _ if light => &self.light,
+            _ => &self.dark,
+        }
+    }
+
     /// Maps were loaded once; lookup does no filesystem work. GPUI caches images.
     pub(crate) fn icon(
         &self,
@@ -326,11 +353,7 @@ impl IconTheme {
         light: bool,
         high_contrast: bool,
     ) -> Option<&ThemeIcon> {
-        let associations = match (&self.high_contrast, high_contrast) {
-            (Some(variants), true) => &variants[usize::from(light)],
-            _ if light => &self.light,
-            _ => &self.dark,
-        };
+        let associations = self.associations(light, high_contrast);
         let name = name.to_lowercase();
         let asset = |id: &str| self.icons.get(id);
         if kind == IconKind::File {
