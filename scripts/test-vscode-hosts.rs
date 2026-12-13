@@ -37,7 +37,10 @@ fn production_hosts() {
         );
         for fixture in [
             include_str!("../crates/dotdir/tests/fixtures/editor-events.mjs"),
-            include_str!("../crates/dotdir/tests/fixtures/api-audit.mjs"),
+            &include_str!("../crates/dotdir/tests/fixtures/api-audit.mjs").replace(
+                "// Additional host probes",
+                include_str!("../crates/dotdir/tests/fixtures/audit-services.mjs"),
+            ),
         ] {
             fs::write(&script, format!("{}\n{fixture}", setup(host))).unwrap();
             let status = Command::new("node")

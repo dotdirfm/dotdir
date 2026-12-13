@@ -1,19 +1,19 @@
 API	Command	Language
 BranchCoverage	working (probe)	working (probe)
 Breakpoint	working (probe)	working (probe)
-CallHierarchyIncomingCall	unverified	unverified
+CallHierarchyIncomingCall	working (probe)	working (probe)
 CallHierarchyItem	working (probe)	working (probe)
-CallHierarchyOutgoingCall	unverified	unverified
-CancellationError	unverified	unverified
+CallHierarchyOutgoingCall	working (probe)	working (probe)
+CancellationError	working (probe)	working (probe)
 CancellationTokenSource	working (probe)	working (probe)
-ChatRequestTurn	unverified	unverified
-ChatResponseAnchorPart	unverified	unverified
-ChatResponseCommandButtonPart	unverified	unverified
-ChatResponseFileTreePart	unverified	unverified
-ChatResponseMarkdownPart	unverified	unverified
-ChatResponseProgressPart	unverified	unverified
-ChatResponseReferencePart	unverified	unverified
-ChatResponseTurn	unverified	unverified
+ChatRequestTurn	working (probe)	working (probe)
+ChatResponseAnchorPart	working (probe)	working (probe)
+ChatResponseCommandButtonPart	working (probe)	working (probe)
+ChatResponseFileTreePart	working (probe)	working (probe)
+ChatResponseMarkdownPart	working (probe)	working (probe)
+ChatResponseProgressPart	working (probe)	working (probe)
+ChatResponseReferencePart	working (probe)	working (probe)
+ChatResponseTurn	working (probe)	working (probe)
 ChatResultFeedbackKind	working (probe)	working (probe)
 CodeAction	working (probe)	working (probe)
 CodeActionKind	working (probe)	working (probe)
@@ -35,10 +35,10 @@ ConfigurationTarget	working (probe)	working (probe)
 CustomExecution	working (probe)	working (probe)
 DataTransfer	working (probe)	working (probe)
 DataTransferItem	working (probe)	working (probe)
-DebugAdapterExecutable	unverified	unverified
+DebugAdapterExecutable	working (probe)	working (probe)
 DebugAdapterInlineImplementation	working (probe)	working (probe)
-DebugAdapterNamedPipeServer	unverified	unverified
-DebugAdapterServer	unverified	unverified
+DebugAdapterNamedPipeServer	working (probe)	working (probe)
+DebugAdapterServer	working (probe)	working (probe)
 DebugConfigurationProviderTriggerKind	working (probe)	working (probe)
 DebugConsoleMode	working (probe)	working (probe)
 DebugStackFrame	working (probe)	working (probe)
@@ -89,10 +89,10 @@ LanguageModelChatMessage	working (probe)	working (probe)
 LanguageModelChatMessageRole	working (probe)	working (probe)
 LanguageModelChatToolMode	working (probe)	working (probe)
 LanguageModelDataPart	working (probe)	working (probe)
-LanguageModelError	unverified	unverified
-LanguageModelPromptTsxPart	unverified	unverified
-LanguageModelTextPart	unverified	unverified
-LanguageModelToolCallPart	unverified	unverified
+LanguageModelError	working (probe)	working (probe)
+LanguageModelPromptTsxPart	working (probe)	working (probe)
+LanguageModelTextPart	working (probe)	working (probe)
+LanguageModelToolCallPart	working (probe)	working (probe)
 LanguageModelToolResult	working (probe)	working (probe)
 LanguageModelToolResultPart	working (probe)	working (probe)
 LanguageStatusSeverity	working (probe)	working (probe)
@@ -100,8 +100,8 @@ LinkedEditingRanges	working (probe)	working (probe)
 Location	working (probe)	working (probe)
 LogLevel	working (probe)	working (probe)
 MarkdownString	working (probe)	working (probe)
-McpHttpServerDefinition	unverified	unverified
-McpStdioServerDefinition	unverified	unverified
+McpHttpServerDefinition	working (probe)	working (probe)
+McpStdioServerDefinition	working (probe)	working (probe)
 NotebookCellData	working (probe)	working (probe)
 NotebookCellKind	working (probe)	working (probe)
 NotebookCellOutput	working (probe)	working (probe)
@@ -112,20 +112,20 @@ NotebookControllerAffinity	working (probe)	working (probe)
 NotebookData	working (probe)	working (probe)
 NotebookEdit	working (probe)	working (probe)
 NotebookEditorRevealType	working (probe)	working (probe)
-NotebookRange	unverified	unverified
+NotebookRange	working (probe)	working (probe)
 OverviewRulerLane	working (probe)	working (probe)
-ParameterInformation	unverified	unverified
+ParameterInformation	working (probe)	working (probe)
 Position	working (probe)	working (probe)
 ProcessExecution	working (probe)	working (probe)
 ProgressLocation	working (probe)	working (probe)
 QuickInputButtonLocation	working (probe)	working (probe)
-QuickInputButtons	unverified	unverified
+QuickInputButtons	working (probe)	working (probe)
 QuickPickItemKind	working (probe)	working (probe)
 Range	working (probe)	working (probe)
-RelativePattern	unverified	unverified
+RelativePattern	working (probe)	working (probe)
 Selection	working (probe)	working (probe)
 SelectionRange	working (probe)	working (probe)
-SemanticTokens	unverified	unverified
+SemanticTokens	working (probe)	working (probe)
 SemanticTokensBuilder	working (probe)	working (probe)
 SemanticTokensEdit	working (probe)	working (probe)
 SemanticTokensEdits	working (probe)	working (probe)
@@ -144,13 +144,13 @@ SymbolInformation	working (probe)	working (probe)
 SymbolKind	working (probe)	working (probe)
 SymbolTag	working (probe)	working (probe)
 SyntaxTokenType	working (probe)	working (probe)
-TabInputCustom	unverified	unverified
-TabInputNotebook	unverified	unverified
-TabInputNotebookDiff	unverified	unverified
+TabInputCustom	working (probe)	working (probe)
+TabInputNotebook	working (probe)	working (probe)
+TabInputNotebookDiff	working (probe)	working (probe)
 TabInputTerminal	working (probe)	working (probe)
-TabInputText	unverified	unverified
-TabInputTextDiff	unverified	unverified
-TabInputWebview	unverified	unverified
+TabInputText	working (probe)	working (probe)
+TabInputTextDiff	working (probe)	working (probe)
+TabInputWebview	working (probe)	working (probe)
 Task	working (probe)	working (probe)
 TaskGroup	working (probe)	working (probe)
 TaskPanelKind	working (probe)	working (probe)
@@ -175,11 +175,11 @@ TextEditorCursorStyle	working (probe)	working (probe)
 TextEditorLineNumbersStyle	working (probe)	working (probe)
 TextEditorRevealType	working (probe)	working (probe)
 TextEditorSelectionChangeKind	working (probe)	working (probe)
-ThemeColor	unverified	unverified
-ThemeIcon	unverified	unverified
+ThemeColor	working (probe)	working (probe)
+ThemeIcon	working (probe)	working (probe)
 TimelineItem	working (probe)	working (probe)
 TimelineTriggerKind	working (probe)	working (probe)
-TreeItem	unverified	unverified
+TreeItem	working (probe)	working (probe)
 TreeItemCheckboxState	working (probe)	working (probe)
 TreeItemCollapsibleState	working (probe)	working (probe)
 TypeHierarchyItem	working (probe)	working (probe)
@@ -187,19 +187,19 @@ UIKind	working (probe)	working (probe)
 Uri	working (probe)	working (probe)
 ViewColumn	working (probe)	working (probe)
 WorkspaceEdit	working (probe)	working (probe)
-authentication	unverified	unverified
-authentication.getAccounts	unverified	unverified
-authentication.getSession	unverified	unverified
-authentication.onDidChangeSessions	unverified	unverified
-authentication.registerAuthenticationProvider	unverified	unverified
-chat	unverified	unverified
-chat.createChatParticipant	unverified	unverified
-commands	unverified	unverified
-commands.executeCommand	unverified	unverified
-commands.getCommands	unverified	unverified
-commands.registerCommand	unverified	unverified
-commands.registerTextEditorCommand	unverified	unverified
-comments	unverified	unverified
+authentication	working (probe)	working (probe)
+authentication.getAccounts	working (probe)	working (probe)
+authentication.getSession	working (probe)	working (probe)
+authentication.onDidChangeSessions	working (probe)	working (probe)
+authentication.registerAuthenticationProvider	working (probe)	working (probe)
+chat	working (probe)	working (probe)
+chat.createChatParticipant	working (probe)	working (probe)
+commands	working (probe)	working (probe)
+commands.executeCommand	working (probe)	working (probe)
+commands.getCommands	working (probe)	working (probe)
+commands.registerCommand	working (probe)	working (probe)
+commands.registerTextEditorCommand	working (probe)	working (probe)
+comments	working (probe)	working (probe)
 comments.createCommentController	working (probe)	working (probe)
 debug	working (probe)	working (probe)
 debug.activeDebugConsole	working (probe)	working (probe)
@@ -220,43 +220,43 @@ debug.registerDebugConfigurationProvider	working (probe)	working (probe)
 debug.removeBreakpoints	working (probe)	working (probe)
 debug.startDebugging	working (probe)	working (probe)
 debug.stopDebugging	working (probe)	working (probe)
-env	unverified	unverified
-env.appHost	unverified	unverified
-env.appName	unverified	unverified
+env	working (probe)	working (probe)
+env.appHost	working (probe)	working (probe)
+env.appName	working (probe)	working (probe)
 env.appRoot	working (probe)	working (probe)
 env.asExternalUri	working (probe)	working (probe)
-env.clipboard	unverified	unverified
+env.clipboard	working (probe)	working (probe)
 env.createTelemetryLogger	working (probe)	working (probe)
 env.isAppPortable	working (probe)	working (probe)
 env.isNewAppInstall	working (probe)	working (probe)
 env.isTelemetryEnabled	working (probe)	working (probe)
-env.language	unverified	unverified
+env.language	working (probe)	working (probe)
 env.logLevel	working (probe)	working (probe)
 env.machineId	working (probe)	working (probe)
 env.onDidChangeLogLevel	working (probe)	working (probe)
 env.onDidChangeShell	working (probe)	working (probe)
 env.onDidChangeTelemetryEnabled	placeholder	placeholder
-env.openExternal	unverified	unverified
+env.openExternal	working (probe)	working (probe)
 env.remoteName	working (probe)	working (probe)
 env.sessionId	working (probe)	working (probe)
 env.shell	working (probe)	working (probe)
-env.uiKind	unverified	unverified
-env.uriScheme	unverified	unverified
-extensions	unverified	unverified
+env.uiKind	working (probe)	working (probe)
+env.uriScheme	working (probe)	working (probe)
+extensions	working (probe)	working (probe)
 extensions.all	working (probe)	working (probe)
 extensions.getExtension	working (probe)	working (probe)
 extensions.onDidChange	working (probe)	working (probe)
-l10n	unverified	unverified
-l10n.bundle	unverified	unverified
+l10n	working (probe)	working (probe)
+l10n.bundle	working (probe)	working (probe)
 l10n.t	working (probe)	working (probe)
-l10n.uri	unverified	unverified
-languages	unverified	unverified
-languages.createDiagnosticCollection	unverified	unverified
-languages.createLanguageStatusItem	unverified	unverified
-languages.getDiagnostics	unverified	unverified
+l10n.uri	working (probe)	working (probe)
+languages	working (probe)	working (probe)
+languages.createDiagnosticCollection	working (probe)	working (probe)
+languages.createLanguageStatusItem	working (probe)	working (probe)
+languages.getDiagnostics	working (probe)	working (probe)
 languages.getLanguages	working (probe)	working (probe)
-languages.match	unverified	unverified
-languages.onDidChangeDiagnostics	unverified	unverified
+languages.match	working (probe)	working (probe)
+languages.onDidChangeDiagnostics	working (probe)	working (probe)
 languages.registerCallHierarchyProvider	working (probe)	working (probe)
 languages.registerCodeActionsProvider	working (probe)	working (probe)
 languages.registerCodeLensProvider	working (probe)	working (probe)
@@ -291,21 +291,21 @@ languages.registerTypeHierarchyProvider	working (probe)	working (probe)
 languages.registerWorkspaceSymbolProvider	working (probe)	working (probe)
 languages.setLanguageConfiguration	working (probe)	working (probe)
 languages.setTextDocumentLanguage	working (probe)	working (probe)
-lm	unverified	unverified
-lm.invokeTool	unverified	unverified
-lm.onDidChangeChatModels	unverified	unverified
-lm.registerLanguageModelChatProvider	unverified	unverified
-lm.registerMcpServerDefinitionProvider	unverified	unverified
-lm.registerTool	unverified	unverified
-lm.selectChatModels	unverified	unverified
-lm.tools	unverified	unverified
-notebooks	unverified	unverified
+lm	working (probe)	working (probe)
+lm.invokeTool	working (probe)	working (probe)
+lm.onDidChangeChatModels	working (probe)	working (probe)
+lm.registerLanguageModelChatProvider	working (probe)	working (probe)
+lm.registerMcpServerDefinitionProvider	working (probe)	working (probe)
+lm.registerTool	working (probe)	working (probe)
+lm.selectChatModels	working (probe)	working (probe)
+lm.tools	working (probe)	working (probe)
+notebooks	working (probe)	working (probe)
 notebooks.createNotebookController	working (probe)	working (probe)
 notebooks.createRendererMessaging	working (probe)	working (probe)
 notebooks.registerNotebookCellStatusBarItemProvider	working (probe)	working (probe)
-scm	unverified	unverified
-scm.createSourceControl	unverified	unverified
-scm.inputBox	unverified	unverified
+scm	working (probe)	working (probe)
+scm.createSourceControl	working (probe)	working (probe)
+scm.inputBox	working (probe)	working (probe)
 tasks	working (probe)	working (probe)
 tasks.executeTask	working (probe)	working (probe)
 tasks.fetchTasks	working (probe)	working (probe)
@@ -318,110 +318,110 @@ tasks.taskExecutions	working (probe)	working (probe)
 tests	working (probe)	working (probe)
 tests.createTestController	working (probe)	working (probe)
 version	working (probe)	working (probe)
-window	unverified	unverified
+window	working (probe)	working (probe)
 window.activeColorTheme	working (probe)	working (probe)
 window.activeNotebookEditor	working (probe)	working (probe)
 window.activeTerminal	working (probe)	working (probe)
-window.activeTextEditor	unverified	unverified
-window.createInputBox	unverified	unverified
-window.createOutputChannel	unverified	unverified
+window.activeTextEditor	working (probe)	working (probe)
+window.createInputBox	working (probe)	working (probe)
+window.createOutputChannel	working (probe)	working (probe)
 window.createQuickPick	working (probe)	working (probe)
-window.createStatusBarItem	unverified	unverified
+window.createStatusBarItem	working (probe)	working (probe)
 window.createTerminal	working (probe)	working (probe)
-window.createTextEditorDecorationType	unverified	unverified
-window.createTreeView	unverified	unverified
+window.createTextEditorDecorationType	working (probe)	working (probe)
+window.createTreeView	working (probe)	working (probe)
 window.createWebviewPanel	working (probe)	working (probe)
 window.onDidChangeActiveColorTheme	working (probe)	working (probe)
-window.onDidChangeActiveNotebookEditor	unverified	unverified
+window.onDidChangeActiveNotebookEditor	working (probe)	working (probe)
 window.onDidChangeActiveTerminal	working (probe)	working (probe)
-window.onDidChangeActiveTextEditor	unverified	unverified
-window.onDidChangeNotebookEditorSelection	unverified	unverified
-window.onDidChangeNotebookEditorVisibleRanges	unverified	unverified
+window.onDidChangeActiveTextEditor	working (probe)	working (probe)
+window.onDidChangeNotebookEditorSelection	working (probe)	working (probe)
+window.onDidChangeNotebookEditorVisibleRanges	working (probe)	working (probe)
 window.onDidChangeTerminalShellIntegration	working (probe)	working (probe)
 window.onDidChangeTerminalState	working (probe)	working (probe)
 window.onDidChangeTextEditorOptions	working (probe)	working (probe)
-window.onDidChangeTextEditorSelection	unverified	unverified
-window.onDidChangeTextEditorViewColumn	unverified	unverified
-window.onDidChangeTextEditorVisibleRanges	unverified	unverified
-window.onDidChangeVisibleNotebookEditors	unverified	unverified
-window.onDidChangeVisibleTextEditors	unverified	unverified
+window.onDidChangeTextEditorSelection	working (probe)	working (probe)
+window.onDidChangeTextEditorViewColumn	working (probe)	working (probe)
+window.onDidChangeTextEditorVisibleRanges	working (probe)	working (probe)
+window.onDidChangeVisibleNotebookEditors	working (probe)	working (probe)
+window.onDidChangeVisibleTextEditors	working (probe)	working (probe)
 window.onDidChangeWindowState	working (probe)	working (probe)
 window.onDidCloseTerminal	working (probe)	working (probe)
 window.onDidEndTerminalShellExecution	working (probe)	working (probe)
 window.onDidOpenTerminal	working (probe)	working (probe)
 window.onDidStartTerminalShellExecution	working (probe)	working (probe)
-window.registerCustomEditorProvider	unverified	unverified
+window.registerCustomEditorProvider	working (probe)	working (probe)
 window.registerFileDecorationProvider	working (probe)	working (probe)
 window.registerTerminalLinkProvider	working (probe)	working (probe)
 window.registerTerminalProfileProvider	working (probe)	working (probe)
-window.registerTreeDataProvider	unverified	unverified
+window.registerTreeDataProvider	working (probe)	working (probe)
 window.registerUriHandler	working (probe)	working (probe)
 window.registerWebviewPanelSerializer	working (probe)	working (probe)
-window.registerWebviewViewProvider	unverified	unverified
-window.setStatusBarMessage	unverified	unverified
-window.showErrorMessage	unverified	unverified
-window.showInformationMessage	unverified	unverified
-window.showInputBox	unverified	unverified
+window.registerWebviewViewProvider	working (probe)	working (probe)
+window.setStatusBarMessage	working (probe)	working (probe)
+window.showErrorMessage	working (probe)	working (probe)
+window.showInformationMessage	working (probe)	working (probe)
+window.showInputBox	working (probe)	working (probe)
 window.showNotebookDocument	working (probe)	working (probe)
-window.showOpenDialog	unverified	unverified
-window.showQuickPick	unverified	unverified
-window.showSaveDialog	unverified	unverified
-window.showTextDocument	unverified	unverified
-window.showWarningMessage	unverified	unverified
-window.showWorkspaceFolderPick	unverified	unverified
+window.showOpenDialog	working (probe)	working (probe)
+window.showQuickPick	working (probe)	working (probe)
+window.showSaveDialog	working (probe)	working (probe)
+window.showTextDocument	working (probe)	working (probe)
+window.showWarningMessage	working (probe)	working (probe)
+window.showWorkspaceFolderPick	working (probe)	working (probe)
 window.state	working (probe)	working (probe)
 window.tabGroups	working (probe)	working (probe)
 window.terminals	working (probe)	working (probe)
 window.visibleNotebookEditors	working (probe)	working (probe)
-window.visibleTextEditors	unverified	unverified
-window.withProgress	unverified	unverified
+window.visibleTextEditors	working (probe)	working (probe)
+window.withProgress	working (probe)	working (probe)
 window.withScmProgress	working (probe)	working (probe)
-workspace	unverified	unverified
-workspace.applyEdit	unverified	unverified
-workspace.asRelativePath	unverified	unverified
-workspace.createFileSystemWatcher	unverified	unverified
+workspace	working (probe)	working (probe)
+workspace.applyEdit	working (probe)	working (probe)
+workspace.asRelativePath	working (probe)	working (probe)
+workspace.createFileSystemWatcher	working (probe)	working (probe)
 workspace.decode	working (probe)	working (probe)
 workspace.encode	working (probe)	working (probe)
-workspace.findFiles	unverified	unverified
-workspace.fs	unverified	unverified
-workspace.getConfiguration	unverified	unverified
+workspace.findFiles	working (probe)	working (probe)
+workspace.fs	working (probe)	working (probe)
+workspace.getConfiguration	working (probe)	working (probe)
 workspace.getWorkspaceFolder	working (probe)	working (probe)
 workspace.isAgentManaged	working (probe)	working (probe)
-workspace.isTrusted	unverified	unverified
+workspace.isTrusted	working (probe)	working (probe)
 workspace.name	working (probe)	working (probe)
 workspace.notebookDocuments	working (probe)	working (probe)
-workspace.onDidChangeConfiguration	unverified	unverified
+workspace.onDidChangeConfiguration	working (probe)	working (probe)
 workspace.onDidChangeNotebookDocument	working (probe)	working (probe)
-workspace.onDidChangeTextDocument	unverified	unverified
+workspace.onDidChangeTextDocument	working (probe)	working (probe)
 workspace.onDidChangeWorkspaceFolders	working (probe)	working (probe)
 workspace.onDidCloseNotebookDocument	working (probe)	working (probe)
-workspace.onDidCloseTextDocument	unverified	unverified
+workspace.onDidCloseTextDocument	working (probe)	working (probe)
 workspace.onDidCreateFiles	working (probe)	working (probe)
 workspace.onDidDeleteFiles	working (probe)	working (probe)
 workspace.onDidGrantWorkspaceTrust	working (probe)	working (probe)
 workspace.onDidOpenNotebookDocument	working (probe)	working (probe)
-workspace.onDidOpenTextDocument	unverified	unverified
+workspace.onDidOpenTextDocument	working (probe)	working (probe)
 workspace.onDidRenameFiles	working (probe)	working (probe)
 workspace.onDidSaveNotebookDocument	working (probe)	working (probe)
-workspace.onDidSaveTextDocument	unverified	unverified
+workspace.onDidSaveTextDocument	working (probe)	working (probe)
 workspace.onWillCreateFiles	working (probe)	working (probe)
 workspace.onWillDeleteFiles	working (probe)	working (probe)
 workspace.onWillRenameFiles	working (probe)	working (probe)
 workspace.onWillSaveNotebookDocument	working (probe)	working (probe)
-workspace.onWillSaveTextDocument	unverified	unverified
+workspace.onWillSaveTextDocument	working (probe)	working (probe)
 workspace.openNotebookDocument	working (probe)	working (probe)
-workspace.openTextDocument	unverified	unverified
-workspace.registerFileSystemProvider	unverified	unverified
+workspace.openTextDocument	working (probe)	working (probe)
+workspace.registerFileSystemProvider	working (probe)	working (probe)
 workspace.registerNotebookSerializer	working (probe)	working (probe)
 workspace.registerTaskProvider	working (probe)	working (probe)
-workspace.registerTextDocumentContentProvider	unverified	unverified
+workspace.registerTextDocumentContentProvider	working (probe)	working (probe)
 workspace.registerTimelineProvider	working (probe)	working (probe)
 workspace.registerWorkspaceTimelineProvider	working (probe)	working (probe)
 workspace.rootPath	working (probe)	working (probe)
-workspace.save	unverified	unverified
-workspace.saveAll	unverified	unverified
-workspace.saveAs	unverified	unverified
-workspace.textDocuments	unverified	unverified
+workspace.save	working (probe)	working (probe)
+workspace.saveAll	working (probe)	working (probe)
+workspace.saveAs	working (probe)	working (probe)
+workspace.textDocuments	working (probe)	working (probe)
 workspace.updateWorkspaceFolders	working (probe)	working (probe)
 workspace.workspaceFile	working (probe)	working (probe)
 workspace.workspaceFolders	working (probe)	working (probe)

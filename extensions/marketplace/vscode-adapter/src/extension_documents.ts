@@ -27,9 +27,9 @@ let tabDocuments = new Set<string>();
 
 function closeManagedDocument(key: string, document = managedDocuments.get(key)?.deref()) {
   managedDocuments.delete(key);
-  if (!document || document.isClosed) return;
+  if (!document || document.isClosed || languageSession?.documents.get(key) === document) return;
   Object.assign(document, { isClosed: true, isDirty: false });
-  documentClosed.fire(document);
+  (languageSession?.close ?? documentClosed).fire(document);
 }
 const documentRevisions = new WeakMap<vscode.TextDocument, string>();
 const collectedDocuments = new FinalizationRegistry<{ key: string; ref: ManagedRef }>(
@@ -102,17 +102,17 @@ function documentFromSnapshot(
     isDirty: snapshot.isDirty,
   });
   if (range)
-    customChanges.fire({
+    (languageSession?.change ?? customChanges).fire({
       document,
       reason,
       contentChanges: [{ range, rangeOffset: 0, rangeLength: old.length, text: snapshot.text }],
     });
-  if (saved) customSaves.fire(document);
+  if (saved) (languageSession?.save ?? customSaves).fire(document);
   if (managedDocuments.get(key)?.deref() !== document) {
     const ref = new WeakRef(document);
     managedDocuments.set(key, ref);
     collectedDocuments.register(document, { key, ref });
-    if (!changedLanguage) documentOpened.fire(document);
+    if (!changedLanguage) (languageSession?.open ?? documentOpened).fire(document);
   }
   if (changedLanguage) (languageSession?.open ?? documentOpened).fire(document);
   if (snapshot.lease) managedDocuments.get(key)!.lease = snapshot.lease;

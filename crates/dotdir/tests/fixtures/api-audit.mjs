@@ -891,6 +891,13 @@
     receiveWindow({ kind: 'grantTrust', root: a });
     assert.equal(v.workspace.isTrusted, true);
     assert.equal(v.workspace.isAgentManaged, false);
+    verified.add('workspace.isTrusted');
+    assert.equal(v.workspace.asRelativePath(v.Uri.file(join(a,'file')),false),'file');
+    verified.add('workspace.asRelativePath');
+    const pickFolder=showQuickPick;
+    try{showQuickPick=async rows=>rows[1];assert.equal((await v.window.showWorkspaceFolderPick()).uri.fsPath,b);}
+    finally{showQuickPick=pickFolder;}
+    verified.add('window.showWorkspaceFolderPick');
     verified.add('workspace.isAgentManaged');
     assert.equal(v.workspace.updateWorkspaceFolders(1, 1), true);
     await Promise.resolve();
@@ -1802,7 +1809,19 @@
       }));
       const book=await w.openNotebookDocument(uri);
       assert.equal(book.cellCount,2);assert.ok(w.notebookDocuments.includes(book));
+      const transitions=[];
+      for(const name of ['ActiveNotebookEditor','VisibleNotebookEditors','NotebookEditorSelection','NotebookEditorVisibleRanges']){
+        registrations.push(v.window['onDidChange'+name](value=>transitions.push([name,value])));
+      }
       const ed=await v.window.showNotebookDocument(book);
+      const second=new v.NotebookRange(1,2);
+      ed.selection=second; ed.revealRange(second);
+      assert.equal(transitions.find(t=>t[0]==='ActiveNotebookEditor')[1],ed);
+      assert.ok(transitions.find(t=>t[0]==='VisibleNotebookEditors')[1].includes(ed));
+      assert.equal(transitions.find(t=>t[0]==='NotebookEditorSelection')[1].selections[0],second);
+      assert.equal(transitions.find(t=>t[0]==='NotebookEditorVisibleRanges')[1].visibleRanges[0],second);
+      for(const [name] of transitions)verified.add('window.onDidChange'+name);
+      verified.add('NotebookRange');verified.add('notebooks');
       await tick();
       assert.equal(snapshots.at(-1).cells[0].status[0].text,'Ready0');
       label='Run';update.fire();await tick();
@@ -1838,7 +1857,7 @@
       assert.ok(await w.applyEdit(edit));
       const meta=new v.WorkspaceEdit();
       meta.set(book.uri,[v.NotebookEdit.updateCellMetadata(1,{id:456})]);
-      assert.ok(await w.applyEdit(meta));assert.ok(book.isDirty);
+      assert.ok(await w.applyEdit(meta));verified.add('workspace.applyEdit');assert.ok(book.isDirty);
       await action(book,'run');
       assert.equal(snapshots.at(-1).cells[1].output,'4');
       pending=true;await action(book,'run');
@@ -1887,9 +1906,10 @@
       assert.equal(doc.getText(),'a\r\nb\nc🔎');
     } finally {listener.dispose()}
     assert.throws(()=>collectEditorEdits(doc,b=>b.setEndOfLine(42)),/Invalid line ending/);
-    verified.add('TextEdit');verified.add('WorkspaceEdit');
+    verified.add('TextEdit');verified.add('WorkspaceEdit');verified.add('workspace.onWillSaveTextDocument');
   }
   verified.add('CustomExecution');
+  // Additional host probes
   function classify(path) {
     let owner,
       value = v;

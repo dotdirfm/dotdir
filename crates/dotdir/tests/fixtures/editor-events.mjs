@@ -34,8 +34,13 @@ const a=item(1), b=item(2);
 check.throws(() => receiveServiceFrame({kind:'editors'}), /Unsupported host service protocol/);
 check.throws(() => receiveServiceFrame({protocol:2,event:{kind:'editors'}}), /Unsupported host service protocol/);
 const show=(active,...panes)=>receiveServiceFrame({protocol:1,event:{kind:'editors',active,panes}});
+const activeChanges=[],visibleChanges=[];
+const activeSub=w.onDidChangeActiveTextEditor(e=>activeChanges.push(e));
+const visibleSub=w.onDidChangeVisibleTextEditors(list=>visibleChanges.push([...list]));
 show(0,[a],[b]);
 const editor=w.activeTextEditor;
+check.equal(activeChanges.at(-1),editor);
+check.equal(visibleChanges.at(-1).length,2);
 check.equal(editor.selection.active.character,2);
 check.equal(w.visibleTextEditors.length,2);
 check(w.tabGroups.activeTabGroup.activeTab.input instanceof api.TabInputText);
@@ -76,6 +81,9 @@ check.equal(counts.Selection,3);
 show(0,[],[]);
 check.equal(w.activeTextEditor,undefined);
 check.equal(w.visibleTextEditors.length,0);
+check.equal(activeChanges.at(-1),undefined);
+check.deepEqual(visibleChanges.at(-1),[]);
+activeSub.dispose();visibleSub.dispose();
 
 if (languageSession) {
   const events=[];
@@ -406,4 +414,19 @@ if (languageSession) {
     provider.dispose();
     filesystemSend = previous;
   }
+}
+
+{
+show(0,[item(210)],[]);
+const editor=w.activeTextEditor;
+const savedEdit=editor.edit;
+let invoked;
+editor.edit=async fn=>{fn({insert:(_,value)=>invoked=value});return true};
+installPackages([{extension:'fixture.editor',root:process.cwd(),localization:{packageJson:{}}}]);
+const textCommand=commandLog.run('fixture.editor',()=>api.commands.registerTextEditorCommand('fixture.edit',(e,b,s)=>{
+  check.equal(e,editor);b.insert(e.selection.active,s);
+}));
+await api.commands.executeCommand('fixture.edit','edit');
+check.equal(invoked,'edit');
+textCommand.dispose();editor.edit=savedEdit;
 }

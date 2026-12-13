@@ -947,7 +947,6 @@ class LanguageSession {
       },
     );
     Object.assign(api, {
-      CancellationError: class CancellationError extends Error {},
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
       LogLevel: { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 },
