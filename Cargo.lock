@@ -3224,6 +3224,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-npm"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dotdir-http",
+ "dotdir-language-protocol",
+ "jsonc-parser",
+ "lsp-types 0.97.0",
+ "node-semver",
+ "reqwest 0.13.5",
+ "rlsp-yaml-parser",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "dotdir-pdf"
 version = "1.0.5"
 dependencies = [

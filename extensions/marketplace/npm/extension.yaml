@@ -1,0 +1,50 @@
+format: 1
+api_version: 1
+id: dotdirfm.npm
+name: npm Dependency Manager
+version: 1.0.0
+description: Complete package.json and pnpm catalog versions, compare installed and locked dependencies, and review security fixes for npm and pnpm.
+runtime: native
+native:
+  protocol: 1
+  capabilities: [language]
+dependencies:
+  dotdirfm.json-language: ^1.0.0
+contributes:
+  languages:
+    - id: json
+      filenames: [package.json]
+    - id: yaml
+      filenames: [pnpm-workspace.yaml]
+  workspaceRootMarkers:
+    - languages: [json, yaml]
+      files: [pnpm-workspace.yaml, pnpm-lock.yaml, package-lock.json, npm-shrinkwrap.json]
+  languageService:
+    protocol: lspV1
+    languages: [json, yaml]
+    role: companion
+    settings:
+      prefixes: [npmDependencies.]
+      stripPrefix: npmDependencies
+  configuration:
+    properties:
+      npmDependencies.inlayHints:
+        type: string
+        enum: [all, updates, off]
+        default: all
+        description: Show inline dependency versions, only changes and warnings, or no hints.
+      npmDependencies.registry:
+        type: boolean
+        default: true
+        restricted: true
+        description: Request version metadata from the configured npm registries in trusted projects. Turn off to use local data only.
+      npmDependencies.audit:
+        type: boolean
+        default: true
+        restricted: true
+        description: Check installed and locked direct dependencies with their registry's bulk advisory endpoint.
+      npmDependencies.osvFallback:
+        type: boolean
+        default: false
+        restricted: true
+        description: If npm audit is unavailable, query OSV for unscoped packages verified on the public npm registry without credentials.

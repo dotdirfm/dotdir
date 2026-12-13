@@ -387,3 +387,25 @@ fn separate_native_partitions_receive_rename_once_each() {
         assert!(events.try_recv().is_err());
     }
 }
+
+#[test]
+fn advertised_quick_fixes_can_target_healthy_text() {
+    let (mut connection, _rx) = peer(1);
+    Rc::get_mut(&mut connection).unwrap().protocol = Protocol::Standard;
+    let b = Buffer::open(
+        1,
+        "file:///test".into(),
+        Rope::from("a"),
+        "fixture",
+        connection,
+    )
+    .unwrap();
+    let range = Range::new(Position::new(0, 0), Position::new(0, 1));
+    assert!(b.native_action_params(range, "quickfix").is_none());
+    b.providers.borrow_mut().supported_code_action = "quickfix.update".into();
+    let params = b.native_action_params(range, "quickfix").unwrap();
+    assert_eq!(
+        params["context"],
+        json!({"only":["quickfix"],"diagnostics":[]})
+    );
+}

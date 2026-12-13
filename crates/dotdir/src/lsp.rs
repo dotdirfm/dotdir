@@ -1598,7 +1598,9 @@ impl Buffer {
             .iter()
             .filter(|d| d.range.start <= range.end && range.start <= d.range.end)
             .collect();
-        if kind == "quickfix" && diagnostics.is_empty() {
+        // Explicit quick-fix providers can offer edits at a valid cursor
+        // position even when the document has no diagnostics.
+        if kind == "quickfix" && diagnostics.is_empty() && !self.supports_source(kind) {
             return None;
         }
         Some(
