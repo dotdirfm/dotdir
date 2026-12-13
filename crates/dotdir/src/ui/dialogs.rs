@@ -1226,8 +1226,6 @@ impl DotDir {
                     PromptKind::QuitApplication { install: false } => "Quit Anyway",
                     PromptKind::CloseTerminal(_) => "Close Anyway",
                     PromptKind::PanelAction(_) => "Confirm",
-                    PromptKind::Terminate { force: true, .. } => "Force Terminate",
-                    PromptKind::Terminate { .. } => "Terminate",
                     PromptKind::OpenExternal { target, .. } => target.button(),
                     PromptKind::Transfer { .. }
                         if self

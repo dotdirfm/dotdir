@@ -110,7 +110,6 @@ mod panel_view;
 mod panes;
 mod path_completion;
 mod preview;
-mod processes;
 mod project_settings;
 pub(crate) mod prompt_ui;
 mod recovery;
@@ -359,10 +358,6 @@ pub(crate) enum PromptKind {
     ForgetCollection(i64, String),
     CloseTerminal(u64),
     PanelAction(native_panels::Target),
-    Terminate {
-        identity: dotdir_provider_api::processes::Identity,
-        force: bool,
-    },
     SaveAs(u64),
     RenameSymbol {
         id: u64,
@@ -728,7 +723,6 @@ pub(crate) struct DotDir {
     pub next_id: u64,
     pending_extensions: std::collections::VecDeque<PendingExtension>,
     native_panels: native_panels::Sessions,
-    processes: processes::State,
     pub last_typeahead: Instant,
     pub typeahead: String,
     shift_selection: Option<ShiftSelection>,
@@ -1196,6 +1190,27 @@ mod tab_tests {
         assert_eq!(active_path(&pane), selected);
         let pane = Pane::restore(&paths, 1, &mut next_id);
         assert_eq!(active_path(&pane), first);
+    }
+
+    #[test]
+    fn restored_panels_keep_owner_and_discard_unknown_tabs_without_losing_neighbors() {
+        let saved: SavedPane = serde_json::from_value(serde_json::json!({"active":1,"tabs":[
+            {"kind":"retiredPanel"},
+            {"kind":"virtualPanel","owner":"example.one","title":"Jobs"},
+            {"kind":"virtualPanel","owner":"example.two","title":"Jobs"}
+        ]}))
+        .unwrap();
+        let pane = Pane::restore_tabs(saved, &mut 1, None);
+        assert_eq!(pane.tabs.len(), 2);
+        assert_eq!(pane.active, 0);
+        for (tab, owner) in pane.tabs.iter().zip(["example.one", "example.two"]) {
+            let TabContent::Listing { snapshot, .. } = &tab.content else {
+                panic!()
+            };
+            assert_eq!(snapshot.native_owner.as_deref(), Some(owner));
+            assert!(snapshot.rows.is_empty());
+            assert!(snapshot.guest.is_none());
+        }
     }
 
     #[test]

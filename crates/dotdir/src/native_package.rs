@@ -247,15 +247,7 @@ fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
                 crate::app::native_commands::contributions(m)?;
             }
             Panel => {
-                if m["contributes"].get("virtualPanel").is_some() {
-                    ensure!(
-                        m["contributes"].get("processPanel").is_none(),
-                        "Conflicting panel declarations"
-                    );
-                    panel_title(m)?;
-                } else {
-                    process_layout(m)?;
-                }
+                panel_title(m)?;
             }
             SourceControl => {
                 ensure!(
@@ -611,7 +603,7 @@ mod tests {
         let mixed = verify_with_id("other.alternate", root, &panel_version, "test", key)?;
         assert!(mixed.providers.contains(Capability::Viewer));
         assert!(mixed.providers.contains(Capability::Panel));
-        alternate["contributes"]["processPanel"]["columns"] = serde_json::json!([]);
+        alternate["contributes"]["virtualPanel"]["title"] = "".into();
         sign(&alternate)?;
         assert!(verify_with_id("other.alternate", root, &panel_version, "test", key).is_err());
         alternate["contributes"] = serde_json::json!({"remoteProtocols":{
@@ -817,15 +809,6 @@ impl Services {
                     }
                 }
             }
-            if roles.contains(Capability::Panel)
-                && manifest["contributes"].get("processPanel").is_some()
-                && let Some((other, _)) = result.process_service()
-            {
-                diagnostic(format!(
-                    "{id}: process panel already registered by {}",
-                    other.id
-                ));
-            }
             result.entries.push((service, roles, manifest.clone()));
         }
         result
@@ -845,10 +828,6 @@ impl Services {
     pub(crate) fn panels(&self) -> impl Iterator<Item = (&Service, &str)> {
         self.matching(Capability::Panel)
             .filter_map(|(service, m)| Some((service, panel_title(m).ok()?)))
-    }
-    pub fn process_service(&self) -> Option<(Service, ProcessLayout)> {
-        self.matching(Capability::Panel)
-            .find_map(|(service, m)| Some((service.clone(), process_layout(m).ok()?)))
     }
     pub fn remote_protocols(&self) -> std::collections::BTreeMap<String, RemoteProtocol> {
         self.remotes
@@ -967,27 +946,6 @@ fn protocols(m: &serde_json::Value) -> Result<std::collections::BTreeMap<String,
     Ok(result)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ProcessLayout {
-    pub columns: Vec<(String, f32)>,
-    pub visible: usize,
-}
-fn process_layout(m: &serde_json::Value) -> Result<ProcessLayout> {
-    let panel = &m["contributes"]["processPanel"];
-    let columns: Vec<(String, f32)> = serde_json::from_value(panel["columns"].clone())?;
-    let visible: usize = serde_json::from_value(panel["visibleColumns"].clone())?;
-    // Process protocol v1 returns eleven fields in a fixed order.
-    ensure!(
-        columns.len() == 11
-            && (1..=columns.len()).contains(&visible)
-            && columns.iter().all(|(label, width)| !label.trim().is_empty()
-                && width.is_finite()
-                && *width > 0.
-                && *width <= 1.),
-        "Invalid process columns"
-    );
-    Ok(ProcessLayout { columns, visible })
-}
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
     verify_provider(root, version, id)?;
     Ok(())
@@ -1196,11 +1154,17 @@ fn signed_service_packages() -> Result<()> {
         )?;
         ensure!(binary.is_file(), "Missing verified binary");
         if name == "processes" {
-            use dotdir_provider_api::processes::*;
+            use dotdir_provider_api::panel::*;
             let mut worker = dotdir_provider_api::Worker::start(&binary, "panel")?;
-            worker.send(&Request::Sample)?;
-            let rows = worker.recv::<Response>()?.map_err(|s| anyhow::anyhow!(s))?;
-            assert!(rows.iter().any(|r| r.id.pid == std::process::id()));
+            worker.send(&Request::Refresh {
+                host: std::process::id(),
+            })?;
+            let Reply::Snapshot(panel) = worker.recv::<Response>()?.map_err(anyhow::Error::msg)?
+            else {
+                anyhow::bail!("Expected a snapshot")
+            };
+            panel.validate()?;
+            assert!(!panel.rows.is_empty());
         }
     }
     crate::git_client::configure(&Services::discover(&dir, &["dotdirfm.git".into()]));
@@ -1376,11 +1340,11 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     }
     let enabled = ["example.monitor".into(), "example.storage".into()];
     let disabled = Services::discover(tmp.path(), &[]);
-    assert!(disabled.process_service().is_none() && disabled.remotes.is_empty());
+    assert!(disabled.panels().next().is_none() && disabled.remotes.is_empty());
     let inventory = Services::discover(tmp.path(), &enabled);
-    let (service, layout) = inventory.process_service().unwrap();
+    let (service, title) = inventory.panels().next().unwrap();
     assert_eq!(service.id, "example.monitor");
-    assert_eq!(layout.visible, 6);
+    assert_eq!(title, "Processes");
     assert_eq!(inventory.remotes.len(), 1);
     assert_eq!(inventory.remotes["example"].1.id, "example.storage");
     assert!(
@@ -1393,7 +1357,8 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     assert!(service.binary().is_err());
     assert!(
         Services::discover(tmp.path(), &enabled)
-            .process_service()
+            .panels()
+            .next()
             .is_none()
     );
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);

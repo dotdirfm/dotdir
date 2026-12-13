@@ -116,7 +116,6 @@ fn support(key: &str, section: &str) -> Support {
     match key {
         "guestCommands"
         | "virtualPanel"
-        | "processPanel"
         | "remoteProtocols"
         | "languageServices"
         | "dotdirShellPrompts"
@@ -247,11 +246,6 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
                 value["title"].as_str().unwrap_or_default().into(),
                 "Virtual panel".into(),
             ),
-            "processPanel" => {
-                for col in value["columns"].as_array().into_iter().flatten() {
-                    add(col[0].as_str().unwrap_or_default().into(), "Column".into())
-                }
-            }
             "languageService" => {
                 for (suffix, lang) in value["extensions"].as_object().into_iter().flatten() {
                     add(
@@ -271,8 +265,9 @@ pub(crate) fn features(manifest: &Value) -> Features {
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
             "virtualPanel" => ("Virtual Panels".into(), String::new()),
-            "guestCommands" | "processPanel" | "remoteProtocols" | "languageServices"
-            | "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
+            "guestCommands" | "remoteProtocols" | "languageServices" | "dotdirShellPrompts" => {
+                ("Shell Prompts".into(), String::new())
+            }
             "themes" => ("Themes".into(), "Color Themes".into()),
             "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
             "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),

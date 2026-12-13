@@ -78,7 +78,6 @@ impl Providers {
             ("guestCommands", Commands),
             ("treeSitterGrammars", TreeSitter),
             ("remoteProtocols", Filesystem),
-            ("processPanel", Panel),
             ("virtualPanel", Panel),
             ("dotdirSourceControl", SourceControl),
             ("dotdirViewer", Viewer),

@@ -133,7 +133,8 @@ Install and enable **Processes** from the .dir marketplace in F11. Open **Proces
 heading to sort. CPU and resident memory refresh about once a second while
 the panel is visible. CPU can exceed 100% for a multithreaded process.
 
-Choose **Process tree** to group children under parents and sort siblings
+Switch between **Details**, **Brief** and **Large icons** in the toolbar.
+In Details, choose **Tree** to group children under parents and sort siblings
 together. Filtering promotes matches whose parents are hidden. **Columns**
 also offers parent PID, uptime, virtual memory and cumulative disk reads and
 writes. These counters depend on operating system support and permissions.
@@ -141,8 +142,8 @@ writes. These counters depend on operating system support and permissions.
 Type a name prefix to find a process. F3 opens a read-only snapshot and Enter
 reveals its executable when available. Delete asks for confirmation before
 requesting termination. Shift+Delete requests force termination. On Windows
-both use force termination. DotDir checks the PID and start time again before
-sending the request and does not elevate privileges.
+both use force termination. The extension checks the PID and start time again before
+sending the signal and does not elevate privileges.
 
 ## Run
 

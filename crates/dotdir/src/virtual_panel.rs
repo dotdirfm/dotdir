@@ -45,7 +45,6 @@ struct Filter {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
-    Process(dotdir_provider_api::processes::Identity),
     File(Location),
     Guest(String),
 }
@@ -113,7 +112,6 @@ pub(crate) struct Listing {
     pub mode: Presentation,
     grid: std::cell::Cell<Option<PanelLayout>>,
     pub tree: bool,
-    pub parents: std::collections::HashMap<dotdir_provider_api::processes::Identity, u32>,
     pub depths: Vec<usize>,
     pub collection_id: Option<i64>,
     filter: Filter,
@@ -169,7 +167,7 @@ impl Listing {
             .find(|a| a.command.as_deref() == Some(command))
     }
     fn single(&self) -> bool {
-        self.processes() || self.guest.as_ref().is_some_and(|g| g.single)
+        self.guest.as_ref().is_some_and(|g| g.single)
     }
     pub fn is_provider(&self, p: &Provider) -> bool {
         self.provider.is_some_and(|v| std::ptr::eq(v, p))
@@ -186,7 +184,6 @@ impl Listing {
         match key {
             Key::File(p) => Some(p),
             Key::Guest(id) => Some(&self.guest.as_ref()?.files.get(id)?.1),
-            _ => None,
         }
     }
     pub fn focused_original(&self) -> Option<&Location> {
@@ -226,7 +223,6 @@ impl Listing {
             mode: Presentation::Details,
             grid: Default::default(),
             tree: false,
-            parents: Default::default(),
             depths: vec![],
             collection_id: None,
             filter: Default::default(),
@@ -291,6 +287,9 @@ impl Listing {
         })
     }
     pub fn update_guest(&mut self, next: Self) {
+        if next.single() {
+            self.marked.clear();
+        }
         if self.columns != next.columns || self.guest.is_none() {
             self.provider = None;
             self.layout = next.layout;
@@ -341,7 +340,6 @@ impl Listing {
             mode: Presentation::Details,
             grid: Default::default(),
             tree: false,
-            parents: Default::default(),
             depths: vec![],
             collection_id: None,
             filter: Default::default(),
@@ -482,8 +480,6 @@ impl Listing {
                     self.depths.push(depth);
                 }
             }
-        } else if self.tree && self.processes() {
-            self.order_process_tree()
         }
         self.cursor = self
             .rows
@@ -516,16 +512,6 @@ impl Listing {
     }
     fn visible(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.columns.len()).filter(|i| !self.layout.hidden.contains(i))
-    }
-    pub(crate) fn apply_process_columns(&mut self, layout: &crate::native_package::ProcessLayout) {
-        if self.columns != layout.columns {
-            self.columns = layout.columns.clone();
-            self.layout = Default::default();
-            self.hide_columns(layout.visible..self.columns.len());
-        }
-    }
-    pub(crate) fn hide_columns(&mut self, indices: impl Iterator<Item = usize>) {
-        self.layout.hidden.extend(indices)
     }
     fn toggle_column(&mut self, i: usize) {
         if !self.layout.hidden.remove(&i) && self.visible().count() > 1 {
@@ -686,6 +672,7 @@ impl DotDir {
     pub(crate) fn restore_listing_layouts(&mut self, cx: &mut Context<Self>) {
         for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
             if let TabContent::Listing { snapshot: l, .. } = &mut tab.content
+                && (l.native_owner.is_none() || l.guest.is_some())
                 && !l.layout.loaded
             {
                 l.layout.loaded = true;
@@ -871,7 +858,6 @@ impl DotDir {
                         this.invoke_listing(id, Some(&action), true);
                     } else if e.click_count == 2
                         && (this.file_listing(pane).is_some()
-                            || this.process_list(pane).is_some()
                             || this
                                 .listing(pane)
                                 .is_some_and(|l| l.row_command("open").is_some()))
@@ -1153,9 +1139,7 @@ impl DotDir {
                         s.child(text(list.path.clone()).text_color(p.muted))
                     })
                     .when(
-                        details
-                            && (list.processes()
-                                || list.guest.as_ref().is_some_and(|g| !g.parents.is_empty())),
+                        details && list.guest.as_ref().is_some_and(|g| !g.parents.is_empty()),
                         |s| {
                             let label = if list.tree { "Flat list" } else { "Tree" };
                             s.child(self.button(
@@ -1328,7 +1312,6 @@ impl DotDir {
                     .when(self.active == pane, |s| s.track_focus(&self.focus))
                     .when(
                         list.file_panel()
-                            || list.processes()
                             || list.native_owner.is_some()
                             || !list.row_actions().is_empty(),
                         |s| {
@@ -1345,7 +1328,6 @@ impl DotDir {
                     )
                     .when(
                         !list.file_panel()
-                            && !list.processes()
                             && list.native_owner.is_none()
                             && list.row_actions().is_empty(),
                         |s| s.key_context("ExtensionPane"),
@@ -1395,7 +1377,9 @@ impl DotDir {
                     ),
             )
             .child(
-                text(if list.guest.is_some() {
+                text(if list.single() {
+                    format!("{} items  ·  {}", list.rows.len(), list.path)
+                } else if list.guest.is_some() {
                     {
                         let mut status = format!(
                             "{} items · {} marked",
@@ -1408,15 +1392,6 @@ impl DotDir {
                         }
                         status
                     }
-                } else if list.processes() {
-                    format!(
-                        "{} processes  ·  {}",
-                        list.rows.len(),
-                        list.rows
-                            .get(list.cursor)
-                            .and_then(|r| r.cells.first())
-                            .map_or("", |c| c.text.as_str())
-                    )
                 } else if let Some(row) = list.rows.get(list.cursor)
                     && let Key::File(path) = &row.key
                 {

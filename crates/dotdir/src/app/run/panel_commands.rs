@@ -42,7 +42,7 @@ impl DotDir {
             }
             View(mode) => self.set_presentation(pane, mode, window, cx),
             ToggleBrief => {
-                let mode = if self.settings.presentation(pane) == Presentation::Brief {
+                let mode = if self.layout_for(pane, window).presentation == Presentation::Brief {
                     Presentation::Details
                 } else {
                     Presentation::Brief

@@ -715,7 +715,6 @@ fn install_package_with_dependencies(
         || manifest["contributes"]["treeSitterGrammars"].is_array()
         || manifest["contributes"]["remoteProtocols"].is_object()
         || manifest["contributes"]["virtualPanel"].is_object()
-        || manifest["contributes"]["processPanel"].is_object()
         || manifest["contributes"]["dotdirSourceControl"].is_object()
         || manifest["contributes"]["dotdirVirtualDocuments"]
             .as_array()
@@ -1110,7 +1109,6 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
             || contributes["treeSitterGrammars"].is_array()
             || contributes["remoteProtocols"].is_object()
             || contributes["virtualPanel"].is_object()
-            || contributes["processPanel"].is_object()
             || contributes["dotdirSourceControl"].is_object()
             || contributes["dotdirVirtualDocuments"]
                 .as_array()

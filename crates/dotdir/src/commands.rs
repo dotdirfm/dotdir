@@ -20,10 +20,7 @@ pub struct CommandState {
     pub saved_connections: bool,
     pub panel_actions: [bool; 4],
     pub registered_panel: bool,
-    pub process_provider: bool,
-    pub processes: bool,
-    pub process_entry: bool,
-    pub can_stop: bool,
+    pub listing: bool,
     pub collect_results: bool,
     pub temp: bool,
     pub file_listing: bool,
@@ -116,7 +113,6 @@ pub enum Availability {
     RemoteConnections,
     SourceControl,
     AutoFetchSettings,
-    ProcessPanel,
     MutateSelection,
     CreateArchive,
     Parent,
@@ -194,7 +190,6 @@ impl Availability {
             }
             Self::SourceControl => state.source_control_provider,
             Self::AutoFetchSettings => state.auto_fetch_setting,
-            Self::ProcessPanel => state.process_provider,
             #[cfg(target_os = "macos")]
             Self::RemoveQuarantine => {
                 local
@@ -284,16 +279,16 @@ impl Command {
         {
             return true;
         }
+        if state.listing
+            && matches!(
+                self.id,
+                "brief" | "view-brief" | "view-details" | "view-icons"
+            )
+        {
+            return state.panels_visible;
+        }
         if state.registered_panel && self.id == "refresh" {
             return true;
-        }
-        if state.processes {
-            match self.id {
-                "open" | "view" => return state.process_entry,
-                "trash" | "delete-permanently" => return state.can_stop,
-                "refresh" => return true,
-                _ => {}
-            }
         }
         if state.file_listing {
             match self.id {
@@ -318,10 +313,6 @@ impl Command {
 
     pub fn title(&self, state: &CommandState) -> &'static str {
         match self.id {
-            "view" if state.processes => "View Process Information",
-            "trash" if state.processes && !cfg!(windows) => "Terminate Process…",
-            "trash" | "delete-permanently" if state.processes => "Force Terminate Process…",
-            "open" if state.processes => "Reveal Executable",
             "trash" | "delete-permanently" if state.temp => "Remove references",
             "copy" if state.temp_destination => "Add to Temporary Panel",
             "view" if state.directory && state.entry && !state.real_entry => {
@@ -768,13 +759,6 @@ pub const COMMANDS: &[Command] = &[
         key: "f11",
         context: "DotDir",
         availability: Availability::Always,
-    },
-    Command {
-        id: "processes",
-        title: "Processes",
-        key: "",
-        context: "DotDir",
-        availability: Availability::ProcessPanel,
     },
     Command {
         id: "temp-open",
@@ -1791,14 +1775,22 @@ mod tests {
     }
 
     #[test]
-    fn processes_requires_a_registered_provider_even_with_a_restored_tab() {
-        let mut state = CommandState::default();
-        assert!(!available("processes", &state));
-        state.process_provider = true;
-        assert!(available("processes", &state));
-        state.processes = true;
-        state.process_provider = false;
-        assert!(!available("processes", &state));
+    fn registered_panels_expose_only_bound_row_actions() {
+        let mut state = CommandState {
+            registered_panel: true,
+            listing: true,
+            panels_visible: true,
+            ..Default::default()
+        };
+        assert!(available("refresh", &state));
+        for id in ["view-icons", "view-brief", "view-details", "brief"] {
+            assert!(available(id, &state));
+        }
+        assert!(!available("view-columns", &state));
+        assert!(!available("view", &state));
+        state.panel_actions = super::ROW_COMMANDS.map(|id| id == "view" || id == "open");
+        assert!(available("view", &state) && available("open", &state));
+        assert!(!available("trash", &state));
     }
 
     #[test]

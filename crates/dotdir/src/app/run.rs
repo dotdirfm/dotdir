@@ -50,7 +50,7 @@ impl DotDir {
         if self.virtual_command(id, window, cx) {
             return;
         }
-        if self.process_command(id, window, cx) || self.temp_command(id, window, cx) {
+        if self.temp_command(id, window, cx) {
             return;
         }
         let panel = crate::commands::panel::PanelCommand::parse(id);

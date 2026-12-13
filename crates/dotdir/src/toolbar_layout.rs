@@ -32,7 +32,6 @@ fn defaults(scope: &str) -> Vec<String> {
             "parent | new-file view edit | copy move rename mkdir trash | refresh"
         }
         "Virtual" => "view refresh trash",
-        "Processes" => "view refresh trash",
         "Temporary" => "view edit | copy move trash",
         "FileReferences" => "view edit | copy move",
         "Editor" => {
