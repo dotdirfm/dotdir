@@ -520,7 +520,7 @@ fn icon_image(source: ImageSource, size: f32) -> AnyElement {
         .into_any_element()
 }
 fn file_icon(kind: IconKind, palette: Palette, size: f32) -> AnyElement {
-    if kind == IconKind::Folder {
+    if matches!(kind, IconKind::Folder | IconKind::RootFolder) {
         let radius = px(if size > 16. { 4. } else { 1. });
         div()
             .relative()
@@ -548,7 +548,10 @@ fn file_icon(kind: IconKind, palette: Palette, size: f32) -> AnyElement {
             )
             .into_any_element()
     } else {
-        let (glyph, color) = if kind == IconKind::ExpandedFolder {
+        let (glyph, color) = if matches!(
+            kind,
+            IconKind::ExpandedFolder | IconKind::ExpandedRootFolder
+        ) {
             (IconName::FolderOpen, palette.folder)
         } else {
             (IconName::File, palette.muted)
@@ -585,6 +588,7 @@ impl DotDir {
             name,
             kind,
             !self.palette.mode.is_dark(),
+            self.palette.high_contrast,
             size,
             self.palette.fg,
         )
