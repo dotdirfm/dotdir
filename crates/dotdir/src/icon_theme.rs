@@ -404,6 +404,33 @@ mod tests {
         path.file_stem().unwrap().to_string_lossy().into_owned()
     }
     #[test]
+    #[ignore = "requires DOTDIR_TEST_MATERIAL pointing at a staged icon theme"]
+    fn material_port_loads_all_declarative_packs() -> Result<()> {
+        let root = PathBuf::from(std::env::var("DOTDIR_TEST_MATERIAL")?);
+        let choices = IconTheme::choices(&root, None)?;
+        assert_eq!(choices.len(), 11);
+        for (id, _) in choices {
+            let theme = IconTheme::load(&root, Some(&id))?;
+            assert_eq!(theme.icons.len(), 1261);
+            for light in [false, true] {
+                assert_eq!(
+                    icon_name(&theme, "package.JSON", IconKind::File, light),
+                    "nodejs"
+                );
+                assert_eq!(
+                    icon_name(&theme, "src", IconKind::Folder, light),
+                    "folder-src"
+                );
+                assert_eq!(
+                    icon_name(&theme, "Src", IconKind::ExpandedFolder, light),
+                    "folder-src-open"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn selects_individual_icon_themes_from_a_package() {
         let dir = fixture();
         let manifest = dir.path().join("package.json");

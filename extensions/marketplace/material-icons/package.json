@@ -1,0 +1,8 @@
+{
+  "name": "dotdir-material-icons-import",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "material-icon-theme": "5.41.0"
+  }
+}
