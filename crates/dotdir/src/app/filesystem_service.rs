@@ -103,7 +103,7 @@ impl filesystem::Service for Files {
     }
 
     fn write_file(&mut self, uri: &str, data: &[u8]) -> Result<(), String> {
-        self.writable()?;
+        let _awake = self.begin_write()?;
         if data.len() > MAX_TEXT_LIMIT as usize {
             return Err(format!("File write exceeds {MAX_TEXT_LIMIT} bytes"));
         }
@@ -173,7 +173,7 @@ impl filesystem::Service for Files {
     }
 
     fn create_directory(&mut self, uri: &str) -> Result<(), String> {
-        self.writable()?;
+        let _awake = self.begin_write()?;
         match self.local_path(uri)? {
             Some(path) => std::fs::create_dir_all(path).map_err(io_error),
             None => {
@@ -184,7 +184,7 @@ impl filesystem::Service for Files {
     }
 
     fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String> {
-        self.writable()?;
+        let _awake = self.begin_write()?;
         match self.local_entry(uri)? {
             Some(path) => local::remove_path(&path, recursive).map_err(io_error),
             None => {
@@ -195,7 +195,7 @@ impl filesystem::Service for Files {
     }
 
     fn rename(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
-        self.writable()?;
+        let _awake = self.begin_write()?;
         match self.transfer_paths(source, target)? {
             (Some(source), Some(target)) => {
                 local::rename(&source, &target, overwrite).map_err(io_error)
@@ -213,7 +213,7 @@ impl filesystem::Service for Files {
     }
 
     fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
-        self.writable()?;
+        let _awake = self.begin_write()?;
         match self.transfer_paths(source, target)? {
             (Some(source), Some(target)) => {
                 local::copy(&source, &target, overwrite).map_err(io_error)
@@ -232,9 +232,9 @@ impl filesystem::Service for Files {
 }
 
 impl Files {
-    fn writable(&self) -> Result<(), String> {
+    fn begin_write(&self) -> Result<crate::power::FileOperation, String> {
         if self.trusted {
-            Ok(())
+            Ok(crate::power::file_operation())
         } else {
             Err("Workspace is not trusted".into())
         }

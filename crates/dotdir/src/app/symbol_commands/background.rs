@@ -383,8 +383,12 @@ impl DotDir {
         let generation = self.extension_generation;
         let snapshot = open.clone();
         let stop = cancel.clone();
+        // Replace in Files and extension edits can span many short writes.
+        // Cover the whole batch, including rollback, with a single lease.
+        let lease = crate::power::file_operation();
         let preflight = pool.spawn(async move { plan::prepare(changes, &snapshot, &stop) });
         cx.spawn_in(window, async move |this, cx| {
+            let _awake = lease;
             let mut effects = plan::Effects::default();
             let mut label = String::from("preflight");
             let result = async {
