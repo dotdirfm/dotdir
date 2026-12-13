@@ -5,7 +5,7 @@ CallHierarchyIncomingCall	unverified	unverified
 CallHierarchyItem	working (probe)	working (probe)
 CallHierarchyOutgoingCall	unverified	unverified
 CancellationError	unverified	unverified
-CancellationTokenSource	unverified	unverified
+CancellationTokenSource	working (probe)	working (probe)
 ChatRequestTurn	unverified	unverified
 ChatResponseAnchorPart	unverified	unverified
 ChatResponseCommandButtonPart	unverified	unverified
@@ -49,7 +49,7 @@ Diagnostic	unverified	unverified
 DiagnosticRelatedInformation	unverified	unverified
 DiagnosticSeverity	working (probe)	working (probe)
 DiagnosticTag	working (probe)	working (probe)
-Disposable	unverified	unverified
+Disposable	working (probe)	working (probe)
 DocumentDropEdit	working (probe)	working (probe)
 DocumentDropOrPasteEditKind	working (probe)	working (probe)
 DocumentHighlight	working (probe)	working (probe)
@@ -61,7 +61,7 @@ DocumentSymbol	unverified	unverified
 EndOfLine	working (probe)	working (probe)
 EnvironmentVariableMutatorType	working (probe)	working (probe)
 EvaluatableExpression	working (probe)	working (probe)
-EventEmitter	unverified	unverified
+EventEmitter	working (probe)	working (probe)
 ExtensionKind	working (probe)	working (probe)
 ExtensionMode	working (probe)	working (probe)
 FileChangeType	working (probe)	working (probe)
@@ -115,15 +115,15 @@ NotebookEditorRevealType	working (probe)	working (probe)
 NotebookRange	unverified	unverified
 OverviewRulerLane	working (probe)	working (probe)
 ParameterInformation	unverified	unverified
-Position	unverified	unverified
+Position	working (probe)	working (probe)
 ProcessExecution	unverified	unverified
 ProgressLocation	working (probe)	working (probe)
 QuickInputButtonLocation	working (probe)	working (probe)
 QuickInputButtons	unverified	unverified
 QuickPickItemKind	working (probe)	working (probe)
-Range	unverified	unverified
+Range	working (probe)	working (probe)
 RelativePattern	unverified	unverified
-Selection	unverified	unverified
+Selection	working (probe)	working (probe)
 SelectionRange	working (probe)	working (probe)
 SemanticTokens	unverified	unverified
 SemanticTokensBuilder	working (probe)	working (probe)

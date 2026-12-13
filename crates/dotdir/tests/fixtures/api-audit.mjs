@@ -78,6 +78,65 @@
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick', 'QuickInputButtonLocation']);
   {
+    let count = 0;
+    const self = new v.Disposable(() => {
+      count++;
+      self.dispose();
+    });
+    const detached = self.dispose;
+    detached();
+    const group = v.Disposable.from(
+      self,
+      new v.Disposable(() => { throw Error('cleanup'); }),
+      new v.Disposable(() => count++),
+    );
+    assert.throws(() => group.dispose(), /cleanup/);
+    group.dispose();
+    assert.equal(count, 2);
+    verified.add('Disposable');
+
+    const emitter = new v.EventEmitter();
+    const events = [], subscriptions = [];
+    const receiver = {name: 'listener'};
+    commandLog.run('audit.fixture', () => emitter.event(function(value) {
+      events.push([this.name, value, commandLog.getStore()]);
+      emitter.event(next => events.push(next));
+    }, receiver, subscriptions));
+    commandLog.run('other.fixture', () => emitter.fire(1));
+    subscriptions.pop().dispose();
+    emitter.fire(2);
+    emitter.dispose();
+    emitter.event(() => events.push('late'));
+    emitter.fire(3);
+    assert.deepEqual(events, [['listener', 1, 'audit.fixture'], 2]);
+    verified.add('EventEmitter');
+
+    const source = new v.CancellationTokenSource();
+    const seen = [];
+    source.token.onCancellationRequested(() => seen.push(source.token.isCancellationRequested));
+    source.cancel();
+    source.cancel();
+    source.token.onCancellationRequested(function() { seen.push(this.name); }, receiver);
+    source.token.onCancellationRequested(() => seen.push('disposed'), null, subscriptions);
+    subscriptions.pop().dispose();
+    assert.deepEqual(seen, [true]);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(seen, [true, 'listener']);
+    source.dispose();
+    verified.add('CancellationTokenSource');
+
+    const first = new v.Position(1, 3), last = first.translate({lineDelta: 2, characterDelta: -1});
+    assert.ok(last.isEqual(first.with(3, 2)) && last.isAfter(first) && first.isBeforeOrEqual(last));
+    assert.throws(() => first.translate(-2));
+    const selection = new v.Selection(last, first);
+    assert.ok(selection.isReversed && selection.active.isEqual(first) && selection.anchor.isEqual(last));
+    const other = new v.Range(2, 0, 4, 1);
+    assert.ok(selection.contains(first) && selection.union(other).isEqual(new v.Range(1, 3, 4, 1)));
+    assert.ok(selection.intersection(other).isEqual(new v.Range(2, 0, 3, 2)));
+    assert.equal(selection.intersection(new v.Range(4, 0, 5, 0)), undefined);
+    for (const name of ['Position', 'Range', 'Selection']) verified.add(name);
+  }
+  {
     for (const [name, members, first] of [
       ['UIKind',['Desktop','Web'],1],
       ['ExtensionMode',['Production','Development','Test'],1],
@@ -1656,7 +1715,7 @@
     const names = JSON.parse(fs.readFileSync(join(dir, 'exports.json')));
     const contracts = join(dir,'contracts.json');
     if(fs.existsSync(contracts)){
-      const {enums,statics}=JSON.parse(fs.readFileSync(contracts));
+      const {enums,statics,methods={}}=JSON.parse(fs.readFileSync(contracts));
       const mismatches=[];
       for(const [name,members] of Object.entries(enums)){
         const value=name.split('.').reduce((owner,key)=>owner?.[key],v);
@@ -1666,6 +1725,8 @@
       }
       for(const [name,methods] of Object.entries(statics))
         for(const key of methods)if(typeof v[name]?.[key]!=='function')mismatches.push([name,key,'function']);
+      for(const [name,keys] of Object.entries(methods))
+        for(const key of keys)if(typeof v[name]?.prototype?.[key]!=='function')mismatches.push([name,key,'method']);
       fs.writeFileSync(join(dir,process.env.AUDIT_HOST+'.mismatches.json'),JSON.stringify(mismatches));
     }
     const rows = Object.fromEntries(names.map((name) => [name, classify(name)]));
