@@ -108,8 +108,7 @@ impl DotDir {
         window.refresh();
     }
 
-    fn panel_menu_items(&self, menu: &PanelMenu) -> Vec<Item> {
-        let opposite = self.pane_location(1 - menu.pane);
+    fn location_actions(opposite: Location, process_provider: bool) -> Vec<Item> {
         let mut items = vec![
             Item::new(
                 "Same Path as Opposite Panel",
@@ -121,9 +120,17 @@ impl DotDir {
             ),
             Item::new("Enter Path…", Some(Action::EnterPath)),
             Item::new("Save Current Folder As…", Some(Action::SaveAlias)),
-            Item::new("Processes", Some(Action::Processes)),
-            Item::new("New Temporary Panel", Some(Action::Temporary)),
         ];
+        if process_provider {
+            items.push(Item::new("Processes", Some(Action::Processes)));
+        }
+        items.push(Item::new("New Temporary Panel", Some(Action::Temporary)));
+        items
+    }
+
+    fn panel_menu_items(&self, menu: &PanelMenu) -> Vec<Item> {
+        let opposite = self.pane_location(1 - menu.pane);
+        let mut items = Self::location_actions(opposite, self.has_process_provider());
         for (index, (alias, path)) in self
             .aliases()
             .iter()
@@ -631,8 +638,26 @@ fn jump_matches(entries: &[Entry], query: &str, regexp: bool) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::jump_matches;
+    use super::{Action, DotDir, jump_matches};
     use crate::model::{SortOrder, read_directory};
+
+    #[test]
+    fn only_offer_processes_when_a_provider_is_registered() {
+        for enabled in [false, true] {
+            let items = DotDir::location_actions(std::env::temp_dir().into(), enabled);
+            assert_eq!(
+                items
+                    .iter()
+                    .any(|item| matches!(item.action, Some(Action::Processes))),
+                enabled
+            );
+            assert!(
+                items
+                    .iter()
+                    .any(|item| matches!(item.action, Some(Action::Temporary)))
+            );
+        }
+    }
 
     #[test]
     fn jump_matches_visible_entries_in_folder_first_name_order() {

@@ -84,6 +84,7 @@ impl DotDir {
         let editable = document.filter(|d| !d.readonly && !d.saving());
         let location = self.pane_location(self.active);
         CommandState {
+            process_provider: self.has_process_provider(),
             processes: self.process_list(self.active).is_some(),
             process_entry: self.current_process().is_some(),
             can_stop: self.current_process().is_some_and(|p| p.id.can_stop()),

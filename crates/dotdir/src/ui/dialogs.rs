@@ -1338,7 +1338,6 @@ impl DotDir {
                             ("Send to Temporary Panel", "temp-send"),
                         ][..],
                     ),
-                    ("Processes", &[("Processes", "processes")][..]),
                     (
                         crate::bundled::MEDIA.name(),
                         &[("View selected file", "view")][..],

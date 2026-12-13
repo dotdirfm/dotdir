@@ -14,6 +14,7 @@ pub struct RunCommand {
 /// moves focus into an input without changing this command target.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    pub process_provider: bool,
     pub processes: bool,
     pub process_entry: bool,
     pub can_stop: bool,
@@ -107,6 +108,7 @@ pub enum Availability {
     #[cfg(target_os = "macos")]
     RemoveQuarantine,
     RemoteConnections,
+    ProcessPanel,
     MutateSelection,
     CreateArchive,
     Parent,
@@ -180,6 +182,7 @@ impl Availability {
                     && (!state.provider || state.remote_download)
             }
             Self::RemoteConnections => state.panels_visible,
+            Self::ProcessPanel => state.process_provider,
             #[cfg(target_os = "macos")]
             Self::RemoveQuarantine => {
                 local
@@ -750,7 +753,7 @@ pub const COMMANDS: &[Command] = &[
         title: "Processes",
         key: "",
         context: "DotDir",
-        availability: Availability::Always,
+        availability: Availability::ProcessPanel,
     },
     Command {
         id: "temp-open",
@@ -1738,6 +1741,17 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
             .available(state)
+    }
+
+    #[test]
+    fn processes_requires_a_registered_provider_even_with_a_restored_tab() {
+        let mut state = CommandState::default();
+        assert!(!available("processes", &state));
+        state.process_provider = true;
+        assert!(available("processes", &state));
+        state.processes = true;
+        state.process_provider = false;
+        assert!(!available("processes", &state));
     }
 
     #[test]

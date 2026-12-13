@@ -145,6 +145,10 @@ fn row(p: &Info) -> Row {
     }
 }
 impl DotDir {
+    pub(crate) fn has_process_provider(&self) -> bool {
+        self.processes.provider.is_some()
+    }
+
     pub(crate) fn process_list(&self, pane: usize) -> Option<&Listing> {
         let panel = &self.panes[pane];
         match &panel.tabs.get(panel.active)?.content {
@@ -186,7 +190,9 @@ impl DotDir {
         Ok(())
     }
     pub(crate) fn open_processes(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
-        self.refresh_market_installed();
+        if !self.has_process_provider() {
+            return;
+        }
         let index = if let Some(i) = self.panes[pane].tabs.iter().position(
             |t| matches!(&t.content,TabContent::Listing{snapshot,..} if snapshot.processes()),
         ) {
