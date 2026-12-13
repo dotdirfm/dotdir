@@ -382,6 +382,7 @@ async function applyCustomText(edit: import("./vscode_host.js").WorkspaceEdit) {
       for (const edit of edits) {
         if (edit.newText === undefined)
           throw Error("Custom text edits require plain replacement text");
+        if (edit.newEol !== undefined) builder.setEndOfLine(edit.newEol);
         builder.replace(edit.range, edit.newText);
       }
     }),
