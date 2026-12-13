@@ -840,6 +840,7 @@ pub(crate) fn extension_node(node: &Path) -> Command {
         "DOTDIR_SERVICE_PROTOCOL",
         dotdir_extension_api::services::VERSION.to_string(),
     );
+    command.env("DOTDIR_INTERACTIVE_SERVICES", "1");
     command.env("DOTDIR_LOCAL_MUTATIONS", "1");
     if let Some(identity) = HOST_IDENTITY.get() {
         command.env("DOTDIR_HOST_IDENTITY", identity);

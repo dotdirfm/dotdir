@@ -46,6 +46,7 @@ fn production_hosts() {
             let status = Command::new("node")
                 .env("DOTDIR_SERVICE_PROTOCOL", "1")
                 .env("DOTDIR_VSCODE_LANGUAGE", language)
+                .env("DOTDIR_INTERACTIVE_SERVICES", "1")
                 .env("EXPECTED_VERSION", API_VERSION)
                 .env("AUDIT_HOST", name)
                 .arg(&script)
