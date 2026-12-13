@@ -39,7 +39,190 @@ fn kind(entry: &Entry) -> String {
             .unwrap_or_else(|| "File".into())
     }
 }
+
+/// The one viewport renderer for filesystem and provider entries. Only the
+/// data source knows how to populate a cell and route its actions.
+pub(crate) fn panel_grid(
+    layout: PanelLayout,
+    top: usize,
+    scroll_position: f32,
+    len: usize,
+    p: crate::theme::Palette,
+    mut render: impl FnMut(usize) -> AnyElement,
+) -> Div {
+    let mut content = div().flex().flex_1().min_h_0().overflow_hidden();
+    if layout.presentation == Presentation::Icons {
+        let first_row = scroll_position.floor() as usize;
+        let fraction = scroll_position.fract();
+        let mut grid = div()
+            .absolute()
+            .top(px(-fraction * layout.cell_height))
+            .left_0()
+            .right_0()
+            .flex()
+            .flex_col();
+        for row in first_row..first_row + layout.rows + usize::from(fraction > 0.) {
+            let mut line = div().flex().h(px(layout.cell_height)).flex_shrink_0();
+            for col in 0..layout.columns {
+                let index = layout.cell_index(row, col);
+                if index < len {
+                    line = line.child(render(index));
+                } else {
+                    line = line.child(div().flex_1().min_w_0());
+                }
+            }
+            grid = grid.child(line);
+        }
+        content = content.flex_col().child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(layout.rows as f32 * layout.cell_height))
+                .max_h_full()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(grid),
+        );
+    } else {
+        for col in 0..layout.columns {
+            let mut line = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .when(col + 1 < layout.columns, |s| {
+                    s.border_r_1().border_color(p.inactive_outline())
+                });
+            for row in 0..layout.rows {
+                let index = top + layout.cell_index(row, col);
+                if index < len {
+                    line = line.child(render(index));
+                }
+            }
+            content = content.child(line);
+        }
+    }
+
+    content
+}
+pub(crate) struct PanelCell {
+    pub layout: PanelLayout,
+    pub top: usize,
+    pub index: usize,
+    pub active: bool,
+    pub interactive: bool,
+    pub cursor: bool,
+}
+impl PanelCell {
+    pub fn frame(
+        self,
+        item: Stateful<Div>,
+        p: crate::theme::Palette,
+        is_marked: impl Fn(usize) -> bool,
+    ) -> Stateful<Div> {
+        let Self {
+            layout,
+            top,
+            index,
+            active,
+            interactive,
+            cursor,
+        } = self;
+        let marked = is_marked(index);
+        let icons = layout.presentation == Presentation::Icons;
+        item.aria_selected(marked || cursor)
+            .when(cursor && active && interactive, |s| {
+                s.aria_active_descendant()
+            })
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .cursor_default()
+            .when(marked, |s| {
+                let (round_top, round_bottom) = if icons {
+                    (true, true)
+                } else {
+                    let row = (index - top) % layout.rows;
+                    (
+                        row == 0 || !is_marked(index - 1),
+                        row + 1 == layout.rows || !is_marked(index + 1),
+                    )
+                };
+                s.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .left(px(4.))
+                        .right(px(4.))
+                        .bg(p.marked)
+                        .when(round_top, |s| s.rounded_t(px(4.)))
+                        .when(round_bottom, |s| s.rounded_b(px(4.))),
+                )
+            })
+            .when(cursor, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(p.accent.alpha(0.1))
+                        .when(active, |s| s.border_1().border_color(p.accent))
+                        .when(icons, |s| s.rounded(px(5.))),
+                )
+            })
+            .when(interactive && !cursor && !marked, |s| {
+                s.hover(move |s| s.bg(p.selected))
+            })
+    }
+}
+pub(crate) fn icon_caption() -> Div {
+    div()
+        .w_full()
+        .h(px(32.))
+        .text_center()
+        .text_size(px(12.))
+        .line_clamp(2)
+}
+pub(crate) fn icon_cell(item: Stateful<Div>, icon: AnyElement) -> Stateful<Div> {
+    item.flex_col()
+        .items_center()
+        .justify_center()
+        .h(px(112.))
+        .flex_1()
+        .min_w_0()
+        .mx(px(3.))
+        .my(px(2.))
+        .rounded(px(5.))
+        .gap(px(5.))
+        .px(px(4.))
+        .child(icon)
+}
+pub(crate) fn line_cell(item: Stateful<Div>, icon: AnyElement) -> Stateful<Div> {
+    item.items_center()
+        .h(px(26.))
+        .px(px(10.))
+        .gap(px(8.))
+        .child(icon)
+}
 impl DotDir {
+    pub(crate) fn panel_scroll_delta(
+        &self,
+        layout: PanelLayout,
+        event: &ScrollEvent,
+    ) -> Option<f32> {
+        let delta = event.delta.pixel_delta(px(layout.cell_height));
+        let (x, y): (f32, f32) = (delta.x.into(), delta.y.into());
+        if event.modifiers.shift || x.abs() > y.abs() || y == 0. {
+            return None;
+        }
+        let scale = if event.source == ScrollSource::Pointer {
+            self.settings.panel_wheel_scale()
+        } else {
+            1.
+        };
+        Some(-y * scale)
+    }
+
     pub(crate) fn panel_view_selector(&self, pane: usize, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let selected = self.settings.presentation(pane);
@@ -141,7 +324,7 @@ impl DotDir {
             return item.into_any_element();
         }
         let cursor = directory.cursor == index;
-        let marked = directory.marked.contains(&entry.path);
+
         let presentation = layout.presentation;
         let icons = presentation == Presentation::Icons;
         let mut item = div()
@@ -157,56 +340,21 @@ impl DotDir {
                 entry.size,
                 modified(entry),
                 entry.mode & 0o7777
-            ))
-            .aria_selected(marked || cursor)
-            .when(cursor && active && interactive, |s| {
-                s.aria_active_descendant()
-            })
-            .relative()
-            .flex()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .cursor_default()
-            .when(marked, |s| {
-                let (round_top, round_bottom) = if icons {
-                    (true, true)
-                } else {
-                    let row = (index - directory.top) % layout.rows;
-                    let is_marked = |index: usize| {
-                        directory
-                            .entries
-                            .get(index)
-                            .is_some_and(|entry| directory.marked.contains(&entry.path))
-                    };
-                    (
-                        row == 0 || !is_marked(index - 1),
-                        row + 1 == layout.rows || !is_marked(index + 1),
-                    )
-                };
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .left(px(4.))
-                        .right(px(4.))
-                        .bg(p.marked)
-                        .when(round_top, |s| s.rounded_t(px(4.)))
-                        .when(round_bottom, |s| s.rounded_b(px(4.))),
-                )
-            })
-            .when(cursor, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(p.accent.alpha(0.1))
-                        .when(active, |s| s.border_1().border_color(p.accent))
-                        .when(icons, |s| s.rounded(px(5.))),
-                )
-            })
-            .when(interactive && !cursor && !marked, |s| {
-                s.hover(move |s| s.bg(p.selected))
-            });
+            ));
+        item = PanelCell {
+            layout,
+            top: directory.top,
+            index,
+            active,
+            interactive,
+            cursor,
+        }
+        .frame(item, p, |i| {
+            directory
+                .entries
+                .get(i)
+                .is_some_and(|e| directory.marked.contains(&e.path))
+        });
         let warning = (!entry.parent)
             .then(|| crate::display_name::name_warning(&entry.name))
             .flatten();
@@ -289,30 +437,13 @@ impl DotDir {
                     .child(change.badge())
             });
         if icons {
-            item = item
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .h(px(112.))
-                .flex_1()
-                .min_w_0()
-                .mx(px(3.))
-                .my(px(2.))
-                .rounded(px(5.))
-                .gap(px(5.))
-                .px(px(4.))
-                .child(icon)
+            item = icon_cell(item, icon)
                 .children(decorations.map(|d| d.absolute().top(px(6.)).left(px(8.))))
                 .when_some(badge, |item, badge| {
                     item.child(badge.absolute().top(px(6.)).right(px(8.)))
                 })
                 .child(
-                    div()
-                        .w_full()
-                        .h(px(32.))
-                        .text_center()
-                        .text_size(px(12.))
-                        .line_clamp(2)
+                    icon_caption()
                         .when(warning.is_some(), |s| s.text_color(p.error))
                         .child(if warning.is_some() {
                             format!("⚠ {name}")
@@ -321,12 +452,7 @@ impl DotDir {
                         }),
                 );
         } else {
-            item = item
-                .items_center()
-                .h(px(26.))
-                .px(px(10.))
-                .gap(px(8.))
-                .child(icon)
+            item = line_cell(item, icon)
                 .when_some(warning, |item, warning| {
                     item.child(
                         div()
@@ -465,72 +591,23 @@ impl DotDir {
         } else {
             (directory.top / layout.columns) as f32
         };
-        let mut content = div().flex().flex_1().min_h_0().overflow_hidden();
-        if layout.presentation == Presentation::Icons {
-            let first_row = scroll_position.floor() as usize;
-            let fraction = scroll_position.fract();
-            let mut grid = div()
-                .absolute()
-                .top(px(-fraction * layout.cell_height))
-                .left_0()
-                .right_0()
-                .flex()
-                .flex_col();
-            for row in first_row..first_row + layout.rows + usize::from(fraction > 0.) {
-                let mut line = div().flex().h(px(layout.cell_height)).flex_shrink_0();
-                for col in 0..layout.columns {
-                    let index = layout.cell_index(row, col);
-                    if index < directory.entries.len() {
-                        line = line.child(self.panel_item(
-                            (pane, column),
-                            index,
-                            &directory,
-                            layout,
-                            (active, interactive),
-                            cx,
-                        ));
-                    } else {
-                        line = line.child(div().flex_1().min_w_0());
-                    }
-                }
-                grid = grid.child(line);
-            }
-            content = content.flex_col().child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(layout.rows as f32 * layout.cell_height))
-                    .max_h_full()
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .child(grid),
-            );
-        } else {
-            for col in 0..layout.columns {
-                let mut line = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .when(col + 1 < layout.columns, |s| {
-                        s.border_r_1().border_color(p.inactive_outline())
-                    });
-                for row in 0..layout.rows {
-                    let index = directory.top + layout.cell_index(row, col);
-                    if index < directory.entries.len() {
-                        line = line.child(self.panel_item(
-                            (pane, column),
-                            index,
-                            &directory,
-                            layout,
-                            (active, interactive),
-                            cx,
-                        ));
-                    }
-                }
-                content = content.child(line);
-            }
-        }
+        let mut content = panel_grid(
+            layout,
+            directory.top,
+            scroll_position,
+            directory.entries.len(),
+            p,
+            |index| {
+                self.panel_item(
+                    (pane, column),
+                    index,
+                    &directory,
+                    layout,
+                    (active, interactive),
+                    cx,
+                )
+            },
+        );
         if let Some(error) = directory.error.clone() {
             content = content.child(div().p(px(10.)).text_color(p.error).child(error));
         }
@@ -554,11 +631,9 @@ impl DotDir {
                         }),
                     )
                     .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                        let delta = event.delta.pixel_delta(px(layout.cell_height));
-                        let (x, y): (f32, f32) = (delta.x.into(), delta.y.into());
-                        if event.modifiers.shift || x.abs() > y.abs() || y == 0. {
+                        let Some(pixels) = this.panel_scroll_delta(layout, event) else {
                             return;
-                        }
+                        };
                         if layout.presentation == Presentation::Columns
                             && let Some(browser) = this.browser(pane)
                         {
@@ -568,14 +643,9 @@ impl DotDir {
                                 .or_default()
                                 .hold_position();
                         }
-                        let scale = if event.source == ScrollSource::Pointer {
-                            this.settings.panel_wheel_scale()
-                        } else {
-                            1.
-                        };
                         let changed = this
                             .directory_by_id(id)
-                            .is_some_and(|directory| layout.scroll_pixels(directory, -y * scale));
+                            .is_some_and(|directory| layout.scroll_pixels(directory, pixels));
                         cx.stop_propagation();
                         if changed {
                             if let Some(browser) = this.browser_mut(pane) {

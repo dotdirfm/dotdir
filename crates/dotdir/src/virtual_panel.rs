@@ -1,5 +1,6 @@
 //! Interactive listings keep identity separate from display text and sort order.
-use crate::model::{Motion, PanelLayout, Presentation};
+use crate::model::{PanelLayout, PanelViewport, Presentation};
+use crate::panels::{PanelCell, icon_cell, line_cell, panel_grid};
 use crate::{
     app::{DotDir, TabContent},
     archive::Location,
@@ -125,7 +126,7 @@ pub(crate) struct Listing {
     pub cursor: usize,
     pub marked: HashSet<Key>,
     sort: Option<(usize, bool)>,
-    scroll: UniformListScrollHandle,
+    scroll: std::cell::Cell<PanelViewport>,
 }
 pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
@@ -388,7 +389,6 @@ impl Listing {
         self.filter.query = query.trim().to_lowercase();
         let rows = self.filter.full.take().unwrap_or_else(|| self.rows.clone());
         self.refresh(rows);
-        self.reveal();
     }
     fn step_match(&mut self, back: bool) {
         let n = self.rows.len();
@@ -486,6 +486,7 @@ impl Listing {
             .iter()
             .position(|r| Some(&r.key) == key)
             .unwrap_or(self.cursor.min(self.rows.len().saturating_sub(1)));
+        self.reveal();
     }
     fn layout_key(&self) -> String {
         let owner = self.guest.as_ref().map(|g| (&g.extension, &g.command));
@@ -547,7 +548,6 @@ impl Listing {
         self.sort = l.sort;
         let key = self.rows.get(self.cursor).map(|r| r.key.clone());
         self.reorder(key.as_ref());
-        self.reveal();
     }
     fn resize(&mut self, i: usize, x: f32, width: f32) {
         let Some(j) = self.visible().find(|k| *k > i) else {
@@ -580,23 +580,31 @@ impl Listing {
                 .sort_by(|a, b| a.cells[0].text.cmp(&b.cells[0].text));
         }
         self.reorder(key.as_ref());
-        self.reveal();
     }
     fn sort_by(&mut self, i: usize) {
         let key = self.rows.get(self.cursor).map(|r| r.key.clone());
         self.sort = Some((i, self.sort == Some((i, false))));
         self.reorder(key.as_ref());
-        self.reveal();
+    }
+    fn viewport(&self) -> PanelViewport {
+        let mut v = self.scroll.get();
+        v.cursor = self.cursor;
+        v.len = self.rows.len();
+        v
     }
     fn reveal(&self) {
-        if !self.rows.is_empty() {
-            self.scroll.scroll_to_item(
-                self.grid
-                    .get()
-                    .map_or(self.cursor, |g| g.line_of(self.cursor)),
-                ScrollStrategy::Nearest,
-            )
+        if let Some(grid) = self.grid.get() {
+            let mut view = self.viewport();
+            grid.reveal(&mut view);
+            self.scroll.set(view);
         }
+    }
+    fn scroll_pixels(&mut self, grid: PanelLayout, pixels: f32) -> bool {
+        let mut view = self.viewport();
+        let changed = grid.scroll_view(&mut view, pixels);
+        self.cursor = view.cursor;
+        self.scroll.set(view);
+        changed
     }
     pub(crate) fn find_prefix(&mut self, query: &str) {
         if let Some(i) = self.rows.iter().position(|r| {
@@ -611,19 +619,15 @@ impl Listing {
         let key = id.strip_prefix("mark-").unwrap_or(id);
         let last = self.rows.len().saturating_sub(1);
         let next = match crate::commands::panel::PanelCommand::parse(key) {
-            Some(crate::commands::panel::PanelCommand::Move(motion)) => match motion {
-                Motion::First => 0,
-                Motion::Last => last,
-                m => self
-                    .cursor
-                    .saturating_add_signed(
-                        self.grid
-                            .get()
-                            .unwrap_or_else(|| PanelLayout::new(self.mode, 1., 260.))
-                            .delta(m),
-                    )
-                    .min(last),
-            },
+            Some(crate::commands::panel::PanelCommand::Move(motion)) => {
+                let mut view = self.viewport();
+                self.grid
+                    .get()
+                    .unwrap_or_else(|| PanelLayout::new(self.mode, 1., 260.))
+                    .navigate(&mut view, motion);
+                self.scroll.set(view);
+                view.cursor
+            }
             _ => match key {
                 "mark" | "next" => {
                     self.select(self.cursor, true, false);
@@ -696,6 +700,7 @@ impl DotDir {
         {
             list.mode = mode;
             list.grid.set(None);
+            list.scroll.set(PanelViewport::default());
             list.layout.editing = false;
             self.save_listing_layout(pane);
         }
@@ -754,15 +759,19 @@ impl DotDir {
         self.focus_pane(pane, w, cx);
     }
     fn listing_row(
+        &self,
         pane: usize,
         id: u64,
-        index: usize,
+        cell: PanelCell,
         list: &Listing,
-        p: crate::theme::Palette,
         total: f32,
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let row = list.rows.get(index)?;
+    ) -> AnyElement {
+        let index = cell.index;
+        let height = cell.layout.cell_height;
+        let p = self.palette;
+        let row = &list.rows[index];
+
         let key = row.key.clone();
         let style = list.style(&key);
         let color = style.and_then(|s| row_color(s.color.as_deref()?, p));
@@ -770,179 +779,181 @@ impl DotDir {
         let icons = list.mode == Presentation::Icons;
         let details = list.mode == Presentation::Details;
         let target = key.clone();
-        let element = div()
+        let item = div()
             .id(("row", index))
-            .w_full()
+            .role(Role::ListBoxOption)
+            .aria_label(row.cells[0].text.clone())
             .when(list.original(&key).is_some(), |s| {
                 Self::collection_drag(s, pane, key.clone(), p, cx)
+            });
+        let item = cell
+            .frame(item, p, |i| {
+                list.rows
+                    .get(i)
+                    .is_some_and(|r| list.marked.contains(&r.key))
             })
-            .flex()
-            .items_center()
-            .h_full()
-            .when(list.marked.contains(&key), |s| s.bg(p.marked))
-            .when(index == list.cursor, |s| {
-                s.border_1().border_color(p.accent)
-            })
-            .when_some(color, |s, c| s.text_color(c))
-            .when(!details, |s| {
-                let icon = icon.or_else(|| {
-                    crate::app::prompt_ui::icon_character(if row.folder {
-                        "folder"
+            .when_some(color, |s, c| s.text_color(c));
+        let name = row.cells[0].text.clone();
+        let entry_icon = || {
+            let size = if icons { 56. } else { 16. };
+            if let Some(g) = icon {
+                text(g)
+                    .font_family("codicon")
+                    .text_size(px(size))
+                    .line_height(px(size))
+                    .into_any_element()
+            } else {
+                use crate::icon_theme::IconKind;
+                self.entry_icon(
+                    &name,
+                    if row.folder {
+                        IconKind::Folder
                     } else {
-                        "file"
-                    })
-                });
-                s.gap_1()
-                    .px_2()
-                    .when(icons, |s| s.flex_col().justify_center())
-                    .when_some(icon, |s, g| {
-                        s.child(
-                            text(g)
-                                .font_family("codicon")
-                                .when(icons, |s| s.text_size(px(40.)).line_height(px(48.))),
-                        )
-                    })
-                    .child(
-                        text(row.cells[0].text.clone())
-                            .min_w_0()
-                            .max_w_full()
-                            .truncate(),
-                    )
-            })
-            .children(
-                list.visible()
-                    .filter(|_| details)
-                    .enumerate()
-                    .map(|(pos, i)| {
-                        let c = &row.cells[i];
-                        let label = match list.depths.get(index) {
-                            Some(&depth) if depth > 0 && pos == 0 => format!(
-                                "{}└ {}",
-                                "  ".repeat(depth.saturating_sub(1).min(16)),
-                                c.text
-                            ),
-                            _ => c.text.clone(),
-                        };
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .w(relative(list.width(i) / total))
-                            .px_2()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .when_some(icon.filter(|_| pos == 0), |s, g| {
-                                s.child(text(g).font_family("codicon"))
-                            })
-                            .child(text(label).min_w_0().truncate())
-                    }),
+                        IconKind::File
+                    },
+                    size,
+                )
+            }
+        };
+        let element = if icons {
+            icon_cell(item, entry_icon()).child(crate::panels::icon_caption().child(name.clone()))
+        } else if !details {
+            line_cell(item, entry_icon()).child(
+                text(name.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .when(row.folder, |s| s.font_weight(FontWeight::SEMIBOLD)),
             )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                    this.focus_pane(pane, w, cx);
-                    if let Some(list) = this.listing_mut(pane)
-                        && let Some(i) = list.rows.iter().position(|r| r.key == key)
-                    {
-                        list.select(
-                            i,
-                            e.modifiers.platform || e.modifiers.control,
-                            e.modifiers.shift,
-                        );
-                    }
-                    if e.click_count == 2
-                        && let Some(action) = this
-                            .listing_mut(pane)
-                            .and_then(|l| l.guest.as_ref()?.default_action.clone())
-                    {
-                        this.invoke_listing(id, Some(&action), true);
-                    } else if e.click_count == 2
-                        && (this.file_listing(pane).is_some()
-                            || this
-                                .listing(pane)
-                                .is_some_and(|l| l.row_command("open").is_some()))
-                    {
-                        this.run("open", w, cx);
-                    }
-                    cx.notify();
-                }),
-            );
+        } else {
+            item.items_center()
+                .h(px(height))
+                .children(list.visible().enumerate().map(|(pos, i)| {
+                    let c = &row.cells[i];
+                    let label = match list.depths.get(index) {
+                        Some(&depth) if depth > 0 && pos == 0 => format!(
+                            "{}└ {}",
+                            "  ".repeat(depth.saturating_sub(1).min(16)),
+                            c.text
+                        ),
+                        _ => c.text.clone(),
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .w(relative(list.width(i) / total))
+                        .px_2()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .when(
+                            pos == 0 && (icon.is_some() || list.original(&key).is_some()),
+                            |s| s.child(entry_icon()),
+                        )
+                        .child(text(label).min_w_0().truncate())
+                }))
+        }
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                this.focus_pane(pane, w, cx);
+                if let Some(list) = this.listing_mut(pane)
+                    && let Some(i) = list.rows.iter().position(|r| r.key == key)
+                {
+                    list.select(
+                        i,
+                        e.modifiers.platform || e.modifiers.control,
+                        e.modifiers.shift,
+                    );
+                }
+                if e.click_count == 2
+                    && let Some(action) = this
+                        .listing_mut(pane)
+                        .and_then(|l| l.guest.as_ref()?.default_action.clone())
+                {
+                    this.invoke_listing(id, Some(&action), true);
+                } else if e.click_count == 2
+                    && (this.file_listing(pane).is_some()
+                        || this
+                            .listing(pane)
+                            .is_some_and(|l| l.row_command("open").is_some()))
+                {
+                    this.run("open", w, cx);
+                }
+                cx.notify();
+            }),
+        );
         let original = list.original(&target).cloned();
         let folder = row.folder;
         let actions = style.map(|s| s.actions.clone()).unwrap_or_default();
         if original.is_none() && actions.is_empty() {
-            return Some(element.into_any_element());
+            return element.into_any_element();
         }
         let app = cx.weak_entity();
-        Some(
-            element
-                .context_menu(move |mut menu, _, cx| {
-                    if let Some(path) = &original {
-                        for (command, label) in
-                            crate::system_open::menu_actions(folder, false, path.local(), cx)
-                        {
-                            let app = app.clone();
-                            let key = target.clone();
-                            let path = path.clone();
-                            menu =
-                                menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
-                                    let _ = app.update(cx, |this, cx| {
-                                        if this.has_dialog()
-                                            || this.panes[pane]
-                                                .tabs
-                                                .get(this.panes[pane].active)
-                                                .is_none_or(|t| t.id() != id)
-                                        {
-                                            return;
-                                        }
-                                        let Some(list) = this.listing_mut(pane) else {
-                                            return;
-                                        };
-                                        if list.original(&key) != Some(&path) {
-                                            return;
-                                        }
-                                        let Some(index) =
-                                            list.rows.iter().position(|r| r.key == key)
-                                        else {
-                                            return;
-                                        };
-                                        list.cursor = index;
-                                        this.focus_pane(pane, w, cx);
-                                        this.run(command, w, cx);
-                                    });
-                                }));
-                        }
-                    }
-                    for action in &actions {
+        element
+            .context_menu(move |mut menu, _, cx| {
+                if let Some(path) = &original {
+                    for (command, label) in
+                        crate::system_open::menu_actions(folder, false, path.local(), cx)
+                    {
                         let app = app.clone();
                         let key = target.clone();
-                        let action_id = action.id.clone();
-                        menu = menu.item(PopupMenuItem::new(action.label.clone()).on_click(
-                            move |_, w, cx| {
-                                let _ = app.update(cx, |this, cx| {
-                                    if this.has_dialog()
-                                        || this.panes[pane]
-                                            .tabs
-                                            .get(this.panes[pane].active)
-                                            .is_none_or(|t| t.id() != id)
-                                    {
-                                        return;
-                                    }
-                                    if let Some(event) = this
-                                        .listing_mut(pane)
-                                        .and_then(|l| l.context_event(&key, &action_id))
-                                    {
-                                        this.focus_pane(pane, w, cx);
-                                        this.request_row_action(id, event, w, cx);
-                                    }
-                                });
-                            },
-                        ));
+                        let path = path.clone();
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                            let _ = app.update(cx, |this, cx| {
+                                if this.has_dialog()
+                                    || this.panes[pane]
+                                        .tabs
+                                        .get(this.panes[pane].active)
+                                        .is_none_or(|t| t.id() != id)
+                                {
+                                    return;
+                                }
+                                let Some(list) = this.listing_mut(pane) else {
+                                    return;
+                                };
+                                if list.original(&key) != Some(&path) {
+                                    return;
+                                }
+                                let Some(index) = list.rows.iter().position(|r| r.key == key)
+                                else {
+                                    return;
+                                };
+                                list.cursor = index;
+                                this.focus_pane(pane, w, cx);
+                                this.run(command, w, cx);
+                            });
+                        }));
                     }
-                    menu
-                })
-                .into_any_element(),
-        )
+                }
+                for action in &actions {
+                    let app = app.clone();
+                    let key = target.clone();
+                    let action_id = action.id.clone();
+                    menu = menu.item(PopupMenuItem::new(action.label.clone()).on_click(
+                        move |_, w, cx| {
+                            let _ = app.update(cx, |this, cx| {
+                                if this.has_dialog()
+                                    || this.panes[pane]
+                                        .tabs
+                                        .get(this.panes[pane].active)
+                                        .is_none_or(|t| t.id() != id)
+                                {
+                                    return;
+                                }
+                                if let Some(event) = this
+                                    .listing_mut(pane)
+                                    .and_then(|l| l.context_event(&key, &action_id))
+                                {
+                                    this.focus_pane(pane, w, cx);
+                                    this.request_row_action(id, event, w, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
     }
     pub(crate) fn render_listing(
         &self,
@@ -953,15 +964,27 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let view = cx.entity();
-        let grid = self.layout_for(pane, window);
-        if list.grid.replace(Some(grid)).is_none_or(|old| {
-            old.rows != grid.rows
-                || old.columns != grid.columns
-                || old.presentation != grid.presentation
-        }) {
-            list.reveal();
+        // Provider toolbars and filters take a variable number of rows. Use
+        // the measured body, excluding the header, for whole-entry snapping.
+        let grid = list
+            .grid
+            .get()
+            .filter(|g| g.presentation == list.mode)
+            .unwrap_or_else(|| self.layout_for(pane, window));
+        list.grid.set(Some(grid));
+        let mut viewport = list.viewport();
+        grid.reveal(&mut viewport);
+        let mut scroll_position = 0.;
+        if list.mode == Presentation::Icons {
+            let (position, animating) =
+                viewport.icon_scroll_position(grid, cx.reduce_motion(), std::time::Instant::now());
+            if animating {
+                window.request_animation_frame();
+            }
+            scroll_position = position;
         }
+        list.scroll.set(viewport);
+        let view = cx.weak_entity();
         let details = list.mode == Presentation::Details;
         let total: f32 = list.visible().map(|i| list.width(i)).sum();
         let mut header = div()
@@ -1332,49 +1355,71 @@ impl DotDir {
                             && list.row_actions().is_empty(),
                         |s| s.key_context("ExtensionPane"),
                     )
+                    .relative()
+                    .overflow_hidden()
                     .child(
-                        uniform_list(
-                            ("listing-rows", id),
-                            grid.line_count(list.rows.len()),
-                            move |range, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    let Some(list) = this.listing_mut(pane) else {
-                                        return Vec::new();
-                                    };
-                                    range
-                                        .map(|line| {
-                                            div().flex().w_full().h(px(grid.cell_height)).children(
-                                                (0..grid.columns).map(|col| {
-                                                    let index = grid.cell_index(line, col);
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .h_full()
-                                                        .when(
-                                                            col + 1 < grid.columns
-                                                                && grid.presentation
-                                                                    == Presentation::Brief,
-                                                            |s| {
-                                                                s.border_r_1().border_color(
-                                                                    p.inactive_outline(),
-                                                                )
-                                                            },
-                                                        )
-                                                        .children(Self::listing_row(
-                                                            pane, id, index, list, p, total, cx,
-                                                        ))
-                                                }),
-                                            )
-                                        })
-                                        .collect()
-                                })
+                        canvas(
+                            move |bounds, _, cx| {
+                                let width: f32 = bounds.size.width.into();
+                                let height: f32 = bounds.size.height.into();
+                                let measured = PanelLayout::body(grid.presentation, width, height);
+                                if (measured.rows, measured.columns) != (grid.rows, grid.columns) {
+                                    let _ = view.update(cx, |this, cx| {
+                                        if this.panes[pane].tabs[this.panes[pane].active].id() == id
+                                            && let Some(l) = this.listing(pane)
+                                            && l.mode == measured.presentation
+                                        {
+                                            l.grid.set(Some(measured));
+                                            cx.notify();
+                                        }
+                                    });
+                                }
                             },
+                            |_, _, _, _| {},
                         )
-                        .w_full()
-                        .track_scroll(&list.scroll)
-                        .flex_1()
-                        .min_h_0(),
-                    ),
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, w, cx| {
+                        let Some(pixels) = this.panel_scroll_delta(grid, event) else {
+                            return;
+                        };
+                        if this.panes[pane].tabs[this.panes[pane].active].id() != id {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        if this
+                            .listing_mut(pane)
+                            .is_some_and(|l| l.scroll_pixels(grid, pixels))
+                        {
+                            cx.notify();
+                            w.refresh();
+                        }
+                    }))
+                    .child(panel_grid(
+                        grid,
+                        viewport.top,
+                        scroll_position,
+                        list.rows.len(),
+                        p,
+                        |index| {
+                            self.listing_row(
+                                pane,
+                                id,
+                                PanelCell {
+                                    layout: grid,
+                                    top: viewport.top,
+                                    index,
+                                    active: self.active == pane,
+                                    interactive: true,
+                                    cursor: index == list.cursor,
+                                },
+                                list,
+                                total,
+                                cx,
+                            )
+                        },
+                    )),
             )
             .child(
                 text(if list.single() {
@@ -1582,18 +1627,18 @@ mod tests {
         ] {
             let grid = PanelLayout::new(mode, 742., 375.);
             for len in 0..110 {
+                let top = usize::saturating_sub(len, grid.rows * grid.columns);
                 let mut seen = Vec::new();
-                for line in 0..grid.line_count(len) {
+                for line in 0..grid.rows {
                     for col in 0..grid.columns {
-                        let i = grid.cell_index(line, col);
+                        let i = top + grid.cell_index(line, col);
                         if i < len {
-                            assert_eq!(grid.line_of(i), line);
                             seen.push(i);
                         }
                     }
                 }
                 seen.sort();
-                assert_eq!(seen, (0..len).collect::<Vec<_>>());
+                assert_eq!(seen, (top..len).collect::<Vec<_>>());
             }
             let mut list = Listing::new(
                 &TEST,
@@ -1626,6 +1671,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn provider_scroll_snaps_reveals_and_clamps_after_refresh() {
+        use crate::model::{PanelLayout, Presentation};
+        for mode in [
+            Presentation::Brief,
+            Presentation::Icons,
+            Presentation::Details,
+        ] {
+            let g = PanelLayout::body(mode, 742., 375.);
+            let mut l = Listing::new(
+                &TEST,
+                String::new(),
+                (0..101).map(|i| row(&i.to_string(), i)).collect(),
+            );
+            l.mode = mode;
+            l.grid.set(Some(g));
+            let stride = if mode == Presentation::Icons {
+                g.columns
+            } else {
+                1
+            };
+            assert!(!l.scroll_pixels(g, g.cell_height * 0.3));
+            assert!(l.scroll_pixels(g, g.cell_height * 0.3));
+            assert_eq!((l.cursor, l.viewport().top), (stride, stride));
+            assert!(l.move_cursor("last"));
+            assert_eq!(l.cursor, 100);
+            let max_top = 101usize.div_ceil(stride) * stride - g.rows * g.columns;
+            assert_eq!(l.viewport().top, max_top);
+            let resized = PanelLayout::body(mode, 900., 580.);
+            l.grid.set(Some(resized));
+            l.reveal();
+            assert!(l.viewport().top + resized.rows * resized.columns > l.cursor);
+            l.refresh(vec![row("100", 100)]);
+            assert_eq!((l.cursor, l.viewport().top), (0, 0));
+            assert!(!l.scroll_pixels(resized, 100.));
+        }
+    }
+    #[test]
+    fn brief_provider_moves_a_whole_column_at_the_edge() {
+        use crate::model::{PanelLayout, Presentation};
+        let mut l = Listing::new(
+            &TEST,
+            String::new(),
+            (0..21).map(|i| row(&i.to_string(), i)).collect(),
+        );
+        l.mode = Presentation::Brief;
+        l.grid.set(Some(PanelLayout::body(l.mode, 500., 105.)));
+        for _ in 0..2 {
+            l.move_cursor("right");
+        }
+        assert_eq!((l.cursor, l.viewport().top), (8, 4));
+        for _ in 0..2 {
+            l.move_cursor("left");
+        }
+        assert_eq!((l.cursor, l.viewport().top), (0, 0));
+    }
     #[test]
     fn guest_tree_sorts_by_value_and_keeps_orphans_and_cycles_once() {
         let make = |parent: &str| {
