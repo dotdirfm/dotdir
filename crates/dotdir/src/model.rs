@@ -483,6 +483,7 @@ pub struct Directory {
     // Resolve symlinks on the listing worker, never on each paint.
     pub settings_root: Option<PathBuf>,
     pub canonical_folder: Option<PathBuf>,
+    pub is_workspace_root: bool,
     pub id: u64,
     pub path: Location,
     pub entries: Arc<Vec<Entry>>,
@@ -509,6 +510,7 @@ impl Directory {
             entries: Arc::new(vec![]),
             settings_root: None,
             canonical_folder: None,
+            is_workspace_root: false,
             previous_listing: None,
             show_parent: true,
             cursor: 0,
@@ -601,6 +603,7 @@ impl Directory {
         self.restore_top = None;
         self.path = path;
         self.canonical_folder = None;
+        self.is_workspace_root = false;
         self.cursor = 0;
         self.top = 0;
         self.wheel_remainder = 0.;

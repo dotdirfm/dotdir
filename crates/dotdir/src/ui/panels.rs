@@ -207,7 +207,7 @@ impl DotDir {
                         if archive_root {
                             IconKind::File
                         } else {
-                            IconKind::ExpandedFolder
+                            IconKind::folder(browser.current().is_workspace_root, true)
                         },
                     )
                 }

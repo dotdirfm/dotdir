@@ -16,14 +16,31 @@ pub(crate) enum IconKind {
     File,
     Folder,
     ExpandedFolder,
+    RootFolder,
+    ExpandedRootFolder,
 }
 
-#[derive(Default, Deserialize, Clone)]
+impl IconKind {
+    pub fn folder(root: bool, expanded: bool) -> Self {
+        match (root, expanded) {
+            (true, true) => Self::ExpandedRootFolder,
+            (true, false) => Self::RootFolder,
+            (false, true) => Self::ExpandedFolder,
+            (false, false) => Self::Folder,
+        }
+    }
+}
+
+#[derive(Default, Deserialize, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Associations {
     file: Option<String>,
     folder: Option<String>,
     folder_expanded: Option<String>,
+    root_folder: Option<String>,
+    root_folder_expanded: Option<String>,
+    root_folder_names: HashMap<String, String>,
+    root_folder_names_expanded: HashMap<String, String>,
     file_names: HashMap<String, String>,
     file_extensions: HashMap<String, String>,
     folder_names: HashMap<String, String>,
@@ -35,6 +52,8 @@ impl Associations {
         for map in [
             &mut self.file_names,
             &mut self.file_extensions,
+            &mut self.root_folder_names,
+            &mut self.root_folder_names_expanded,
             &mut self.folder_names,
             &mut self.folder_names_expanded,
         ] {
@@ -55,6 +74,15 @@ impl Associations {
         if other.folder_expanded.is_some() {
             self.folder_expanded = other.folder_expanded;
         }
+        if other.root_folder.is_some() {
+            self.root_folder = other.root_folder;
+        }
+        if other.root_folder_expanded.is_some() {
+            self.root_folder_expanded = other.root_folder_expanded;
+        }
+        self.root_folder_names.extend(other.root_folder_names);
+        self.root_folder_names_expanded
+            .extend(other.root_folder_names_expanded);
         self.folder_names_expanded
             .extend(other.folder_names_expanded);
         self.file_names.extend(other.file_names);
@@ -94,6 +122,7 @@ struct ThemeFile {
     associations: Associations,
     #[serde(default)]
     light: Associations,
+    high_contrast: Option<Associations>,
 }
 
 #[derive(Deserialize)]
@@ -129,6 +158,7 @@ pub struct IconTheme {
     revision: std::time::SystemTime,
     dark: Associations,
     light: Associations,
+    high_contrast: Option<Box<[Associations; 2]>>,
     icons: HashMap<String, ThemeIcon>,
 }
 impl IconTheme {
@@ -226,6 +256,18 @@ impl IconTheme {
         let dark = theme.associations.normalized();
         let mut light = dark.clone();
         light.overlay(theme.light.normalized());
+        // Empty contrast blocks are common in generated themes. Do not retain
+        // another pair of large association tables for those.
+        let high_contrast = theme
+            .high_contrast
+            .filter(|overlay| overlay != &Associations::default())
+            .map(|overlay| {
+                let overlay = overlay.normalized();
+                let mut variants = Box::new([dark.clone(), light.clone()]);
+                variants[0].overlay(overlay.clone());
+                variants[1].overlay(overlay);
+                variants
+            });
         Ok(Self {
             root,
             id: contribution.id.clone(),
@@ -238,6 +280,7 @@ impl IconTheme {
             revision,
             dark,
             light,
+            high_contrast,
             icons,
         })
     }
@@ -255,18 +298,29 @@ impl IconTheme {
         name: &str,
         kind: IconKind,
         light: bool,
+        high_contrast: bool,
         size: f32,
         foreground: gpui_kit::Hsla,
     ) -> Option<gpui_kit::ImageSource> {
         Some(
-            self.icon(name, kind, light)?
+            self.icon(name, kind, light, high_contrast)?
                 .image(size, foreground, self.revision),
         )
     }
 
     /// Maps were loaded once; lookup does no filesystem work. GPUI caches images.
-    pub(crate) fn icon(&self, name: &str, kind: IconKind, light: bool) -> Option<&ThemeIcon> {
-        let associations = if light { &self.light } else { &self.dark };
+    pub(crate) fn icon(
+        &self,
+        name: &str,
+        kind: IconKind,
+        light: bool,
+        high_contrast: bool,
+    ) -> Option<&ThemeIcon> {
+        let associations = match (&self.high_contrast, high_contrast) {
+            (Some(variants), true) => &variants[usize::from(light)],
+            _ if light => &self.light,
+            _ => &self.dark,
+        };
         let name = name.to_lowercase();
         let asset = |id: &str| self.icons.get(id);
         if kind == IconKind::File {
@@ -275,7 +329,32 @@ impl IconTheme {
                 .and_then(asset)
                 .or_else(|| associations.file.as_deref().and_then(asset));
         }
-        let expanded = kind == IconKind::ExpandedFolder;
+        let expanded = matches!(
+            kind,
+            IconKind::ExpandedFolder | IconKind::ExpandedRootFolder
+        );
+        if matches!(kind, IconKind::RootFolder | IconKind::ExpandedRootFolder) {
+            let named_open = associations
+                .root_folder_names_expanded
+                .get(&name)
+                .filter(|_| expanded);
+            let default_open = associations
+                .root_folder_expanded
+                .as_ref()
+                .filter(|_| expanded);
+            if let Some(icon) = [
+                named_open,
+                associations.root_folder_names.get(&name),
+                default_open,
+                associations.root_folder.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|id| asset(id))
+            {
+                return Some(icon);
+            }
+        }
         let named_open = expanded
             .then(|| associations.folder_names_expanded.get(&name))
             .flatten();
@@ -398,10 +477,49 @@ mod tests {
         dir
     }
     fn icon_name(theme: &IconTheme, name: &str, kind: IconKind, light: bool) -> String {
-        let ThemeIcon::Image(path) = theme.icon(name, kind, light).unwrap() else {
+        let ThemeIcon::Image(path) = theme.icon(name, kind, light, false).unwrap() else {
             panic!("expected image")
         };
         path.file_stem().unwrap().to_string_lossy().into_owned()
+    }
+    #[test]
+    fn root_and_contrast_mappings_overlay_regular_themes() {
+        let dir = fixture();
+        let path = dir.path().join("dist/icons.json");
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        data["rootFolder"] = json!("named");
+        data["rootFolderNamesExpanded"] = json!({"APPS": "apps-open"});
+        data["highContrast"] =
+            json!({"rootFolderNamesExpanded": {"apps": "src"}, "fileExtensions":{"rs":"test"}});
+        std::fs::write(path, data.to_string()).unwrap();
+        let theme = IconTheme::load(dir.path(), None).unwrap();
+        assert_eq!(
+            icon_name(&theme, "apps", IconKind::RootFolder, false),
+            "named"
+        );
+        assert_eq!(
+            icon_name(&theme, "Apps", IconKind::ExpandedRootFolder, true),
+            "apps-open"
+        );
+        for light in [false, true] {
+            for (name, kind, id) in [
+                ("Apps", IconKind::ExpandedRootFolder, "src"),
+                ("lib.rs", IconKind::File, "test"),
+                ("lib.ts", IconKind::File, "typescript"),
+            ] {
+                assert!(std::ptr::eq(
+                    theme.icon(name, kind, light, true).unwrap(),
+                    &theme.icons[id]
+                ));
+            }
+        }
+        let base = fixture();
+        let plain = IconTheme::load(base.path(), None).unwrap();
+        assert_eq!(
+            icon_name(&plain, "Apps", IconKind::ExpandedRootFolder, true),
+            "apps-light-open"
+        );
     }
     #[test]
     #[ignore = "requires DOTDIR_TEST_MATERIAL pointing at a staged icon theme"]
@@ -412,6 +530,11 @@ mod tests {
         for (id, _) in choices {
             let theme = IconTheme::load(&root, Some(&id))?;
             assert_eq!(theme.icons.len(), 1261);
+            assert!(theme.high_contrast.is_none());
+            assert_eq!(
+                icon_name(&theme, "demo", IconKind::ExpandedRootFolder, false),
+                "folder-root-open"
+            );
             for light in [false, true] {
                 assert_eq!(
                     icon_name(&theme, "package.JSON", IconKind::File, light),
@@ -520,7 +643,7 @@ mod tests {
         let Some(ThemeIcon::Glyph {
             shape,
             color: Some(color),
-        }) = theme.icon(filename, IconKind::File, light)
+        }) = theme.icon(filename, IconKind::File, light, false)
         else {
             panic!("expected a colored font icon for {filename}")
         };
