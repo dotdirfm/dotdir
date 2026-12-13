@@ -9469,7 +9469,8 @@ dependencies = [
 [[package]]
 name = "picky"
 version = "7.0.0-rc.31"
-source = "git+https://github.com/Devolutions/picky-rs?rev=4809f5bfed906cd923acb7960a682ebda369d19d#4809f5bfed906cd923acb7960a682ebda369d19d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b68e625464f8515cc815801b1e3d1c35508cb3075cac16826ef8d676db021e0"
 dependencies = [
  "base64 0.23.1",
  "crypto-bigint",
@@ -9500,7 +9501,8 @@ dependencies = [
 [[package]]
 name = "picky-asn1"
 version = "0.10.2"
-source = "git+https://github.com/Devolutions/picky-rs?rev=4809f5bfed906cd923acb7960a682ebda369d19d#4809f5bfed906cd923acb7960a682ebda369d19d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9e56b8955035e2593f7f7e7f8d30c9c7a0ce5a5e31cc529f8f087a9e0437526"
 dependencies = [
  "oid",
  "serde",
@@ -9511,18 +9513,21 @@ dependencies = [
 
 [[package]]
 name = "picky-asn1-der"
-version = "0.5.8"
-source = "git+https://github.com/Devolutions/picky-rs?rev=4809f5bfed906cd923acb7960a682ebda369d19d#4809f5bfed906cd923acb7960a682ebda369d19d"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b55ef3db66d1c7f6b0c544fb1a3dcf31d39e72e6c1c8c7e8fe212cf03f1b9254"
 dependencies = [
  "picky-asn1",
  "serde",
  "serde_bytes",
+ "zeroize",
 ]
 
 [[package]]
 name = "picky-asn1-x509"
 version = "0.16.0"
-source = "git+https://github.com/Devolutions/picky-rs?rev=4809f5bfed906cd923acb7960a682ebda369d19d#4809f5bfed906cd923acb7960a682ebda369d19d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cec89648519f3512ee2fd81de3a398bd4eeb5f184f5c4c65b49def166aab2be1"
 dependencies = [
  "base64 0.23.1",
  "crypto-bigint",
@@ -9537,7 +9542,8 @@ dependencies = [
 [[package]]
 name = "picky-krb"
 version = "0.13.3"
-source = "git+https://github.com/Devolutions/picky-rs?rev=4809f5bfed906cd923acb7960a682ebda369d19d#4809f5bfed906cd923acb7960a682ebda369d19d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ecfbcdb82e815ca88758119a2fca5b5ff651e5dd3885eef35c88dcf713435c7"
 dependencies = [
  "aes 0.9.4",
  "block-padding 0.4.2",
