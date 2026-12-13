@@ -69,7 +69,7 @@ function documentFromSnapshot(
 ): TextDocument {
   if (existing && !(existing instanceof TextDocument))
     throw new TypeError("Expected a managed text document");
-  const uri = Uri.parse(snapshot.uri);
+  const uri = Uri.parse(snapshot.uri, true);
   const key = uri.toString();
   const document =
     existing ?? managedDocuments.get(key)?.deref() ?? new TextDocument({ ...snapshot, uri });
@@ -371,7 +371,7 @@ async function managedSaveAll(includeUntitled = false) {
     includeUntitled,
   });
   let saved = true;
-  for (const uri of uris) if (!(await managedSave(Uri.parse(uri)))) saved = false;
+  for (const uri of uris) if (!(await managedSave(Uri.parse(uri, true)))) saved = false;
   return saved;
 }
 
@@ -588,7 +588,7 @@ function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number 
         tab.input?.uri?.toString() !== item.uri ||
         tab.input?.viewType !== item.viewType
       ) {
-        const uri = item.uri && Uri.parse(item.uri);
+        const uri = item.uri && Uri.parse(item.uri, true);
         tab.input = !uri
           ? undefined
           : item.viewType
@@ -629,8 +629,8 @@ function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number 
           ? [
               {
                 ...item.diff,
-                original: Uri.parse(item.diff.original),
-                modified: Uri.parse(item.diff.modified),
+                original: Uri.parse(item.diff.original, true),
+                modified: Uri.parse(item.diff.modified, true),
                 documentVersion: document.version,
               },
             ]

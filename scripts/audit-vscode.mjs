@@ -15,7 +15,7 @@ function declarations(file) {
   const program = ts.createProgram([file], { noLib: true, noResolve: true });
   const source = program.getSourceFile(file);
   const checker = program.getTypeChecker();
-  const enums = {}, statics = {}, methodsByType = {};
+  const enums = {}, statics = {}, fields = {}, methodsByType = {};
   assert.equal(source.parseDiagnostics.length, 0, 'Invalid declarations in ' + file);
   const signatures = new Map(),
     runtime = new Set();
@@ -56,9 +56,13 @@ function declarations(file) {
         if (ts.isClassDeclaration(node)) {
           const methods = new Set(), instance = new Set();
           for (const member of node.members) {
-            if (!ts.isMethodDeclaration(member) || member.questionToken || !member.name.text) continue;
+            if (member.questionToken || !member.name?.text) continue;
             const modifiers = ts.getCombinedModifierFlags(member);
             if (modifiers & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) continue;
+            if (ts.isPropertyDeclaration(member) && modifiers & ts.ModifierFlags.Static) {
+              (fields[key] ??= []).push(member.name.text);
+            }
+            if (!ts.isMethodDeclaration(member)) continue;
             const target = modifiers & ts.ModifierFlags.Static ? methods : instance;
             target.add(member.name.text);
           }
@@ -84,7 +88,7 @@ function declarations(file) {
   }
   visit(source.statements);
   assert(runtime.has('window.createQuickPick'));
-  return { signatures, runtime, enums, statics, methodsByType };
+  return { signatures, runtime, enums, statics, fields, methodsByType };
 }
 const before = declarations(await pinned('1.105.0'));
 const after = declarations(process.argv[2] ?? (await pinned(reviewed)));
@@ -104,7 +108,7 @@ const write = (name, value) =>
 write('changes', changes);
 const names = [...after.runtime].sort();
 write('exports', names);
-write('contracts', {enums: after.enums, statics: after.statics, methods: after.methodsByType});
+write('contracts', {enums: after.enums, statics: after.statics, fields: after.fields, methods: after.methodsByType});
 const run = (cmd, args, stdio = 'inherit') =>
   execFileSync(cmd, args, {
     cwd: root,
@@ -150,7 +154,7 @@ console.log(
 // An exploratory declaration file can have different exports by design.
 if (!process.argv[2]) {
   for (const name of ['command', 'language']) {
-    assert.deepEqual(read(name + '.mismatches'), [], name + ' enum values and class methods');
+    assert.deepEqual(read(name + '.mismatches'), [], name + ' enum values and class members');
   }
   // A reviewed snapshot alone can accidentally bless new placeholders.
   for (const [name, ...hosts] of rows) {

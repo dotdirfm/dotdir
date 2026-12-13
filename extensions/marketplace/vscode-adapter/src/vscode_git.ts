@@ -430,7 +430,7 @@ async function runGitCommand(id: string, args: unknown[]) {
     return git.repositories.map((r: Repository) => r.rootUri.toString());
   if (id === "git.api.getRepositoryState") {
     if (typeof args[0] !== "string") throw TypeError("Expected a repository URI");
-    const state = git.getRepository(Uri.parse(args[0]))?.state;
+    const state = git.getRepository(Uri.parse(args[0], true))?.state;
     if (!state) return null;
     const ref = (r: GitRef) => ({ ...r, type: ["Head", "RemoteHead", "Tag"][r.type] });
     const changes = (items: GitChange[]) =>

@@ -1755,7 +1755,7 @@ class LanguageSession {
     if (!files.length) return;
     for (const file of files) {
       if (file.edits && !this.documents.has(file.uri))
-        this.beforeWorkspaceWrite.fire(Uri.parse(file.uri).fsPath);
+        this.beforeWorkspaceWrite.fire(Uri.parse(file.uri, true).fsPath);
     }
     const id = `workspace-edit:${++this.nextEdit}`;
     const ack = new Promise<{ error?: string } | { uri: string; version: number; text: string }[]>(
@@ -1819,8 +1819,8 @@ class LanguageSession {
     }
 
     const paths = files.map(({ oldUri, newUri }: { oldUri: string; newUri: string }) => ({
-      oldUri: Uri.parse(oldUri),
-      newUri: Uri.parse(newUri),
+      oldUri: Uri.parse(oldUri, true),
+      newUri: Uri.parse(newUri, true),
     }));
     return this.prepareFileEdits(this.willRename, paths, token);
   }
@@ -1875,8 +1875,8 @@ class LanguageSession {
     if (!this.renamed.listeners.size) return;
     const event = {
       files: files.map(({ oldUri, newUri }: { oldUri: string; newUri: string }) => ({
-        oldUri: Uri.parse(oldUri),
-        newUri: Uri.parse(newUri),
+        oldUri: Uri.parse(oldUri, true),
+        newUri: Uri.parse(newUri, true),
       })),
     };
     const rename = { id, baseline: workspaceBaseline(this.documents), tasks: [] };
@@ -2076,7 +2076,7 @@ class LanguageSession {
       this.configurationOverrides = this.request.configurationOverrides;
       this.folders = (params.workspaceFolders ?? []).map(
         (folder: { uri: string; name: string }, index: number) => ({
-          uri: Uri.parse(folder.uri),
+          uri: Uri.parse(folder.uri, true),
           name: folder.name,
           index,
         }),
@@ -2105,13 +2105,13 @@ class LanguageSession {
     if (method === "dotdir/prepareCreate" || method === "dotdir/prepareDelete") {
       return this.prepareFileEdits(
         method.endsWith("Create") ? this.willCreate : this.willDelete,
-        params.files.map((uri: string) => Uri.parse(uri)),
+        params.files.map((uri: string) => Uri.parse(uri, true)),
         token,
       );
     }
     if (method === "dotdir/didCreate" || method === "dotdir/didDelete") {
       (method.endsWith("Create") ? this.created : this.deleted).fire({
-        files: params.files.map((uri: string) => Uri.parse(uri)),
+        files: params.files.map((uri: string) => Uri.parse(uri, true)),
       });
       return null;
     }
@@ -2138,7 +2138,7 @@ class LanguageSession {
     }
     if (method === "textDocument/didOpen") {
       const item = params.textDocument;
-      const uri = Uri.parse(item.uri);
+      const uri = Uri.parse(item.uri, true);
       const document = new TextDocument({ ...item, uri, fileName: uri.fsPath });
       // Nested VS Code getters have their own receiver.
       // oxlint-disable-next-line typescript/no-this-alias
@@ -2283,7 +2283,7 @@ class LanguageSession {
       return result && { ...result, documentVersion: document.version };
     }
     if (method === "dotdir/openNavigationTarget") {
-      const uri = Uri.parse(params.uri);
+      const uri = Uri.parse(params.uri, true);
       if (!this.contentProviders.has(uri.scheme)) return false;
       const { line, character } = params.range.start;
       await this.showTextDocument(uri, {
@@ -2473,7 +2473,7 @@ class LanguageSession {
       await this.activating;
       if (method === "dotdir/workspaceSymbols") this.symbolSearchToken = token;
       return this.symbolRows(
-        method === "dotdir/documentSymbols" ? Uri.parse(params.textDocument.uri) : undefined,
+        method === "dotdir/documentSymbols" ? Uri.parse(params.textDocument.uri, true) : undefined,
         params.query ?? "",
         token,
       );

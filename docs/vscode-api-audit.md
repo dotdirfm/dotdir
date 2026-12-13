@@ -60,7 +60,7 @@ Pass a local declaration file as the first argument to compare another release o
 ## Read the results
 
 - `target/vscode-audit/changes.json` contains before and after TypeScript signatures, including interface members and overloads. The comparison ignores documentation and can miss changes in semantics.
-- [Host baseline](vscode-api-hosts.tsv) lists runtime exports and namespace members. The audit also checks every declared enum value and the presence of public static and required instance methods in both hosts. Method presence alone does not establish behavior. The audit loads the real per-extension module in both assembled hosts before starting transport.
+- [Host baseline](vscode-api-hosts.tsv) lists runtime exports and namespace members. The audit also checks every declared enum value and the presence of public static fields, static methods and required instance methods in both hosts. Method presence alone does not establish behavior. The audit loads the real per-extension module in both assembled hosts before starting transport.
 - **Missing** means lookup failed. **Placeholder** identifies shared no-op implementations by function identity. **Partial** records manually reviewed gaps in comments and URI dispatch. **Dynamic** means a language proxy returned a registration function. **Unverified** includes other present exports, getters and possible stubs.
 - **Working (probe)** applies only to the exercised behavior. Checks cover version agreement, named localization arguments, Quick Pick resource labels, prompts, button placement and toggling, and semantic range refresh and disposal. A separate account fixture checks optional ID token preservation. These checks do not exercise native rendering.
 

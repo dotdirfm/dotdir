@@ -490,7 +490,7 @@ function getDiagnostics(
     ...[...diagnosticCollections].flatMap((c) => [...c.keys()]),
   ]);
   return [...keys]
-    .map((key): [vscode.Uri, vscode.Diagnostic[]] => [Uri.parse(key), getDiagnostics(key)])
+    .map((key): [vscode.Uri, vscode.Diagnostic[]] => [Uri.parse(key, true), getDiagnostics(key)])
     .filter(([, items]) => items.length);
 }
 function acceptDiagnostics({ uri, items }: { uri: string; items: WireDiagnostic[] }) {
@@ -504,7 +504,7 @@ function acceptDiagnostics({ uri, items }: { uri: string; items: WireDiagnostic[
         relatedInformation: d.relatedInformation?.map((i) => ({
           message: i.message,
           location: {
-            uri: Uri.parse(i.location.uri),
+            uri: Uri.parse(i.location.uri, true),
             range: new Range(i.location.range.start, i.location.range.end),
           },
         })),
@@ -513,7 +513,7 @@ function acceptDiagnostics({ uri, items }: { uri: string; items: WireDiagnostic[
   );
   if (values.length) foreignDiagnostics.set(uri, values);
   else foreignDiagnostics.delete(uri);
-  diagnosticChanges.fire({ uris: [Uri.parse(uri)] });
+  diagnosticChanges.fire({ uris: [Uri.parse(uri, true)] });
 }
 function createDiagnosticCollection(name = "") {
   const values: DiagnosticMap = new Map();
@@ -549,9 +549,10 @@ function createDiagnosticCollection(name = "") {
       );
       windowEvent({ kind: "diagnostics", uri, items });
     }
-    if (changed.size) diagnosticChanges.fire({ uris: [...changed].map((key) => Uri.parse(key)) });
+    if (changed.size)
+      diagnosticChanges.fire({ uris: [...changed].map((key) => Uri.parse(key, true)) });
   }
-  const clear = () => update([...values.keys()].map((key) => [Uri.parse(key), undefined]));
+  const clear = () => update([...values.keys()].map((key) => [Uri.parse(key, true), undefined]));
   return {
     name,
     set: (uri: vscode.Uri | readonly DiagnosticEntry[], items?: readonly vscode.Diagnostic[]) =>
@@ -565,7 +566,7 @@ function createDiagnosticCollection(name = "") {
       diagnosticCollections.delete(values);
     },
     *[Symbol.iterator](): Generator<[vscode.Uri, readonly vscode.Diagnostic[]]> {
-      for (const [key, items] of values) yield [Uri.parse(key), items];
+      for (const [key, items] of values) yield [Uri.parse(key, true), items];
     },
     forEach(fn: Parameters<vscode.DiagnosticCollection["forEach"]>[0], that?: unknown) {
       for (const [uri, items] of this) fn.call(that, uri, items, this);

@@ -314,8 +314,8 @@ export const providerTypes = {
   SymbolTag: { Deprecated: 1 },
   CompletionItem: class CompletionItem {
     declare label: string | vscode.CompletionItemLabel;
-    declare kind: vscode.CompletionItemKind;
-    constructor(label: string | vscode.CompletionItemLabel, kind: vscode.CompletionItemKind) {
+    declare kind?: vscode.CompletionItemKind;
+    constructor(label: string | vscode.CompletionItemLabel, kind?: vscode.CompletionItemKind) {
       Object.assign(this, { label, kind });
     }
   },
@@ -343,15 +343,16 @@ export const providerTypes = {
   SnippetString,
   Hover: class Hover {
     declare contents: Array<vscode.MarkdownString | vscode.MarkedString>;
-    declare range: vscode.Range;
+    declare range?: vscode.Range;
     constructor(
       contents:
         | vscode.MarkdownString
         | vscode.MarkedString
         | Array<vscode.MarkdownString | vscode.MarkedString>,
-      range: vscode.Range,
+      range?: vscode.Range,
     ) {
-      Object.assign(this, { contents, range });
+      this.contents = Array.isArray(contents) ? contents : [contents];
+      this.range = range;
     }
   },
   Location: class Location {

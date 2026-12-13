@@ -244,13 +244,13 @@ function desktopCommandArguments(args: unknown[]) {
     typeof item.$dotdirMenuUri !== "string"
   )
     return args;
-  const uri = Uri.parse(item.$dotdirMenuUri);
+  const uri = Uri.parse(item.$dotdirMenuUri, true);
   if (!("selection" in item) || !Array.isArray(item.selection)) return [uri];
   return [
     uri,
     item.selection.map((value: unknown) => {
       if (typeof value !== "string") throw TypeError("Expected a selection URI");
-      return Uri.parse(value);
+      return Uri.parse(value, true);
     }),
   ];
 }
@@ -261,7 +261,14 @@ class Uri {
   constructor(url: URL) {
     this.url = url;
   }
-  static parse(value: string) {
+  static parse(value: string, strict = false) {
+    if (typeof value !== "string") throw TypeError("Expected URI string");
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+      if (strict) throw new TypeError("Expected a URI scheme");
+      return new Uri(
+        new URL(value.startsWith("//") ? `file:${value}` : `file:///${value.replace(/^\//, "")}`),
+      );
+    }
     return new Uri(new URL(value));
   }
   static file(path: string) {
@@ -280,6 +287,10 @@ class Uri {
     query?: string;
     fragment?: string;
   }) {
+    if (!/^[a-z][a-z0-9+.-]*$/i.test(scheme)) throw TypeError("Invalid URI scheme");
+    if (authority && path && !path.startsWith("/")) throw TypeError("Expected absolute URI path");
+    if (!authority && path.startsWith("//")) throw TypeError("Unexpected URI authority");
+    if (scheme === "file" && !path.startsWith("/")) path = `/${path}`;
     const host = authority || scheme === "file" ? `//${authority}` : "";
     const encodedPath = path.split("/").map(encodeURIComponent).join("/");
     const search = query ? `?${encodeURIComponent(query)}` : "";
@@ -307,18 +318,27 @@ class Uri {
   get fragment() {
     return decodeURIComponent(this.url.hash.slice(1));
   }
-  with(change: Partial<ReturnType<Uri["toJSON"]>>) {
-    const url = new URL(this.url);
-    if (change.scheme !== undefined) url.protocol = `${change.scheme}:`;
-    if (change.authority !== undefined) url.host = change.authority;
-    if (change.path !== undefined)
-      url.pathname = change.path.split("/").map(encodeURIComponent).join("/");
-    if (change.query !== undefined) url.search = encodeURIComponent(change.query);
-    if (change.fragment !== undefined) url.hash = encodeURIComponent(change.fragment);
-    return new Uri(url);
+  with(change: { [K in keyof ReturnType<Uri["toJSON"]>]?: string | null }) {
+    // WHATWG URL setters silently ignore changes between special and custom
+    // schemes. Build a fresh URL so virtual documents keep their scheme.
+    const parts = this.toJSON();
+    for (const key of Object.keys(parts) as (keyof typeof parts)[]) {
+      const value = change[key];
+      if (value !== undefined) parts[key] = value ?? "";
+    }
+    const updated = Uri.from(parts);
+    // Keep an untouched query opaque, e.g. for signed HTTPS resource URLs.
+    if (change.query === undefined) updated.url.search = this.url.search;
+    if (change.fragment === undefined) updated.url.hash = this.url.hash;
+    return updated;
   }
-  toString() {
-    return this.url.href;
+  toString(skipEncoding = false) {
+    if (!skipEncoding) return this.url.href;
+    const authority = this.authority || this.scheme === "file" ? `//${this.authority}` : "";
+    const path = this.path.replaceAll("?", "%3F").replaceAll("#", "%23");
+    const query = this.query ? `?${this.query.replaceAll("#", "%23")}` : "";
+    const fragment = this.fragment ? `#${this.fragment}` : "";
+    return `${this.scheme}:${authority}${path}${query}${fragment}`;
   }
   toJSON() {
     return {
@@ -1515,7 +1535,7 @@ async function workspaceFiles(
         return key === step.uri && step.bytes !== undefined ? { bytes: step.bytes } : undefined;
       }
     }
-    return { uri: Uri.parse(key) };
+    return { uri: Uri.parse(key, true) };
   }
   async function exists(key: string) {
     const file = projected(key);
@@ -1711,7 +1731,7 @@ function textEditor(job: Job, snapshot: Snapshot) {
 const uriHandlers = new Map();
 async function deliverCallback(extension: string, raw: string, cold = false) {
   try {
-    const uri = Uri.parse(raw);
+    const uri = Uri.parse(raw, true);
     if (uri.scheme !== "dotdir" || uri.authority.toLowerCase() !== extension) return false;
     if (cold && !uriHandlers.has(extension)) {
       const record = extensions.get(extension);
@@ -1751,7 +1771,7 @@ function commandPosition(value: unknown): Position {
 function commandUri(value: unknown): Uri {
   if (value instanceof Uri) return value;
   if (isRecordArgument(value) && typeof value.scheme === "string")
-    return Uri.parse(value.toString());
+    return Uri.parse(value.toString(), true);
   throw TypeError("Expected a URI");
 }
 async function commandHoverResults(uri: vscode.Uri, position: vscode.Position) {
@@ -2208,7 +2228,7 @@ const api = {
           });
           url.search += `${url.search ? "&" : ""}_dotdirRoute=${route}`;
         }
-        return Uri.parse(url.href);
+        return Uri.parse(url.href, true);
       }
       // Both hosts run locally. There is no tunnel or remote authority mapping.
       if (["http", "https", "mailto", "file"].includes(uri.scheme)) return uri;

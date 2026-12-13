@@ -164,7 +164,7 @@ function receiveHistory(event: HistoryEvent) {
       historyView = {
         id: event.view,
         workspace: event.workspace,
-        uri: event.uri ? Uri.parse(event.uri) : undefined,
+        uri: event.uri ? Uri.parse(event.uri, true) : undefined,
       };
       for (const handle of histories.keys())
         void readHistory(handle, false, TimelineTriggerKind.Invoke);

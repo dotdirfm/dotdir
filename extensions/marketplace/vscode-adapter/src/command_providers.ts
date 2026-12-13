@@ -287,15 +287,15 @@ async function commandFileOperation({ owner, id, method, files }: FileOperation)
         const docs = new Map(api.workspace.textDocuments.map((doc) => [doc.uri.toString(), doc]));
         if (method === "dotdir/prepareRename" || method === "dotdir/didRenameFiles") {
           const paths = files.map(({ oldUri, newUri }) => ({
-            oldUri: Uri.parse(oldUri),
-            newUri: Uri.parse(newUri),
+            oldUri: Uri.parse(oldUri, true),
+            newUri: Uri.parse(newUri, true),
           }));
           if (!id) return session.renamed.fire({ files: paths });
           edits = await session.prepareFileEdits(session.willRename, paths, source.token, docs);
         } else {
           const paths = files.map((uri) => {
             if (typeof uri !== "string") throw TypeError("Expected a file URI");
-            return Uri.parse(uri);
+            return Uri.parse(uri, true);
           });
           const create = method === "dotdir/prepareCreate" || method === "dotdir/didCreate";
           if (!id) return (create ? session.created : session.deleted).fire({ files: paths });

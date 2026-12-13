@@ -36,6 +36,7 @@ for (const [name, value] of Object.entries({
   Refactor: "refactor",
   RefactorExtract: "refactor.extract",
   RefactorInline: "refactor.inline",
+  RefactorMove: "refactor.move",
   RefactorRewrite: "refactor.rewrite",
   Source: "source",
   SourceOrganizeImports: "source.organizeImports",
@@ -136,7 +137,7 @@ function unpack(data: unknown): unknown {
       return undefined;
     case "uri":
       if (typeof v !== "string") throw invalid();
-      return Uri.parse(v);
+      return Uri.parse(v, true);
     case "position":
       if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isInteger)) throw invalid();
       return new Position(v[0], v[1]);
