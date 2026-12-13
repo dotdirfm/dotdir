@@ -223,3 +223,13 @@ Messages are scoped to the declaring extension, renderer ID and editor.
 The fixture runs the output bootstrap with a small DOM substitute and checks
 bidirectional messaging, ownership, targeting and cleanup. It does not exercise
 the platform webview. Renderer inheritance and streaming are not implemented.
+
+### 1.150 behavior baseline
+
+Both hosts exercise 425 runtime paths. The only inactive event is the
+intentional telemetry opt-out. The runner first requires the isolated
+editor lifecycle fixture to pass, then runs the activation and service
+fixtures against each production bundle. The tests use simulated desktop
+messages for user choices, credentials, the clipboard and document writes.
+Passing a probe demonstrates the tested behavior, not every overload or
+the complete workbench experience of a third-party extension.
