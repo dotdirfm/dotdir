@@ -266,12 +266,9 @@ worker. DotDir never automatically repeats a failed action.
   `Reply::Preview` or `Reply::Reveal` with an absolute local path for the
   opposite pane. Actions cannot turn display strings into file references.
 
-### Process and remote services
+### Remote services
 
-Enabled, signed native providers declare their services in the manifest. For
-protocol 1, a `panel` worker supplies `processPanel.columns` (the eleven process
-fields in wire order, each with a label and positive width fraction) and
-`visibleColumns`. A `filesystem` worker supplies `remoteProtocols`, mapping
+A `filesystem` worker supplies `remoteProtocols`, mapping
 supported schemes to connection descriptors:
 
 ```json

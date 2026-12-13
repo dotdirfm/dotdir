@@ -34,7 +34,6 @@ impl DotDir {
         }
         self.reset_vscode_host();
         self.vscode_extensions = Default::default();
-        self.processes.configure(None);
         self.native_services = Default::default();
         self.remote_protocols.clear();
         self.filesystems.configure_remote(
@@ -82,8 +81,6 @@ impl DotDir {
         self.native_panels.clear();
         self.native_services = snapshot.services.clone();
         self.remote_protocols = self.native_services.remote_protocols();
-        self.processes
-            .configure(self.native_services.process_service());
 
         for pane in &mut self.panes {
             for tab in &mut pane.tabs {

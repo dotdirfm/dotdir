@@ -107,7 +107,6 @@ impl DotDir {
             &kind,
             PromptKind::CloseTerminal(_)
                 | PromptKind::PanelAction(_)
-                | PromptKind::Terminate { .. }
                 | PromptKind::RemoveLocal { .. }
                 | PromptKind::DeleteArchive(_)
                 | PromptKind::DeleteRemote(_)

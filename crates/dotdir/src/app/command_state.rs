@@ -112,13 +112,10 @@ impl DotDir {
             panel_actions: self.listing(self.active).map_or([false; 4], |l| {
                 crate::commands::ROW_COMMANDS.map(|id| l.row_command(id).is_some())
             }),
+            listing: self.listing(self.active).is_some(),
             registered_panel: self
                 .listing(self.active)
                 .is_some_and(|l| l.native_owner.is_some()),
-            process_provider: self.has_process_provider(),
-            processes: self.process_list(self.active).is_some(),
-            process_entry: self.current_process().is_some(),
-            can_stop: self.current_process().is_some_and(|p| p.id.can_stop()),
             collect_results: matches!(tab,Some(TabContent::References(page)) if page.has_results()),
             temp: self.temp(self.active).is_some(),
             file_listing: self.file_listing(self.active).is_some(),

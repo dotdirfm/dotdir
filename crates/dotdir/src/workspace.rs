@@ -35,7 +35,6 @@ pub(crate) enum SavedTab {
         owner: String,
         title: String,
     },
-    Processes,
     NamedCollection {
         id: i64,
     },
@@ -54,6 +53,9 @@ pub(crate) enum SavedTab {
         readonly: bool,
         byte_mode: Option<ByteViewMode>,
     },
+    // An obsolete panel must not prevent restoration of other tabs or drafts.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

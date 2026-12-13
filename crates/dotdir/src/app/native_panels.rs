@@ -127,14 +127,21 @@ impl DotDir {
         else {
             return;
         };
-        let index=if let Some(i)=self.panes[pane].tabs.iter().position(|tab|matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.native_owner.as_deref()==Some(owner))){
-            i
-        }else{
-            let id=self.id();
-            let tabs=&mut self.panes[pane].tabs;
-            tabs.push(Tab::new(TabContent::Listing{id,snapshot:Listing::pending(owner.into(),title)}));
-            tabs.len()-1
-        };
+        let existing = self.panes[pane].tabs.iter().position(|tab| {
+            let TabContent::Listing { snapshot, .. } = &tab.content else {
+                return false;
+            };
+            snapshot.native_owner.as_deref() == Some(owner)
+        });
+        let index = existing.unwrap_or_else(|| {
+            let id = self.id();
+            let tabs = &mut self.panes[pane].tabs;
+            tabs.push(Tab::new(TabContent::Listing {
+                id,
+                snapshot: Listing::pending(owner.into(), title),
+            }));
+            tabs.len() - 1
+        });
         self.set_tab(pane, index, w, cx);
         self.poll_native_panels(w, cx);
     }
@@ -221,6 +228,7 @@ impl DotDir {
     }
     pub(super) fn enqueue_native(&mut self, id: u64, event: serde_json::Value) {
         let Some(s) = self.native_panels.get_mut(&id) else {
+            self.status = "Panel provider unavailable".into();
             return;
         };
         if event["type"] == "refresh" {

@@ -1,46 +1,55 @@
 //! Native process sampling. Keep one System across samples for CPU deltas.
 use anyhow::{Context, Result, ensure};
 
+use std::path::PathBuf;
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind, Users,
 };
 
-use dotdir_provider_api::{processes::*, recv, send};
+mod panel;
+use dotdir_provider_api::{
+    panel::{Request, Response},
+    recv, send,
+};
 fn main() -> Result<()> {
     ensure!(
         std::env::args().nth(1).as_deref() == Some("--dotdir-v1"),
         "Expected provider protocol v1"
     );
-    let mut monitor = Monitor::default();
+    let mut provider = panel::Processes::default();
     let mut input = std::io::stdin().lock();
     while !std::io::BufRead::fill_buf(&mut input)?.is_empty() {
-        let reply: Response = match recv(&mut input)? {
-            Request::Sample => Ok(monitor.sample()),
-            Request::Terminate {
-                identity,
-                force,
-                host,
-            } => {
-                if identity.pid == host {
-                    Err("Cannot terminate DotDir".into())
-                } else {
-                    identity
-                        .terminate(force)
-                        .map(|_| vec![])
-                        .map_err(|e| e.to_string())
-                }
-            }
-        };
+        let request: Request = recv(&mut input)?;
+        let reply: Response = provider.handle(request).map_err(|e| e.to_string());
         send(std::io::stdout(), &reply)?;
     }
     Ok(())
 }
-trait Control: Sized {
-    fn of(p: &Process) -> Self;
-
-    fn terminate(self, force: bool) -> Result<()>;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+struct Identity {
+    pid: u32,
+    started: u64,
 }
-impl Control for Identity {
+#[derive(Clone)]
+struct Info {
+    id: Identity,
+    name: String,
+    cpu: Option<f32>,
+    bytes: u64,
+    virtual_bytes: u64,
+    read_bytes: u64,
+    written_bytes: u64,
+    user: String,
+    status: String,
+    exe: Option<PathBuf>,
+    parent: Option<u32>,
+    uptime: u64,
+}
+
+impl Identity {
+    fn can_stop(self) -> bool {
+        self.pid > 1 && self.pid != std::process::id() && self.started != 0
+    }
     fn of(p: &Process) -> Self {
         Self {
             pid: p.pid().as_u32(),
@@ -75,7 +84,7 @@ impl Control for Identity {
         Ok(())
     }
 }
-pub struct Monitor {
+struct Monitor {
     sys: System,
     users: Users,
     previous: std::collections::HashSet<Identity>,
@@ -90,7 +99,7 @@ impl Default for Monitor {
     }
 }
 impl Monitor {
-    pub fn sample(&mut self) -> Vec<Info> {
+    fn sample(&mut self) -> Vec<Info> {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             ProcessRefreshKind::new()

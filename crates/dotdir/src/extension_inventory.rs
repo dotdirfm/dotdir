@@ -228,7 +228,7 @@ fn refresh_is_one_scan_across_services() {
     SCANS.with(|count| count.set(0));
     let snapshot = Snapshot::scan(dir.path(), &Default::default());
     assert!(snapshot.services.remote_packages().is_empty());
-    assert!(snapshot.services.process_service().is_none());
+    assert!(snapshot.services.panels().next().is_none());
     assert_eq!(SCANS.with(|count| count.get()), 1);
 }
 

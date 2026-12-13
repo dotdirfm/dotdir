@@ -27,7 +27,6 @@ impl PanelMenu {
 
 enum Action {
     Virtual(String),
-    Processes,
     Temporary,
     Location(Location),
     Bookmark(String),
@@ -109,7 +108,10 @@ impl DotDir {
         window.refresh();
     }
 
-    fn location_actions(opposite: Location, process_provider: bool) -> Vec<Item> {
+    fn location_actions<'a>(
+        opposite: Location,
+        panels: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Vec<Item> {
         let mut items = vec![
             Item::new(
                 "Same Path as Opposite Panel",
@@ -122,19 +124,16 @@ impl DotDir {
             Item::new("Enter Path…", Some(Action::EnterPath)),
             Item::new("Save Current Folder As…", Some(Action::SaveAlias)),
         ];
-        if process_provider {
-            items.push(Item::new("Processes", Some(Action::Processes)));
-        }
+        items.extend(panels.into_iter().map(|(owner, title)| {
+            Item::new(title.to_owned(), Some(Action::Virtual(owner.to_owned())))
+        }));
         items.push(Item::new("New Temporary Panel", Some(Action::Temporary)));
         items
     }
 
     fn panel_menu_items(&self, menu: &PanelMenu) -> Vec<Item> {
         let opposite = self.pane_location(1 - menu.pane);
-        let mut items = Self::location_actions(opposite, self.has_process_provider());
-        items.extend(self.registered_panels().map(|(owner, title)| {
-            Item::new(title.to_owned(), Some(Action::Virtual(owner.to_owned())))
-        }));
+        let mut items = Self::location_actions(opposite, self.registered_panels());
         for (index, (alias, path)) in self
             .aliases()
             .iter()
@@ -218,10 +217,6 @@ impl DotDir {
             Action::Virtual(owner) => {
                 self.modal = None;
                 self.open_native_panel(pane, &owner, window, cx);
-            }
-            Action::Processes => {
-                self.modal = None;
-                self.open_processes(pane, window, cx);
             }
             Action::Temporary => {
                 self.modal = None;
@@ -650,13 +645,16 @@ mod tests {
     use crate::model::{SortOrder, read_directory};
 
     #[test]
-    fn only_offer_processes_when_a_provider_is_registered() {
+    fn locations_follow_registered_providers() {
         for enabled in [false, true] {
-            let items = DotDir::location_actions(std::env::temp_dir().into(), enabled);
+            let items = DotDir::location_actions(
+                std::env::temp_dir().into(),
+                enabled.then_some(("example.jobs", "Jobs")),
+            );
             assert_eq!(
-                items
-                    .iter()
-                    .any(|item| matches!(item.action, Some(Action::Processes))),
+                items.iter().any(
+                    |item| matches!(&item.action, Some(Action::Virtual(id)) if id=="example.jobs")
+                ),
                 enabled
             );
             assert!(

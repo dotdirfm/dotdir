@@ -328,7 +328,6 @@ impl DotDir {
             Some(TabContent::Listing { snapshot, .. }) if snapshot.native_owner.is_some() => {
                 "Virtual"
             }
-            Some(TabContent::Listing { snapshot, .. }) if snapshot.processes() => "Processes",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.file_panel() => "FileReferences",
             Some(TabContent::Directory(_)) => match self.pane_location(self.active) {
@@ -724,10 +723,12 @@ impl DotDir {
                 divider = false;
                 continue;
             }
-            if matches!(
-                id.as_str(),
-                "format-document" | "definition" | "references" | "rename-symbol"
-            ) && !self.command_available(&id, w, cx)
+            if (scope == "Virtual"
+                || matches!(
+                    id.as_str(),
+                    "format-document" | "definition" | "references" | "rename-symbol"
+                ))
+                && !self.command_available(&id, w, cx)
                 && !self.settings.toolbar.layouts.contains_key(scope)
             {
                 continue;
@@ -736,7 +737,6 @@ impl DotDir {
             let split = match scope {
                 "Temporary" | "FileReferences" => false,
                 "Virtual" => id == "trash" && self.command_available("delete-permanently", w, cx),
-                "Processes" => id == "trash" && !cfg!(windows),
                 _ => true,
             };
             let alt: Vec<_> = if split {
@@ -1204,7 +1204,6 @@ mod tests {
             "Temporary",
             "FileReferences",
             "Virtual",
-            "Processes",
             "Source Control",
             "Terminal",
             "Other",

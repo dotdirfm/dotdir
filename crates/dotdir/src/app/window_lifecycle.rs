@@ -373,9 +373,6 @@ impl DotDir {
                 title: snapshot.title.clone(),
             });
         }
-        if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.processes()) {
-            return Some(SavedTab::Processes);
-        }
         if let TabContent::Listing { snapshot, .. } = &tab.content
             && snapshot.temporary()
         {

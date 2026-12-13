@@ -427,10 +427,7 @@ impl Pane {
                     id,
                     snapshot: crate::virtual_panel::Listing::pending(owner, title),
                 }),
-                SavedTab::Processes => Tab::new(TabContent::Listing {
-                    id,
-                    snapshot: crate::virtual_panel::Listing::process_table(),
-                }),
+                SavedTab::Unknown => continue,
                 SavedTab::NamedCollection { id: key } => {
                     let Some(snapshot) = workspace.and_then(|ws| {
                         ws.with_db(|db| crate::virtual_panel::Listing::load_named(db, key))

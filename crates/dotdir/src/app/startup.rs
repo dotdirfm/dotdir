@@ -326,7 +326,6 @@ impl DotDir {
             next_id,
             pending_extensions: Default::default(),
             native_panels: Default::default(),
-            processes: Default::default(),
             last_typeahead: Instant::now(),
             typeahead: String::new(),
             shift_selection: None,
