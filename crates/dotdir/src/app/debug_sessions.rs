@@ -106,6 +106,20 @@ impl DotDir {
         }
     }
 
+    pub(super) fn frame_values(
+        &self,
+        path: &Path,
+    ) -> Vec<dotdir_extension_api::services::debug::InlineValue> {
+        self.debug_sessions
+            .0
+            .iter()
+            .filter(|s| self.debugger_available(s))
+            .flat_map(|s| &s.snapshot.frames)
+            .filter(|f| f.path.as_deref().map(Path::new) == Some(path))
+            .flat_map(|f| f.values.iter().cloned())
+            .collect()
+    }
+
     fn debug_modal(&self) -> Modal {
         let mut items = vec![];
         let mut choices = vec![];
@@ -148,6 +162,9 @@ impl DotDir {
                         .map(|p| frame.line.map_or_else(|| p.clone(), |n| format!("{p}:{n}"))),
                     None,
                 );
+                for value in &frame.values {
+                    add(format!("  {} · {}", value.line, value.text), None, None);
+                }
             }
             for line in state
                 .output

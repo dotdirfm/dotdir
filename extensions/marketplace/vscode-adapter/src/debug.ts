@@ -1,3 +1,4 @@
+import { FrameValues, valuesChanged, type Frame } from "./debug_values";
 import type * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { commandLog, Disposable, EventEmitter, runOwned } from "./events";
@@ -55,7 +56,7 @@ class DebugStackFrame extends DebugThread {
     this.frameId = id;
   }
 }
-type Frame = { name: string; id: number; path?: string; line?: number };
+
 type Status = "starting" | "running" | "stopped" | "ended";
 type Config = vscode.DebugConfiguration;
 type Folder = vscode.WorkspaceFolder | undefined;
@@ -93,6 +94,22 @@ class Session implements vscode.DebugSession {
   status: Status = "starting";
   output = "";
   frames: Frame[] = [];
+  private values = new FrameValues();
+  private onValues?: Disposable;
+  private hover = false;
+  async refreshValues() {
+    const frame = this.frames[0];
+    if (!frame || this.status !== "stopped") return;
+    const values = await this.values.load(
+      frame,
+      (command, args) => this.customRequest(command, args),
+      this.hover,
+    );
+    if (!values || this.frames[0] !== frame) return;
+    const changed = !!frame.values?.length || !!values.length;
+    this.frames = [{ ...frame, values }, ...this.frames.slice(1)];
+    if (changed) this.publish();
+  }
   selected: DebugThread | DebugStackFrame | undefined;
   trackers: Tracker[] = [];
   connection?: Connection;
@@ -123,7 +140,13 @@ class Session implements vscode.DebugSession {
       id: this.id,
       label: this.name,
       status: this.status,
-      frames: this.frames,
+      frames: this.frames.map(({ id, name, path, line, values }) => ({
+        id,
+        name,
+        path,
+        line,
+        values,
+      })),
       output: this.output,
     };
     return runOwned(this.owner, () =>
@@ -240,6 +263,7 @@ class Session implements vscode.DebugSession {
   async stopped(thread: unknown) {
     const revision = ++this.revision;
     this.status = "stopped";
+    this.values.cancel();
     this.frames = [];
     let id = Number(thread);
     if (!Number.isInteger(id)) {
@@ -266,14 +290,17 @@ class Session implements vscode.DebugSession {
             typeof object(f.source).path === "string"
               ? String(object(f.source).path).slice(0, 1000)
               : undefined,
+          column: typeof f.column === "number" ? f.column : undefined,
           line: typeof f.line === "number" ? f.line : undefined,
         }));
     if (this.frames.length) this.selected = new DebugStackFrame(this, id, this.frames[0].id);
     if (current === this) stack.fire(this.selected);
     this.publish();
+    void this.refreshValues().catch(console.warn);
   }
   running() {
     ++this.revision;
+    this.values.cancel();
     this.frames = [];
     this.selected = undefined;
     this.status = "running";
@@ -340,9 +367,11 @@ class Session implements vscode.DebugSession {
       pathFormat: "path",
       supportsRunInTerminalRequest: false,
     });
+    this.hover = caps.supportsEvaluateForHovers === true;
     this.supportsDone = caps.supportsConfigurationDoneRequest === true;
     this.supportsFunctions = caps.supportsFunctionBreakpoints === true;
     if (this.status === "ended") return false;
+    this.onValues = valuesChanged.event(() => void this.refreshValues().catch(console.warn));
     sessions.set(this.id, this);
     current = sessions.get(this.id);
     this.announced = true;
@@ -367,7 +396,9 @@ class Session implements vscode.DebugSession {
   finish(err?: Error, code?: number, signal?: string) {
     if (this.status === "ended") return;
     this.status = "ended";
+    this.onValues?.dispose();
     ++this.revision;
+    this.values.cancel();
     this.frames = [];
     this.selected = undefined;
     if (err) this.track((t) => t.onError?.(err));

@@ -412,3 +412,28 @@ Each snapshot has a stable `id`, a `label`, and a `status` of `starting`,
 while paused. Each response is either null or a pending `continue`, `next`,
 `stepIn`, `stepOut` or `disconnect` action. A native command keeps the
 worker alive for the session. Publish `ended` on exit.
+
+### Notebook providers
+
+Request the `notebooks` service in a trusted workspace. Publish a snapshot with
+a stable per-provider ID, label and monotonically increasing version using
+`dotdir.notebooks.publish`, Rust `Guest::notebook` or the Wasm `notebook` action.
+Use `show: true` to open the cell chooser. Keep publishing while interactive
+to poll for edit, run, cancel, save and close actions. Check the returned version
+before applying any action. Keep serialization and execution in the provider.
+Send plain text output previews, keep the full outputs locally and publish
+`closed: true` after closing. The desktop accepts up to 4096 cells and 3 MiB
+of combined text and output per notebook.
+
+### Debug values
+
+While stopped, any debugger can include up to 128 inline values on stack
+frames in its session snapshot. Give the frame a local path. Each value carries
+a one-based line, the matching source line without its line ending, and a
+single line of text. Values appear in the stack view and alongside matching
+editor lines. Clear frames on resume. Source mismatches suppress the label.
+
+The VS Code adapter queries matching providers for the top frame of an open
+document. It requests up to 100 lines before the stop and limits output to
+32 labels. It evaluates expressions only for adapters supporting hover
+evaluation. Variable lookup uses non-expensive scopes.

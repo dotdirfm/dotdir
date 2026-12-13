@@ -64,6 +64,8 @@ impl Hint {
 
 #[derive(PartialEq)]
 struct Snapshot {
+    debug: Vec<dotdir_extension_api::services::debug::InlineValue>,
+    version: u64,
     providers: Vec<(u64, i32, u64)>,
     color: Hsla,
 }
@@ -88,30 +90,36 @@ impl DotDir {
                 continue;
             };
             let doc = &self.documents[&id];
-            let Some(buffer) = doc.services.primary().cloned() else {
-                continue;
-            };
-            let setting = self.config_catalog.runtime_value(
-                "editor.inlayHints.enabled",
-                &self.settings.vscode,
-                Some(buffer.workspace_root()),
-                Some(&buffer.language),
-                doc.restricted_folder.is_none(),
-            );
-            if setting.as_ref().is_some_and(|v| v == false || v == "off") {
-                continue;
-            }
+            let debug = doc
+                .path
+                .local()
+                .filter(|_| doc.restricted_folder.is_none())
+                .map(|p| self.frame_values(p))
+                .unwrap_or_default();
+            let buffer = doc.services.primary().cloned();
+            let enabled = buffer.as_ref().is_some_and(|buffer| {
+                let setting = self.config_catalog.runtime_value(
+                    "editor.inlayHints.enabled",
+                    &self.settings.vscode,
+                    Some(buffer.workspace_root()),
+                    Some(&buffer.language),
+                    doc.restricted_folder.is_none(),
+                );
+                !setting.as_ref().is_some_and(|v| v == false || v == "off")
+            });
             let buffers: Vec<_> = doc
                 .services
                 .buffers
                 .iter()
-                .filter(|b| b.providers.borrow().inlay_hints)
+                .filter(|b| enabled && b.providers.borrow().inlay_hints)
                 .cloned()
                 .collect();
-            if buffers.is_empty() {
+            if buffers.is_empty() && debug.is_empty() {
                 continue;
             }
             let snapshot = Snapshot {
+                debug,
+                version: doc.version,
                 providers: buffers
                     .iter()
                     .map(|b| {
@@ -152,13 +160,27 @@ impl DotDir {
                     text.line_start_offset(rows.end)
                 },
             );
-            let params = json!({"textDocument":{"uri":buffer.uri()}, "range":{"start":Position::new(rows.start as u32,0),"end":end}});
+            let params = buffer.map(|buffer|json!({"textDocument":{"uri":buffer.uri()}, "range":{"start":Position::new(rows.start as u32,0),"end":end}}));
+            let debug = debug_labels(&text, &snapshot.debug);
+            if !debug.is_empty()
+                || self
+                    .inlay_views
+                    .get(&key)
+                    .is_some_and(|v| !v.snapshot.debug.is_empty())
+            {
+                editor.update(cx, |state, cx| {
+                    state.set_inlay_hints(debug.clone(), color, cx)
+                });
+            }
             let results =
                 std::rc::Rc::new(std::cell::RefCell::new(vec![Vec::new(); buffers.len()]));
+            results.borrow_mut().push(debug);
             let mut tasks = Vec::new();
             for (index, buffer) in buffers.into_iter().enumerate() {
                 let results = results.clone();
-                let params = params.clone();
+                let Some(params) = params.clone() else {
+                    continue;
+                };
                 let text = text.clone();
                 let revision = buffer.revision();
                 let generation = buffer.providers.borrow().inlay_generation;
@@ -259,4 +281,43 @@ fn hints_keep_provider_order_at_equal_offsets() {
         merge_labels(&[vec![a.clone()], vec![b.clone(), c.clone(), a.clone()]]),
         vec![c, a, b]
     );
+}
+
+fn debug_labels(
+    text: &Rope,
+    values: &[dotdir_extension_api::services::debug::InlineValue],
+) -> Vec<(usize, SharedString)> {
+    values
+        .iter()
+        .filter_map(|v| {
+            let row = v.line.checked_sub(1)? as usize;
+            if row >= text.lines_len() {
+                return None;
+            }
+            let line = text.slice_line(row);
+            if line.to_string().trim_end_matches(['\r', '\n']) != v.source {
+                return None;
+            }
+            Some((
+                text.line_start_offset(row) + v.source.len(),
+                format!("  {}", v.text).into(),
+            ))
+        })
+        .collect()
+}
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn inline_value_matches_original_source_and_byte_offset() {
+    let text = Rope::from("first\n🔎 a\nend");
+    let mut value = dotdir_extension_api::services::debug::InlineValue {
+        line: 2,
+        source: "🔎 a".into(),
+        text: "a = 42".into(),
+    };
+    assert_eq!(
+        debug_labels(&text, std::slice::from_ref(&value))[0].0,
+        "first\n🔎 a".len()
+    );
+    value.source = "old".into();
+    assert!(debug_labels(&text, &[value]).is_empty());
 }

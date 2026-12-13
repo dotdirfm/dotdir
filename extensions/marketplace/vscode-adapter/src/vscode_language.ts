@@ -1,3 +1,4 @@
+import { valueProviders } from "./debug_values";
 import { applyNotebookEdit } from "./notebooks";
 import { basename, posix } from "node:path";
 import type * as vscode from "vscode";
@@ -916,6 +917,7 @@ class LanguageSession {
 
     api.languages = new Proxy(
       {
+        ...valueProviders,
         ...transferLanguages,
         getLanguages,
         setTextDocumentLanguage,
