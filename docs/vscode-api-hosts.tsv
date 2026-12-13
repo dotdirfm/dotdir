@@ -14,24 +14,24 @@ ChatResponseMarkdownPart	unverified	unverified
 ChatResponseProgressPart	unverified	unverified
 ChatResponseReferencePart	unverified	unverified
 ChatResponseTurn	unverified	unverified
-ChatResultFeedbackKind	unverified	unverified
+ChatResultFeedbackKind	working (probe)	working (probe)
 CodeAction	unverified	unverified
 CodeActionKind	unverified	unverified
-CodeActionTriggerKind	unverified	unverified
+CodeActionTriggerKind	working (probe)	working (probe)
 CodeLens	working (probe)	working (probe)
 Color	working (probe)	working (probe)
 ColorInformation	working (probe)	working (probe)
 ColorPresentation	working (probe)	working (probe)
 ColorThemeKind	working (probe)	working (probe)
-CommentMode	unverified	unverified
-CommentThreadCollapsibleState	unverified	unverified
-CommentThreadState	unverified	unverified
+CommentMode	working (probe)	working (probe)
+CommentThreadCollapsibleState	working (probe)	working (probe)
+CommentThreadState	working (probe)	working (probe)
 CompletionItem	unverified	unverified
-CompletionItemKind	unverified	unverified
-CompletionItemTag	unverified	unverified
+CompletionItemKind	working (probe)	working (probe)
+CompletionItemTag	working (probe)	working (probe)
 CompletionList	unverified	unverified
-CompletionTriggerKind	unverified	unverified
-ConfigurationTarget	unverified	unverified
+CompletionTriggerKind	working (probe)	working (probe)
+ConfigurationTarget	working (probe)	working (probe)
 CustomExecution	working (probe)	working (probe)
 DataTransfer	working (probe)	working (probe)
 DataTransferItem	working (probe)	working (probe)
@@ -39,44 +39,44 @@ DebugAdapterExecutable	unverified	unverified
 DebugAdapterInlineImplementation	working (probe)	working (probe)
 DebugAdapterNamedPipeServer	unverified	unverified
 DebugAdapterServer	unverified	unverified
-DebugConfigurationProviderTriggerKind	unverified	unverified
-DebugConsoleMode	unverified	unverified
+DebugConfigurationProviderTriggerKind	working (probe)	working (probe)
+DebugConsoleMode	working (probe)	working (probe)
 DebugStackFrame	working (probe)	working (probe)
 DebugThread	working (probe)	working (probe)
 DeclarationCoverage	working (probe)	working (probe)
-DecorationRangeBehavior	unverified	unverified
+DecorationRangeBehavior	working (probe)	working (probe)
 Diagnostic	unverified	unverified
 DiagnosticRelatedInformation	unverified	unverified
-DiagnosticSeverity	unverified	unverified
-DiagnosticTag	unverified	unverified
+DiagnosticSeverity	working (probe)	working (probe)
+DiagnosticTag	working (probe)	working (probe)
 Disposable	unverified	unverified
 DocumentDropEdit	working (probe)	working (probe)
 DocumentDropOrPasteEditKind	working (probe)	working (probe)
 DocumentHighlight	working (probe)	working (probe)
-DocumentHighlightKind	unverified	unverified
+DocumentHighlightKind	working (probe)	working (probe)
 DocumentLink	unverified	unverified
 DocumentPasteEdit	working (probe)	working (probe)
 DocumentPasteTriggerKind	working (probe)	working (probe)
 DocumentSymbol	unverified	unverified
-EndOfLine	unverified	unverified
-EnvironmentVariableMutatorType	unverified	unverified
+EndOfLine	working (probe)	working (probe)
+EnvironmentVariableMutatorType	working (probe)	working (probe)
 EvaluatableExpression	working (probe)	working (probe)
 EventEmitter	unverified	unverified
-ExtensionKind	unverified	unverified
+ExtensionKind	working (probe)	working (probe)
 ExtensionMode	working (probe)	working (probe)
-FileChangeType	unverified	unverified
+FileChangeType	working (probe)	working (probe)
 FileCoverage	working (probe)	working (probe)
 FileDecoration	working (probe)	working (probe)
-FilePermission	unverified	unverified
+FilePermission	working (probe)	working (probe)
 FileSystemError	unverified	unverified
-FileType	unverified	unverified
+FileType	working (probe)	working (probe)
 FoldingRange	working (probe)	working (probe)
-FoldingRangeKind	unverified	unverified
+FoldingRangeKind	working (probe)	working (probe)
 FunctionBreakpoint	working (probe)	working (probe)
 Hover	unverified	unverified
 IndentAction	working (probe)	working (probe)
 InlayHint	unverified	unverified
-InlayHintKind	unverified	unverified
+InlayHintKind	working (probe)	working (probe)
 InlayHintLabelPart	unverified	unverified
 InlineCompletionItem	working (probe)	working (probe)
 InlineCompletionList	working (probe)	working (probe)
@@ -84,10 +84,10 @@ InlineCompletionTriggerKind	working (probe)	working (probe)
 InlineValueEvaluatableExpression	working (probe)	working (probe)
 InlineValueText	working (probe)	working (probe)
 InlineValueVariableLookup	working (probe)	working (probe)
-InputBoxValidationSeverity	unverified	unverified
+InputBoxValidationSeverity	working (probe)	working (probe)
 LanguageModelChatMessage	working (probe)	working (probe)
-LanguageModelChatMessageRole	unverified	unverified
-LanguageModelChatToolMode	unverified	unverified
+LanguageModelChatMessageRole	working (probe)	working (probe)
+LanguageModelChatToolMode	working (probe)	working (probe)
 LanguageModelDataPart	working (probe)	working (probe)
 LanguageModelError	unverified	unverified
 LanguageModelPromptTsxPart	unverified	unverified
@@ -95,10 +95,10 @@ LanguageModelTextPart	unverified	unverified
 LanguageModelToolCallPart	unverified	unverified
 LanguageModelToolResult	working (probe)	working (probe)
 LanguageModelToolResultPart	working (probe)	working (probe)
-LanguageStatusSeverity	unverified	unverified
+LanguageStatusSeverity	working (probe)	working (probe)
 LinkedEditingRanges	working (probe)	working (probe)
 Location	unverified	unverified
-LogLevel	unverified	unverified
+LogLevel	working (probe)	working (probe)
 MarkdownString	unverified	unverified
 McpHttpServerDefinition	unverified	unverified
 McpStdioServerDefinition	unverified	unverified
@@ -108,19 +108,19 @@ NotebookCellOutput	working (probe)	working (probe)
 NotebookCellOutputItem	working (probe)	working (probe)
 NotebookCellStatusBarAlignment	working (probe)	working (probe)
 NotebookCellStatusBarItem	working (probe)	working (probe)
-NotebookControllerAffinity	unverified	unverified
+NotebookControllerAffinity	working (probe)	working (probe)
 NotebookData	working (probe)	working (probe)
 NotebookEdit	working (probe)	working (probe)
-NotebookEditorRevealType	unverified	unverified
+NotebookEditorRevealType	working (probe)	working (probe)
 NotebookRange	unverified	unverified
-OverviewRulerLane	unverified	unverified
+OverviewRulerLane	working (probe)	working (probe)
 ParameterInformation	unverified	unverified
 Position	unverified	unverified
 ProcessExecution	unverified	unverified
-ProgressLocation	unverified	unverified
+ProgressLocation	working (probe)	working (probe)
 QuickInputButtonLocation	working (probe)	working (probe)
 QuickInputButtons	unverified	unverified
-QuickPickItemKind	unverified	unverified
+QuickPickItemKind	working (probe)	working (probe)
 Range	unverified	unverified
 RelativePattern	unverified	unverified
 Selection	unverified	unverified
@@ -131,18 +131,18 @@ SemanticTokensEdit	working (probe)	working (probe)
 SemanticTokensEdits	working (probe)	working (probe)
 SemanticTokensLegend	working (probe)	working (probe)
 ShellExecution	unverified	unverified
-ShellQuoting	unverified	unverified
+ShellQuoting	working (probe)	working (probe)
 SignatureHelp	unverified	unverified
-SignatureHelpTriggerKind	unverified	unverified
+SignatureHelpTriggerKind	working (probe)	working (probe)
 SignatureInformation	unverified	unverified
 SnippetString	working (probe)	working (probe)
 SnippetTextEdit	working (probe)	working (probe)
 SourceBreakpoint	working (probe)	working (probe)
 StatementCoverage	working (probe)	working (probe)
-StatusBarAlignment	unverified	unverified
+StatusBarAlignment	working (probe)	working (probe)
 SymbolInformation	unverified	unverified
-SymbolKind	unverified	unverified
-SymbolTag	unverified	unverified
+SymbolKind	working (probe)	working (probe)
+SymbolTag	working (probe)	working (probe)
 SyntaxTokenType	working (probe)	working (probe)
 TabInputCustom	unverified	unverified
 TabInputNotebook	unverified	unverified
@@ -153,11 +153,11 @@ TabInputTextDiff	unverified	unverified
 TabInputWebview	unverified	unverified
 Task	unverified	unverified
 TaskGroup	unverified	unverified
-TaskPanelKind	unverified	unverified
-TaskRevealKind	unverified	unverified
-TaskScope	unverified	unverified
+TaskPanelKind	working (probe)	working (probe)
+TaskRevealKind	working (probe)	working (probe)
+TaskScope	working (probe)	working (probe)
 TelemetryTrustedValue	working (probe)	working (probe)
-TerminalExitReason	unverified	unverified
+TerminalExitReason	working (probe)	working (probe)
 TerminalLink	working (probe)	working (probe)
 TerminalLocation	working (probe)	working (probe)
 TerminalProfile	working (probe)	working (probe)
@@ -169,24 +169,24 @@ TestRunProfileKind	working (probe)	working (probe)
 TestRunRequest	working (probe)	working (probe)
 TestTag	working (probe)	working (probe)
 TextDocumentChangeReason	working (probe)	working (probe)
-TextDocumentSaveReason	unverified	unverified
-TextEdit	unverified	unverified
+TextDocumentSaveReason	working (probe)	working (probe)
+TextEdit	working (probe)	working (probe)
 TextEditorCursorStyle	working (probe)	working (probe)
 TextEditorLineNumbersStyle	working (probe)	working (probe)
 TextEditorRevealType	working (probe)	working (probe)
-TextEditorSelectionChangeKind	unverified	unverified
+TextEditorSelectionChangeKind	working (probe)	working (probe)
 ThemeColor	unverified	unverified
 ThemeIcon	unverified	unverified
 TimelineItem	working (probe)	working (probe)
 TimelineTriggerKind	working (probe)	working (probe)
 TreeItem	unverified	unverified
-TreeItemCheckboxState	unverified	unverified
-TreeItemCollapsibleState	unverified	unverified
+TreeItemCheckboxState	working (probe)	working (probe)
+TreeItemCollapsibleState	working (probe)	working (probe)
 TypeHierarchyItem	working (probe)	working (probe)
 UIKind	working (probe)	working (probe)
 Uri	unverified	unverified
-ViewColumn	unverified	unverified
-WorkspaceEdit	unverified	unverified
+ViewColumn	working (probe)	working (probe)
+WorkspaceEdit	working (probe)	working (probe)
 authentication	unverified	unverified
 authentication.getAccounts	unverified	unverified
 authentication.getSession	unverified	unverified

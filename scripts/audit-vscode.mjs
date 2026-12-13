@@ -12,12 +12,10 @@ const dir = path.join(root, 'target', 'vscode-audit');
 fs.mkdirSync(dir, { recursive: true });
 const ts = createRequire(path.join(dir, 'audit.cjs'))(process.env.TYPESCRIPT_PATH || 'typescript');
 function declarations(file) {
-  const source = ts.createSourceFile(
-    file,
-    fs.readFileSync(file, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-  );
+  const program = ts.createProgram([file], { noLib: true, noResolve: true });
+  const source = program.getSourceFile(file);
+  const checker = program.getTypeChecker();
+  const enums = {}, statics = {};
   assert.equal(source.parseDiagnostics.length, 0, 'Invalid declarations in ' + file);
   const signatures = new Map(),
     runtime = new Set();
@@ -47,6 +45,21 @@ function declarations(file) {
           ts.isFunctionDeclaration(node)
         )
           runtime.add(key);
+        if (ts.isEnumDeclaration(node)) {
+          enums[key] = {};
+          for (const member of node.members) {
+            const value = checker.getConstantValue(member);
+            assert.notEqual(value, undefined, `Unresolved enum constant in ${key}`);
+            enums[key][member.name.text] = value;
+          }
+        }
+        if (ts.isClassDeclaration(node)) {
+          const methods = node.members.filter(member => ts.isMethodDeclaration(member)
+            && member.modifiers?.some(t => t.kind === ts.SyntaxKind.StaticKeyword)
+            && !member.modifiers.some(t => t.kind === ts.SyntaxKind.PrivateKeyword))
+            .map(member => member.name.text);
+          if (methods.length) statics[key] = [...new Set(methods)];
+        }
         if (node.members) {
           // Include the declaration header (inheritance and type parameters).
           signatures.set(key, [
@@ -66,7 +79,7 @@ function declarations(file) {
   }
   visit(source.statements);
   assert(runtime.has('window.createQuickPick'));
-  return { signatures, runtime };
+  return { signatures, runtime, enums, statics };
 }
 const before = declarations(await pinned('1.105.0'));
 const after = declarations(process.argv[2] ?? (await pinned(reviewed)));
@@ -86,6 +99,7 @@ const write = (name, value) =>
 write('changes', changes);
 const names = [...after.runtime].sort();
 write('exports', names);
+write('contracts', {enums: after.enums, statics: after.statics});
 const run = (cmd, args, stdio = 'inherit') =>
   execFileSync(cmd, args, {
     cwd: root,
@@ -130,6 +144,9 @@ console.log(
 
 // An exploratory declaration file can have different exports by design.
 if (!process.argv[2]) {
+  for (const name of ['command', 'language']) {
+    assert.deepEqual(read(name + '.mismatches'), [], name + ' enum values and static methods');
+  }
   // A reviewed snapshot alone can accidentally bless new placeholders.
   for (const [name, ...hosts] of rows) {
     if (!before.runtime.has(name))

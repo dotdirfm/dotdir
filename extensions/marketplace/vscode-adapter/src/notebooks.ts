@@ -8,7 +8,7 @@ import type * as vscode from "vscode";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
-import { api, Uri, TextDocument } from "./vscode_host";
+import { api, Uri, TextDocument, changeLineEndings } from "./vscode_host";
 import { windowRequest } from "./extension_commands";
 import { CancellationTokenSource } from "./vscode_prompts";
 import {
@@ -595,6 +595,11 @@ export function applyNotebookEdit(edit: Edit): boolean | undefined {
   const cell = cells.get(uri.toString());
   if (cell) {
     const doc = cell.document;
+    const eol = changeLineEndings(doc, changes as vscode.TextEdit[]);
+    if (eol) {
+      cell.edit(eol.newText);
+      return true;
+    }
     let text = doc.getText(),
       limit = text.length;
     const edits = changes.map((value) => {

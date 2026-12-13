@@ -1229,6 +1229,12 @@ function editorState(snapshot: import("./generated.js").Snapshot) {
 }
 
 class TextEdit {
+  newEol?: vscode.EndOfLine;
+  static setEndOfLine(eol: vscode.EndOfLine) {
+    const edit = new TextEdit(new Range(0, 0, 0, 0), "");
+    edit.newEol = eol;
+    return edit;
+  }
   declare range: vscode.Range;
   declare newText: string;
 
@@ -1244,6 +1250,39 @@ class TextEdit {
   static delete(range: vscode.Range) {
     return TextEdit.replace(range, "");
   }
+}
+
+// The guest text protocol has range edits. Compose EOL and ordinary changes
+// against the same revision, then send a single replacement when EOL is set.
+export function changeLineEndings(
+  doc: vscode.TextDocument,
+  edits: readonly { range: vscode.Range; newText?: string; newEol?: vscode.EndOfLine }[],
+) {
+  const eol = edits.findLast((e) => e.newEol !== undefined)?.newEol;
+  if (eol === undefined) return;
+  if (eol !== 1 && eol !== 2) throw new RangeError("Invalid line ending");
+  const source = doc.getText();
+  const offset = (p: vscode.Position) => {
+    const n = doc.offsetAt(p);
+    if (!doc.positionAt(n).isEqual(p)) throw new RangeError("Invalid edit position");
+    return n;
+  };
+  const changes = edits
+    .map((e) => ({ start: offset(e.range.start), end: offset(e.range.end), text: e.newText }))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const parts: string[] = [];
+  let end = 0;
+  for (const change of changes) {
+    if (change.start < end || change.end < change.start || typeof change.text !== "string")
+      throw new Error("Overlapping or invalid line ending edit");
+    parts.push(source.slice(end, change.start), change.text);
+    end = change.end;
+  }
+  parts.push(source.slice(end));
+  return new TextEdit(
+    new Range(doc.positionAt(0), doc.positionAt(source.length)),
+    parts.join("").replace(/\r\n|\r|\n/g, eol === 2 ? "\r\n" : "\n"),
+  );
 }
 
 // Save listeners run in registration order. Stage their edits on a private copy
@@ -1307,7 +1346,9 @@ async function collectSaveEdits(source?: TextDocument) {
         }),
       ]);
       if (document.version !== version) return [];
-      const edits = results.filter(Array.isArray).flat();
+      const proposed = results.filter(Array.isArray).flat();
+      const replacement = changeLineEndings(document, proposed);
+      const edits = replacement ? [replacement] : proposed;
       if (!edits.length) continue;
       const offset = (position: vscode.Position) => {
         if (
@@ -1358,7 +1399,7 @@ async function collectSaveEdits(source?: TextDocument) {
 
 type EditMetadata = vscode.WorkspaceEditEntryMetadata;
 type Change =
-  | { range: vscode.Range; newText: string; snippet?: never }
+  | { range: vscode.Range; newText: string; newEol?: vscode.EndOfLine; snippet?: never }
   | { range: vscode.Range; snippet: vscode.SnippetString; newText?: never };
 type EditEntry = Change | [Change, EditMetadata?];
 type EditGroup = Map<string, [vscode.Uri, EditEntry[]]>;
@@ -1518,7 +1559,14 @@ async function workspaceFiles(
       if (uri.scheme !== "file") throw new Error("Workspace edits require local files");
       const key = uri.toString();
       const edits = entries.map(
-        (entry): { range: vscode.Range; newText?: string; snippet?: string } => {
+        (
+          entry,
+        ): {
+          range: vscode.Range;
+          newText?: string;
+          newEol?: vscode.EndOfLine;
+          snippet?: string;
+        } => {
           const [item, metadata] = Array.isArray(entry) ? entry : [entry];
           if (
             metadata?.needsConfirmation ||
@@ -1527,7 +1575,12 @@ async function workspaceFiles(
           ) {
             throw new Error(`Unsupported workspace edit in ${uri.fsPath}`);
           }
-          return { range: item.range, newText: item.newText, snippet: item.snippet?.value };
+          return {
+            range: item.range,
+            newText: item.newText,
+            snippet: item.snippet?.value,
+            ...("newEol" in item ? { newEol: item.newEol } : {}),
+          };
         },
       );
       if (!edits.length) continue;
@@ -1556,6 +1609,14 @@ async function workspaceFiles(
             delete e.snippet;
           }
       }
+      if (edits.some((e) => e.newEol !== undefined)) {
+        const text =
+          typeof source === "string"
+            ? source
+            : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
+        const replacement = changeLineEndings(new TextDocument({ uri, text, version: 1 }), edits);
+        if (replacement) edits.splice(0, edits.length, replacement);
+      }
       files.push({ uri: key, digest: [...createHash("sha256").update(source).digest()], edits });
       if (edit.operations.length > 1) {
         const doc = new TextDocument({ uri, text: source.toString(), version: 1 });
@@ -1576,8 +1637,9 @@ async function workspaceFiles(
 
 function collectEditorEdits(
   document: vscode.TextDocument,
-  callback: (builder: Pick<vscode.TextEditorEdit, "replace" | "insert" | "delete">) => void,
+  callback: (builder: vscode.TextEditorEdit) => void,
 ) {
+  let newEol: vscode.EndOfLine | undefined;
   const edits: { start: vscode.Position; end: vscode.Position; text: string }[] = [];
   const add = (range: vscode.Range, text: string) => {
     if (typeof text !== "string") throw new TypeError("Expected replacement text");
@@ -1585,6 +1647,9 @@ function collectEditorEdits(
     edits.push({ start: range.start, end: range.end, text: text.replace(/\r?\n/g, eol) });
   };
   callback({
+    setEndOfLine(value) {
+      newEol = value;
+    },
     replace(range: vscode.Position | vscode.Range, text: string) {
       add("line" in range ? new Range(range, range) : range, text);
     },
@@ -1595,6 +1660,14 @@ function collectEditorEdits(
       add(range, "");
     },
   });
+  if (newEol !== undefined) {
+    const all = edits.map((e) => new TextEdit(new Range(e.start, e.end), e.text));
+    all.push(TextEdit.setEndOfLine(newEol));
+    const replacement = changeLineEndings(document, all)!;
+    return [
+      { start: replacement.range.start, end: replacement.range.end, text: replacement.newText },
+    ];
+  }
   return edits;
 }
 
@@ -1807,7 +1880,17 @@ async function requestIdentity(
   }
 }
 
-const inactiveEvent = () => new Disposable(() => {});
+// Telemetry policy is immutable. Honor VS Code subscription ownership
+// without retaining callbacks that can never be invoked.
+const inactiveEvent = <T>(
+  _: (value: T) => unknown,
+  _receiver?: unknown,
+  subscriptions?: vscode.Disposable[],
+) => {
+  const disposable = new Disposable(() => {});
+  subscriptions?.push(disposable);
+  return disposable;
+};
 const identity = JSON.parse(process.env.DOTDIR_HOST_IDENTITY || "{}");
 delete process.env.DOTDIR_HOST_IDENTITY;
 const shellChanged = new EventEmitter(),
@@ -2467,7 +2550,7 @@ const api = {
         targetEditor:
           | NonNullable<typeof liveEditors>["visible"][number]
           | ReturnType<typeof textEditor>,
-        edit: Pick<vscode.TextEditorEdit, "replace" | "insert" | "delete">,
+        edit: vscode.TextEditorEdit,
         ...args: unknown[]
       ) => void,
       thisArg?: unknown,

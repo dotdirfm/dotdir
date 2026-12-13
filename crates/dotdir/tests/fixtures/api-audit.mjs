@@ -1211,7 +1211,11 @@
       sendErrorData() { calls.push('error'); },
       flush() { calls.push('flush'); }
     });
-    const listener = v.env.onDidChangeTelemetryEnabled(() => calls.push('enabled'));
+    const subscriptions=[];
+    const listener = v.env.onDidChangeTelemetryEnabled(() => calls.push('enabled'),null,subscriptions);
+    const loggerListener = logger.onDidChangeEnableStates(() => calls.push('state'),null,subscriptions);
+    assert.deepEqual(subscriptions,[listener,loggerListener]);
+    loggerListener.dispose();
     logger.logUsage('ignored', { wrapped });
     logger.logError(new Error('ignored'));
     logger.dispose();
@@ -1602,6 +1606,29 @@
       fs.readFile=read;fs.writeFile=write;windowEvent=saved;settings.isTrusted=trust;
     }
   }
+  {
+    const uri=v.Uri.file('/fixture-lines.ts'), key=uri.toString();
+    const doc=documentFromSnapshot({uri:key,languageId:'typescript',text:'a\r\nb\nc🔎',version:1,revision:'initial'});
+    const replacement=v.TextEdit.replace(new v.Range(1,0,1,1),'x\ny');
+    const edit=new v.WorkspaceEdit();
+    edit.set(uri,[replacement,v.TextEdit.setEndOfLine(v.EndOfLine.CRLF)]);
+    const [file]=await workspaceFiles(edit,new Map([[key,doc]]),{started:Date.now(),versions:new Map([[key,1]])});
+    assert.equal(file.edits.length,1);assert.equal(file.edits[0].newText,'a\r\nx\r\ny\r\nc🔎');
+    assert.equal(file.edits[0].range.end.character,3);
+    const fromBuilder=collectEditorEdits(doc,b=>{
+      b.insert(new v.Position(0,1),'!');
+      b.setEndOfLine(v.EndOfLine.LF);
+    });
+    assert.equal(fromBuilder[0].text,'a!\nb\nc🔎');
+    const listener=v.workspace.onWillSaveTextDocument(e=>e.waitUntil(Promise.resolve([v.TextEdit.setEndOfLine(v.EndOfLine.LF)])));
+    try {
+      const batches=await collectSaveEdits(doc);
+      assert.equal(batches.at(-1)[0].newText,'a\nb\nc🔎');
+      assert.equal(doc.getText(),'a\r\nb\nc🔎');
+    } finally {listener.dispose()}
+    assert.throws(()=>collectEditorEdits(doc,b=>b.setEndOfLine(42)),/Invalid line ending/);
+    verified.add('TextEdit');verified.add('WorkspaceEdit');
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,
@@ -1627,6 +1654,20 @@
   const dir = process.env.DOTDIR_API_AUDIT_DIR;
   if (dir) {
     const names = JSON.parse(fs.readFileSync(join(dir, 'exports.json')));
+    const contracts = join(dir,'contracts.json');
+    if(fs.existsSync(contracts)){
+      const {enums,statics}=JSON.parse(fs.readFileSync(contracts));
+      const mismatches=[];
+      for(const [name,members] of Object.entries(enums)){
+        const value=name.split('.').reduce((owner,key)=>owner?.[key],v);
+        for(const [key,expected] of Object.entries(members))
+          if(value?.[key]!==expected)mismatches.push([name,key,expected,value?.[key]]);
+        if(!mismatches.some(([n])=>n===name))verified.add(name);
+      }
+      for(const [name,methods] of Object.entries(statics))
+        for(const key of methods)if(typeof v[name]?.[key]!=='function')mismatches.push([name,key,'function']);
+      fs.writeFileSync(join(dir,process.env.AUDIT_HOST+'.mismatches.json'),JSON.stringify(mismatches));
+    }
     const rows = Object.fromEntries(names.map((name) => [name, classify(name)]));
     fs.writeFileSync(join(dir, process.env.AUDIT_HOST + '.json'), JSON.stringify(rows, null, 2));
   }

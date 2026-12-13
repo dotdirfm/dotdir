@@ -397,6 +397,8 @@ export const providerTypes = {
     "Event",
     "Operator",
     "TypeParameter",
+    "User",
+    "Issue",
   ]),
   CompletionItemTag: enumValues(["Deprecated"], 1),
 };
