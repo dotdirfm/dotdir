@@ -1472,7 +1472,20 @@
       const [found]=await tasks.fetchTasks({type:'audit'});
       assert.equal(found,task);
       assert.deepEqual(found.problemMatchers,['matcher']);
-      const execution=await tasks.executeTask(found);
+      const requestTask=windowRequest;
+      try {
+        windowRequest=async msg=>{
+          assert.equal(msg.action,'pickTask');
+          assert.deepEqual(msg.tasks.map(t=>[t.id,t.label,t.description]),[['0','build','audit']]);
+          return null;
+        };
+        await pickTask('audit');
+        assert.equal(tasks.taskExecutions.length,0);
+        windowRequest=async msg=>msg.tasks[0].id;
+        await pickTask('audit');
+      } finally {windowRequest=requestTask;}
+      const [execution]=tasks.taskExecutions;
+      assert.equal(execution.task,found);
       assert.deepEqual(tasks.taskExecutions,[execution]);
       const {request,shell,args,env}=sent.find(e=>e.action==='create').data;
       assert.equal(shell,'audit-tool');

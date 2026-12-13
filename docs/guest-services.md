@@ -6,6 +6,7 @@ Generated from the desktop service protocol. The Rust column lists methods on do
 |---|---|---|---|---|
 | `notebooks` | `notebooks.publish` | `notebook` | NotebookAction | Call / session end |
 | `debugging` | `debug.session` | `debug_session` | OptionalString | Call / session end |
+| `tasks` | `tasks.pick` | `pick_task` | OptionalString | Call / session end |
 | `testing` | `tests.publish` | `publish_tests` | Bool | Call / session end |
 | `documentsRead` | `documents.read` | `snapshot` | OptionalSnapshot | Call / session end |
 | `documentsWrite` | `documents.applyEdits` | `edit` | OptionalSnapshot | Call / session end |

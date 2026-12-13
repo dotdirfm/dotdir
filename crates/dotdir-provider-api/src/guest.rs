@@ -38,6 +38,12 @@ impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
             json!({"protocol":Self::VERSION,"event":{"action":"debugSession","session":session}}),
         )?)?)
     }
+    /// Requires tasks.
+    pub fn pick_task(&mut self, tasks: Value) -> Result<Option<String>> {
+        Ok(serde_json::from_value(self.call(
+            json!({"protocol":Self::VERSION,"event":{"action":"pickTask","tasks":tasks}}),
+        )?)?)
+    }
     /// Requires testing.
     pub fn publish_tests(&mut self, controller: Value) -> Result<bool> {
         Ok(serde_json::from_value(self.call(json!({"protocol":Self::VERSION,"event":{"action":"publishTests","controller":controller}}))?)?)
@@ -149,6 +155,7 @@ impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
     pub(super) const COMMAND_ACTIONS: &[&str] = &[
         "notebook",
         "debugSession",
+        "pickTask",
         "publishTests",
         "snapshot",
         "edit",

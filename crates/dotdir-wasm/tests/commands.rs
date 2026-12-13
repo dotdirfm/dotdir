@@ -5,6 +5,22 @@ use serde_json::{Value, json};
 use std::io::Cursor;
 
 fn module(runtime: &Runtime, request: &str, repeat: bool) -> Result<Plugin> {
+    module_with_response(
+        runtime,
+        request,
+        repeat,
+        4,
+        "i32.const 0 i32.load8_u i32.const 110 i32.ne i32.const 0 i32.load8_u i32.const 116 i32.ne i32.and",
+    )
+}
+
+fn module_with_response(
+    runtime: &Runtime,
+    request: &str,
+    repeat: bool,
+    size: usize,
+    check: &str,
+) -> Result<Plugin> {
     let result = r#"{"result":{"message":"done"}}"#;
     let first = (512u64 << 32) + request.len() as u64;
     let next = if repeat {
@@ -20,8 +36,8 @@ fn module(runtime: &Runtime, request: &str, repeat: bool) -> Result<Plugin> {
         (func (export "dotdir_input_v1") (param i32) (result i32) i32.const 0)
         (func (export "dotdir_run_v1") (param i32) (result i64) i64.const {first})
         (func (export "dotdir_resume_v1") (param i32) (result i64)
-         local.get 0 i32.const 4 i32.ne if unreachable end
-         i32.const 0 i32.load8_u i32.const 110 i32.ne i32.const 0 i32.load8_u i32.const 116 i32.ne i32.and if unreachable end
+         local.get 0 i32.const {size} i32.ne if unreachable end
+         {check} if unreachable end
          i64.const {next}))"#
     ))?)
 }
@@ -115,6 +131,38 @@ fn rust_and_wasm_publish_identical_test_results() -> Result<()> {
     send(&mut reply, &Ok::<_, String>(true))?;
     let mut native = vec![];
     assert!(Guest::new(Cursor::new(&reply), &mut native).publish_tests(controller)?);
+    let mut wasm = vec![];
+    plugin.run_command(
+        &Value::Null,
+        &plugin.token(),
+        &mut Guest::new(Cursor::new(&reply), &mut wasm),
+    )?;
+    assert_eq!(native, wasm);
+    Ok(())
+}
+
+#[test]
+fn rust_and_wasm_request_the_same_task_picker() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let runtime = Runtime::new(Some(dir.path()))?;
+    let tasks = json!([{"id":"test","label":"Test"}]);
+    let request = json!({"service":{"action":"pickTask","tasks":tasks}});
+    let plugin = module_with_response(
+        &runtime,
+        &request.to_string(),
+        false,
+        6,
+        "i32.const 1 i32.load i32.const 0x74736574 i32.ne",
+    )?;
+    let mut reply = vec![];
+    send(&mut reply, &Ok::<_, String>("test"))?;
+    let mut native = vec![];
+    assert_eq!(
+        Guest::new(Cursor::new(&reply), &mut native)
+            .pick_task(tasks)?
+            .as_deref(),
+        Some("test")
+    );
     let mut wasm = vec![];
     plugin.run_command(
         &Value::Null,

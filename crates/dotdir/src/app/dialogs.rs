@@ -462,6 +462,7 @@ impl DotDir {
                     self.debug_action(choice, window, cx);
                 }
             }
+            QuickPickAction::Task(pending) => pending.choose(self, index),
             QuickPickAction::Tests(items) => {
                 if let Some(choice) = items.into_iter().nth(index) {
                     self.test_action(choice, window, cx);

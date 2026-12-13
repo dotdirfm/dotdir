@@ -442,3 +442,16 @@ Cell snapshots can include a bounded list of status items with text and an
 optional provider-local action ID. Selecting an action returns `status:<id>`
 and the cell index. A cell with `renderable: true` also offers `render`.
 The provider decides how to present the output after the user requests it.
+
+### Task discovery
+
+Declare a command such as **Tasks → Run Build Task** in your package. Discover
+tasks for the current trusted workspace when that command runs. With the
+`tasks` permission, pass up to 2,048 unique IDs and labels to
+`await dotdir.tasks.pick([{id:"build",label:"Build"}])`, Rust
+`guest.pick_task(json!([{"id":"build","label":"Build"}]))?`, or Wasm
+`{"service":{"action":"pickTask","tasks":[{"id":"build","label":"Build"}]}}`.
+Optional description and detail are searchable. Look up the returned ID in
+your original list. Null indicates cancellation, an empty list, another
+active dialog or a workspace change. The desktop never interprets a task
+label as shell input. Running a terminal requires separate permission.

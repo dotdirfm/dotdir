@@ -208,6 +208,9 @@ impl DotDir {
             }
             return self.receive_debug(Reply { peer, id }, session, false, cx);
         }
+        if let Request::PickTask { tasks } = request {
+            return self.pick_guest_task(Reply { peer, id }, true, tasks, window, cx);
+        }
         if let Request::PublishTests { controller } = request {
             return self.receive_tests(
                 Reply { peer, id },
@@ -403,6 +406,9 @@ impl DotDir {
         if let Request::PublishTests { controller } = request {
             return self.receive_tests(reply, None, controller, cx);
         }
+        if let Request::PickTask { tasks } = request {
+            return self.pick_guest_task(reply, false, tasks, window, cx);
+        }
         if let Request::DebugSession { session } = request {
             if self.trusted_peer_root(&reply.peer).is_none() {
                 return reply.error("Debugging requires a trusted workspace");
@@ -551,6 +557,7 @@ impl DotDir {
             Request::Notebook { .. }
             | Request::DebugSession { .. }
             | Request::Snapshot { .. }
+            | Request::PickTask { .. }
             | Request::PublishTests { .. } => unreachable!(),
             Request::SetSelection { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
@@ -798,6 +805,7 @@ impl DotDir {
             Request::Notebook { .. }
             | Request::DebugSession { .. }
             | Request::Snapshot { .. }
+            | Request::PickTask { .. }
             | Request::PublishTests { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),

@@ -94,6 +94,7 @@ mod messages;
 pub(crate) mod native_commands;
 mod notebooks;
 mod service_availability;
+mod task_picker;
 mod test_explorer;
 pub(crate) use inbox::WindowSender;
 mod checkpoints;
@@ -541,6 +542,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
 pub(crate) enum QuickPickAction {
     Notebook(Vec<notebooks::Choice>),
     Debug(Vec<debug_sessions::Choice>),
+    Task(task_picker::Pending),
     Tests(Vec<test_explorer::Choice>),
     Formatter(u64, Vec<u64>),
     FileLanguage(u64, Vec<String>),
