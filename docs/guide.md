@@ -263,8 +263,7 @@ workspace trust or run repository hooks. It uses libgit2 and works without
 Node.js or a Git executable. File panels mark untracked (U), added (A), modified
 (M), deleted (D), renamed (R) and conflicted (!) entries. Folders summarize
 their descendants, with a dot for mixed changes. Status refreshes periodically
-and compares against the last fetched upstream refs. Disable **Bundled Git
-Status** in F9 to turn it off.
+and compares against the last fetched upstream refs. Turn off **Git Status** in **F9 → Git** to hide these indicators.
 
 Automatic fetching is off by default. DotDir offers to enable it when a trusted
 repository with a remote is visible and no explicit choice is configured.
@@ -280,7 +279,7 @@ is idle. It skips metered connections and submodule recursion. Authentication
 failures pause retries for that repository until a successful manual remote
 operation, toggling auto-fetch, or restarting DotDir.
 
-Click the branch indicator or run **Git: Open Source Control** from F1.
+Click the branch indicator or run **Source Control: Open** from F1.
 The panel groups staged, unstaged, conflicted and untracked files. Stage or
 unstage files, or use **Hunks…** for individual changes in modified text files.
 Staging reads the saved file on disk. Discard asks for confirmation and restores
@@ -314,8 +313,8 @@ controls, DotDir keeps its clickable status items alongside native file badges.
 The Git marketplace extension works without Node.js. When a JavaScript extension
 requests `vscode.git` or `vscode.git-base`, each host prefers the enabled package
 loaded in that host and otherwise supplies a built-in version 1 compatibility API.
-Disable the Microsoft packages to use both built-ins. Disabling
-`dotdir.git.enabled` also disables these fallbacks.
+The fallback needs an enabled provider such as **Git** to access repositories.
+Turning off `dotdir.git.enabled` also disables these fallbacks.
 
 The bridge discovers the current local repository, supports opening nested
 repositories explicitly, and reports branch, ref, remote and file changes. It
@@ -1449,6 +1448,10 @@ previewing files in DotDir. [Filesystem extension API](architecture.md#filesyste
 
 ### Remote connections
 
+Install and enable **Remote Connections** from **F11 → .dir**. If you disable
+or uninstall the provider, saved profiles remain visible in F1. To reconnect
+or edit a profile, enable a provider for its protocol.
+
 Open **F1 → Remote Connections → New Connection…** to set up FTP/FTPS,
 WebDAV, SMB, or S3. Saved connections can also be opened through **⌘L** using
 URLs such as `webdav://office/projects` or `s3://backups/2026`. Passwords
@@ -1486,8 +1489,6 @@ and unsaved.
 
 S3 saves preserve content headers and custom metadata. Object attributes
 such as tags, ACLs, and storage class may reset on replacement.
-
-Install and enable **Remote Connections** from the .dir marketplace in F11 for all four protocols. Saved profiles and credential references remain available across installs.
 
 The bundled **Image & Video Viewer** is a native port of the original 1.1.6
 extension. Press **F3** on an image or video, then use **Left/Right** to browse the

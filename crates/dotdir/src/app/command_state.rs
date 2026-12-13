@@ -84,6 +84,14 @@ impl DotDir {
         let editable = document.filter(|d| !d.readonly && !d.saving());
         let location = self.pane_location(self.active);
         CommandState {
+            source_control_provider: self
+                .native_services
+                .matching(crate::native_package::Capability::SourceControl)
+                .next()
+                .is_some(),
+            auto_fetch_setting: self.config_catalog.properties.contains_key("git.autofetch"),
+            remote_provider: self.has_remote_provider(),
+            saved_connections: !self.settings.remote_connections.is_empty(),
             process_provider: self.has_process_provider(),
             processes: self.process_list(self.active).is_some(),
             process_entry: self.current_process().is_some(),

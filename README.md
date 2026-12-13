@@ -21,13 +21,15 @@ the tab stays open.
 
 **Follow the code.** Find every reference to a symbol in the opposite panel
 and jump through the results. Rename across files, inspect diagnostics,
-and apply quick fixes. TypeScript support comes bundled.
+and apply quick fixes. Install **TypeScript and JavaScript for .dir** from the
+.dir marketplace in F11 for native language support.
 
 **Collect files from anywhere.** Send search results or individual files to
 a Temporary Panel. Edit the originals in place, save the collection for
 tomorrow, or copy the whole set to another folder.
 
-**Work across machines.** Put a local folder beside an S3 bucket, FTP server,
+**Work across machines.** Install **Remote Connections** in F11 and put a
+local folder beside an S3 bucket, FTP server,
 WebDAV location, or SMB share. Use the same copy and move commands on both sides.
 
 **Ship from here.** Install Git from the .dir marketplace in F11 to review changes, stage individual hunks, and commit.

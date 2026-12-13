@@ -442,6 +442,16 @@ impl DotDir {
                 view=view.child("Install and enable Remote Connections in F11 → .dir to connect. Saved profiles stay here.");
             }
             for (index, profile) in self.settings.remote_connections.iter().enumerate() {
+                if !self.remote_protocols.contains_key(&profile.protocol) {
+                    view = view.child(
+                        text(format!(
+                            "{} · Provider unavailable",
+                            location(profile).display()
+                        ))
+                        .text_color(self.palette.muted),
+                    );
+                    continue;
+                }
                 let connect = profile.clone();
                 let edit = profile.clone();
                 view = view.child(
@@ -473,14 +483,16 @@ impl DotDir {
                         )),
                 );
             }
-            *footer = Some(div().child(self.button(
-                "new-remote",
-                "New Connection…",
-                |this, window, cx| {
-                    this.edit_remote_connection(None, window, cx);
-                },
-                cx,
-            )));
+            *footer = self.has_remote_provider().then(|| {
+                div().child(self.button(
+                    "new-remote",
+                    "New Connection…",
+                    |this, window, cx| {
+                        this.edit_remote_connection(None, window, cx);
+                    },
+                    cx,
+                ))
+            });
             return view.into_any_element();
         };
 

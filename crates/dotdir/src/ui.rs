@@ -1284,7 +1284,7 @@ impl Render for DotDir {
                 .tracking
                 .map(|(ahead, behind)| format!("  ↑{ahead} ↓{behind}"))
                 .unwrap_or_default();
-            let mut tip = format!("Bundled Git · {}", repo.root.display());
+            let mut tip = format!("Source Control · {}", repo.root.display());
             if repo.tracking.is_some() {
                 tip.push_str("\nAhead and behind reflect the last fetch. Use Repository → Fetch to check the remote.");
             }

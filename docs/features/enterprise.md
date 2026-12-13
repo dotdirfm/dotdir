@@ -66,7 +66,9 @@ metadata and do not authenticate the package contents.
 If an installed dependency is denied, DotDir excludes dependent extensions
 and their contributed settings and grammars. The F1 report lists the dependency
 chain. Extension packs group optional installs. Approving a pack does not approve
-its members. Bundled Git APIs remain available independently of external copies.
+its members. The VS Code adapter can supply compatibility APIs for `vscode.git`
+and `vscode.git-base`. Repository access through that bridge requires an approved,
+enabled provider such as the **Git** marketplace extension.
 
 ## Block local VSIX installation
 

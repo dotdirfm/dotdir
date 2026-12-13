@@ -457,7 +457,7 @@ impl DotDir {
                     .into_any_element();
             }
             return body
-                .child("Repository status unavailable. Check the folder and Bundled Git Status in Settings.")
+                .child("Repository status unavailable. Check the folder and enable its source control provider in F11.")
                 .into_any_element();
         };
         let branch = repo.branch.clone();
@@ -524,7 +524,10 @@ impl DotDir {
                 })
                 .child(self.scm_list_options(page, cx)),
         );
-        if repo.has_remote && page.features.contains(&Feature::Remotes) {
+        if repo.has_remote
+            && page.features.contains(&Feature::Remotes)
+            && self.config_catalog.properties.contains_key("git.autofetch")
+        {
             body = body.child(
                 div()
                     .flex()

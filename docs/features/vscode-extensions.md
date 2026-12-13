@@ -26,7 +26,9 @@ In **Installed**, select each extension and apply its color or icon theme. The t
 
 ## Add language tools
 
-TypeScript support comes bundled. For another language, install a compatible extension and check its README for required tools. Some extensions need Node.js or a separate language server.
+For TypeScript and JavaScript, install **TypeScript and JavaScript for .dir** from **F11 → .dir**. It runs without Node.js.
+
+For other languages, check the extension README for required tools. Some extensions need Node.js or a separate language server.
 
 Only enable executable extensions you trust. Workspace Trust can also limit what they do in an unfamiliar repository.
 

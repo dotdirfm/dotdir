@@ -14,6 +14,10 @@ pub struct RunCommand {
 /// moves focus into an input without changing this command target.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    pub source_control_provider: bool,
+    pub auto_fetch_setting: bool,
+    pub remote_provider: bool,
+    pub saved_connections: bool,
     pub process_provider: bool,
     pub processes: bool,
     pub process_entry: bool,
@@ -108,6 +112,8 @@ pub enum Availability {
     #[cfg(target_os = "macos")]
     RemoveQuarantine,
     RemoteConnections,
+    SourceControl,
+    AutoFetchSettings,
     ProcessPanel,
     MutateSelection,
     CreateArchive,
@@ -181,7 +187,11 @@ impl Availability {
                     && state.operation_idle
                     && (!state.provider || state.remote_download)
             }
-            Self::RemoteConnections => state.panels_visible,
+            Self::RemoteConnections => {
+                state.panels_visible && (state.remote_provider || state.saved_connections)
+            }
+            Self::SourceControl => state.source_control_provider,
+            Self::AutoFetchSettings => state.auto_fetch_setting,
             Self::ProcessPanel => state.process_provider,
             #[cfg(target_os = "macos")]
             Self::RemoveQuarantine => {
@@ -634,14 +644,14 @@ pub const COMMANDS: &[Command] = &[
         title: "Git: Configure Auto Fetch",
         key: "",
         context: "DotDir",
-        availability: Availability::Always,
+        availability: Availability::AutoFetchSettings,
     },
     Command {
         id: "source-control",
         title: "Source Control: Open",
         key: "",
         context: "DotDir",
-        availability: Availability::Always,
+        availability: Availability::SourceControl,
     },
     Command {
         id: "manage-workspace-trust",
@@ -1741,6 +1751,32 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
             .available(state)
+    }
+
+    #[test]
+    fn optional_commands_follow_their_own_contributions() {
+        let mut state = CommandState {
+            panels_visible: true,
+            ..Default::default()
+        };
+        assert!(!available("source-control", &state));
+        assert!(!available("git-auto-fetch", &state));
+        assert!(!available("remote-connections", &state));
+
+        // A working-copy provider like SVN need not contribute Git settings.
+        state.source_control_provider = true;
+        assert!(available("source-control", &state));
+        assert!(!available("git-auto-fetch", &state));
+        state.auto_fetch_setting = true;
+        assert!(available("git-auto-fetch", &state));
+
+        state.remote_provider = true;
+        assert!(available("remote-connections", &state));
+        state.remote_provider = false;
+        state.saved_connections = true;
+        assert!(available("remote-connections", &state));
+        state.panels_visible = false;
+        assert!(!available("remote-connections", &state));
     }
 
     #[test]
