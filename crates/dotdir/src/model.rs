@@ -280,17 +280,20 @@ pub struct ShiftSelection {
 
 impl PanelLayout {
     pub fn new(presentation: Presentation, width: f32, height: f32) -> Self {
-        let cell_height = if presentation == Presentation::Icons {
-            116.
-        } else {
-            26.
-        };
         let header = if matches!(presentation, Presentation::Details | Presentation::Columns) {
             26.
         } else {
             0.
         };
-        let rows = ((height - header) / cell_height).floor().max(1.) as usize;
+        Self::body(presentation, width, height - header)
+    }
+    pub fn body(presentation: Presentation, width: f32, height: f32) -> Self {
+        let cell_height = if presentation == Presentation::Icons {
+            116.
+        } else {
+            26.
+        };
+        let rows = (height / cell_height).floor().max(1.) as usize;
         let columns = match presentation {
             Presentation::Brief => (width / 240.).floor().max(1.) as usize,
             Presentation::Icons => (width / 112.).floor().max(1.) as usize,
@@ -306,24 +309,10 @@ impl PanelLayout {
     /// Brief fills a viewport downwards, icons fill each row across.
     pub fn cell_index(self, line: usize, column: usize) -> usize {
         if self.presentation == Presentation::Brief {
-            (line / self.rows * self.columns + column) * self.rows + line % self.rows
+            column * self.rows + line
         } else {
             line * self.columns + column
         }
-    }
-    pub fn line_of(self, index: usize) -> usize {
-        if self.presentation == Presentation::Brief {
-            index / (self.rows * self.columns) * self.rows + index % self.rows
-        } else {
-            index / self.columns
-        }
-    }
-    pub fn line_count(self, len: usize) -> usize {
-        if self.presentation != Presentation::Brief || len == 0 {
-            return len.div_ceil(self.columns);
-        }
-        let page = self.rows * self.columns;
-        (len - 1) / page * self.rows + ((len - 1) % page + 1).min(self.rows)
     }
     pub fn delta(self, command: Motion) -> isize {
         let row_major = self.presentation == Presentation::Icons;
@@ -365,48 +354,95 @@ impl PanelLayout {
             Motion::First | Motion::Last => 0,
         }
     }
-    pub fn ensure_visible(self, directory: &mut Directory) {
+    pub fn reveal(self, view: &mut PanelViewport) {
         if self.presentation != Presentation::Icons {
-            directory.ensure_visible(self.rows, self.columns);
+            let capacity = self.rows * self.columns;
+            if view.cursor < view.top {
+                view.top = view.cursor;
+            }
+            if view.cursor >= view.top + capacity {
+                view.top = view.cursor + 1 - capacity;
+            }
+            view.top = view.top.min(view.len.saturating_sub(capacity));
             return;
         }
-        let cursor_row = directory.cursor / self.columns;
-        let mut top_row = directory.top / self.columns;
+        let cursor_row = view.cursor / self.columns;
+        let mut top_row = view.top / self.columns;
         if cursor_row < top_row {
             top_row = cursor_row;
         }
         if cursor_row >= top_row + self.rows {
             top_row = cursor_row + 1 - self.rows;
         }
-        let total_rows = directory.entries.len().div_ceil(self.columns);
-        directory.top = top_row.min(total_rows.saturating_sub(self.rows)) * self.columns;
+        let total_rows = view.len.div_ceil(self.columns);
+        view.top = top_row.min(total_rows.saturating_sub(self.rows)) * self.columns;
     }
-    pub fn move_cursor(self, directory: &mut Directory, command: Motion) {
+    pub fn navigate(self, view: &mut PanelViewport, command: Motion) {
         // Brief columns are filled vertically. Crossing a viewport edge shifts
         // a whole column so the cursor keeps its screen row and column.
         if self.presentation == Presentation::Brief {
             let capacity = self.rows * self.columns;
-            let max_top = directory.entries.len().saturating_sub(capacity);
-            if command == Motion::Right && directory.cursor >= directory.top + capacity - self.rows
-            {
-                directory.top = directory.top.saturating_add(self.rows).min(max_top);
-            } else if command == Motion::Left && directory.cursor < directory.top + self.rows {
-                directory.top = directory.top.saturating_sub(self.rows).min(max_top);
+            let max_top = view.len.saturating_sub(capacity);
+            if command == Motion::Right && view.cursor >= view.top + capacity - self.rows {
+                view.top = view.top.saturating_add(self.rows).min(max_top);
+            } else if command == Motion::Left && view.cursor < view.top + self.rows {
+                view.top = view.top.saturating_sub(self.rows).min(max_top);
             }
         }
         match command {
             Motion::First | Motion::Last => {
-                directory.reset_icon_scroll();
-                directory.wheel_remainder = 0.;
-                directory.cursor = if command == Motion::First {
+                view.icon_scroll = None;
+                view.wheel_remainder = 0.;
+                view.cursor = if command == Motion::First {
                     0
                 } else {
-                    directory.entries.len().saturating_sub(1)
+                    view.len.saturating_sub(1)
                 };
             }
-            _ => directory.move_cursor(self.delta(command)),
+            _ => {
+                view.wheel_remainder = 0.;
+                view.cursor = view
+                    .cursor
+                    .saturating_add_signed(self.delta(command))
+                    .min(view.len.saturating_sub(1));
+            }
         }
-        self.ensure_visible(directory);
+        self.reveal(view);
+    }
+    pub fn scroll_view(self, view: &mut PanelViewport, pixels: f32) -> bool {
+        if !pixels.is_finite() {
+            return false;
+        }
+        view.wheel_remainder += pixels / self.cell_height;
+        let steps = view.wheel_remainder.round() as isize;
+        view.wheel_remainder -= steps as f32;
+        if steps == 0 {
+            return false;
+        }
+        let previous = (view.cursor, view.top);
+        let stride = if self.presentation == Presentation::Icons {
+            self.columns
+        } else {
+            1
+        };
+        view.cursor = view
+            .cursor
+            .saturating_add_signed(steps.saturating_mul(stride as isize))
+            .min(view.len.saturating_sub(1));
+        let moved_rows = (view.cursor / stride) as isize - (previous.0 / stride) as isize;
+        view.top = (view.top / stride).saturating_add_signed(moved_rows) * stride;
+        self.reveal(view);
+        previous != (view.cursor, view.top)
+    }
+
+    pub fn ensure_visible(self, directory: &mut Directory) {
+        directory.update_view(|v| self.reveal(v))
+    }
+    pub fn move_cursor(self, directory: &mut Directory, command: Motion) {
+        directory.update_view(|v| self.navigate(v, command))
+    }
+    pub fn scroll_pixels(self, directory: &mut Directory, pixels: f32) -> bool {
+        directory.update_view(|v| self.scroll_view(v, pixels))
     }
     pub fn extend_selection(
         self,
@@ -440,33 +476,52 @@ impl PanelLayout {
         }
         Some(selection)
     }
-    pub fn scroll_pixels(self, directory: &mut Directory, pixels: f32) -> bool {
-        if !pixels.is_finite() {
-            return false;
-        }
-        directory.wheel_remainder += pixels / self.cell_height;
-        let steps = directory.wheel_remainder.round() as isize;
-        directory.wheel_remainder -= steps as f32;
-        if steps == 0 {
-            return false;
-        }
-        let previous = (directory.cursor, directory.top);
-        let stride = if self.presentation == Presentation::Icons {
-            self.columns
-        } else {
-            1
-        };
-        directory.cursor = directory
-            .cursor
-            .saturating_add_signed(steps.saturating_mul(stride as isize))
-            .min(directory.entries.len().saturating_sub(1));
-        let moved_rows = (directory.cursor / stride) as isize - (previous.0 / stride) as isize;
-        directory.top = (directory.top / stride).saturating_add_signed(moved_rows) * stride;
-        self.ensure_visible(directory);
-        previous != (directory.cursor, directory.top)
-    }
 }
 
+/// Transient viewport state shared by directories and provider snapshots.
+/// Identity, selection and the underlying records stay with the data source.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PanelViewport {
+    pub top: usize,
+    pub cursor: usize,
+    pub len: usize,
+    wheel_remainder: f32,
+    icon_scroll: Option<IconScroll>,
+}
+impl PanelViewport {
+    pub fn icon_scroll_position(
+        &mut self,
+        layout: PanelLayout,
+        reduce_motion: bool,
+        now: Instant,
+    ) -> (f32, bool) {
+        let target = (self.top / layout.columns) as f32;
+        let max = self
+            .len
+            .div_ceil(layout.columns)
+            .saturating_sub(layout.rows) as f32;
+        let previous = self.icon_scroll.filter(|scroll| {
+            !reduce_motion
+                && scroll.rows == layout.rows
+                && scroll.columns == layout.columns
+                && scroll.target <= max
+        });
+        let scroll = if let Some(previous) = previous.filter(|scroll| scroll.target == target) {
+            previous
+        } else {
+            IconScroll {
+                from: previous.map_or(target, |scroll| scroll.position(now)),
+                target,
+                started: now,
+                rows: layout.rows,
+                columns: layout.columns,
+            }
+        };
+        self.icon_scroll = Some(scroll);
+        let position = scroll.position(now);
+        (position, position != target)
+    }
+}
 const ICON_SCROLL_DURATION: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Copy)]
@@ -731,51 +786,41 @@ impl Directory {
             .saturating_add_signed(delta)
             .min(self.entries.len().saturating_sub(1));
     }
+
+    fn update_view<T>(&mut self, update: impl FnOnce(&mut PanelViewport) -> T) -> T {
+        let mut view = PanelViewport {
+            cursor: self.cursor,
+            top: self.top,
+            len: self.entries.len(),
+            wheel_remainder: self.wheel_remainder,
+            icon_scroll: self.icon_scroll,
+        };
+        let result = update(&mut view);
+        self.cursor = view.cursor;
+        self.top = view.top;
+        self.wheel_remainder = view.wheel_remainder;
+        self.icon_scroll = view.icon_scroll;
+        result
+    }
     pub fn icon_scroll_position(
         &mut self,
         layout: PanelLayout,
         reduce_motion: bool,
         now: Instant,
     ) -> (f32, bool) {
-        let target = (self.top / layout.columns) as f32;
-        let max = self
-            .entries
-            .len()
-            .div_ceil(layout.columns)
-            .saturating_sub(layout.rows) as f32;
-        let previous = self.icon_scroll.filter(|scroll| {
-            !reduce_motion
-                && scroll.rows == layout.rows
-                && scroll.columns == layout.columns
-                && scroll.target <= max
-        });
-        let scroll = if let Some(previous) = previous.filter(|scroll| scroll.target == target) {
-            previous
-        } else {
-            IconScroll {
-                from: previous.map_or(target, |scroll| scroll.position(now)),
-                target,
-                started: now,
-                rows: layout.rows,
-                columns: layout.columns,
-            }
-        };
-        self.icon_scroll = Some(scroll);
-        let position = scroll.position(now);
-        (position, position != target)
+        self.update_view(|view| view.icon_scroll_position(layout, reduce_motion, now))
     }
     pub fn reset_icon_scroll(&mut self) {
         self.icon_scroll = None;
     }
     pub fn ensure_visible(&mut self, rows: usize, columns: usize) {
-        let capacity = rows.max(1) * columns.max(1);
-        if self.cursor < self.top {
-            self.top = self.cursor;
+        PanelLayout {
+            presentation: Presentation::Brief,
+            rows: rows.max(1),
+            columns: columns.max(1),
+            cell_height: 26.,
         }
-        if self.cursor >= self.top + capacity {
-            self.top = self.cursor + 1 - capacity;
-        }
-        self.top = self.top.min(self.entries.len().saturating_sub(capacity));
+        .ensure_visible(self);
     }
     pub fn toggle_mark(&mut self) {
         if let Some(entry) = self.focused().filter(|e| !e.parent) {
