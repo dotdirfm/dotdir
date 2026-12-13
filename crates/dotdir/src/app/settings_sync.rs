@@ -103,6 +103,7 @@ impl DotDir {
             self.refresh_directories(|_| true)
         }
         self.icon_theme = shared.icon_theme;
+        self.icon_styles.get_mut().invalidate();
         if self.appearance_revision != shared.appearance_revision {
             self.appearance_revision = shared.appearance_revision;
             self.palette = shared.palette;

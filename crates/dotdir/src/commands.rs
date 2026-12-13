@@ -613,6 +613,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "configure-file-icons",
+        title: "Preferences: Customize File Icons…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "select-file-icon-theme",
         title: "Preferences: File Icon Theme…",
         key: "",

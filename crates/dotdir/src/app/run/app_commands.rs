@@ -9,6 +9,7 @@ pub(super) fn handles(id: &str) -> bool {
             | "select-color-theme"
             | "select-keymap"
             | "toggle-vim-mode"
+            | "configure-file-icons"
             | "select-file-icon-theme"
             | "source-control"
             | "manage-workspace-trust"
@@ -51,6 +52,7 @@ impl DotDir {
                     self.report_error("Change Vim Mode", &error, cx);
                 }
             }
+            "configure-file-icons" => self.configure_icons(window, cx),
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
             "source-control" => self.open_source_control(window, cx),
             "manage-workspace-trust" => {

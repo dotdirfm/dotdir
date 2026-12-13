@@ -622,6 +622,7 @@ pub(crate) struct DotDir {
     pub palette: Palette,
     pub color_theme_name: Option<String>,
     pub icon_theme: Option<Arc<IconTheme>>,
+    pub icon_styles: std::cell::RefCell<crate::icon_theme::Cache>,
     command_owner: Option<u64>,
     pub command_line: Entity<TextareaState>,
     pub dialog_input: Entity<InputState>,

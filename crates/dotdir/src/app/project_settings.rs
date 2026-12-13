@@ -198,6 +198,7 @@ impl DotDir {
         if prefs.project_layers.get(root) == Some(project) {
             return;
         }
+        self.icon_styles.get_mut().invalidate();
         let sorting_changed = file_rules::KEYS
             .iter()
             .any(|k| prefs.project_layers.get(root).and_then(|v| v.get(*k)) != project.get(*k));
