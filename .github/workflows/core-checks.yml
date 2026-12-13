@@ -43,6 +43,10 @@ jobs:
           "$RUNNER_TEMP/host-tests"
       - name: Test extension host JavaScript
         run: node --test crates/dotdir/node-tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
+      - name: Check Windows file operations for compiler warnings
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo rustc --locked -p dotdir-core --lib --target x86_64-pc-windows-msvc -- -D warnings
       - name: Test portable Rust crates
         env:
           DOTDIR_TEST_SECOND_VOLUME: /dev/shm
@@ -65,6 +69,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
@@ -85,6 +90,10 @@ jobs:
         with:
           shared-key: desktop-tests-ubuntu-24.04
           cache-bin: false
+      # Test builds can hide dead code through callers under cfg(test).
+      # Pass the lint flag only to the desktop crate, not to dependencies.
+      - name: Check desktop library warnings outside the test harness
+        run: cargo rustc --locked -p dotdir --lib -- -D warnings
       - name: Run desktop library tests
         shell: bash
         run: |
