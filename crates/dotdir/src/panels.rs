@@ -479,7 +479,7 @@ impl DotDir {
             for row in first_row..first_row + layout.rows + usize::from(fraction > 0.) {
                 let mut line = div().flex().h(px(layout.cell_height)).flex_shrink_0();
                 for col in 0..layout.columns {
-                    let index = row * layout.columns + col;
+                    let index = layout.cell_index(row, col);
                     if index < directory.entries.len() {
                         line = line.child(self.panel_item(
                             (pane, column),
@@ -516,7 +516,7 @@ impl DotDir {
                         s.border_r_1().border_color(p.inactive_outline())
                     });
                 for row in 0..layout.rows {
-                    let index = directory.top + col * layout.rows + row;
+                    let index = directory.top + layout.cell_index(row, col);
                     if index < directory.entries.len() {
                         line = line.child(self.panel_item(
                             (pane, column),

@@ -92,7 +92,9 @@ fn view_symbol(mode: Presentation, color: Hsla) -> Div {
 impl DotDir {
     fn view_switcher(&self, cx: &Context<Self>) -> Div {
         let pane = self.active;
-        let selected = self.settings.presentation(pane);
+        let listing = self.listing(pane);
+        let selected = listing.map_or_else(|| self.settings.presentation(pane), |l| l.mode);
+        let virtual_sort = listing.map(|l| l.sort_options());
         let p = self.palette;
         let enabled = !self.has_dialog();
         let display = self.settings.toolbar.display;
@@ -143,9 +145,13 @@ impl DotDir {
             .h(px(if stacked { 44. } else { 28. }))
             .tooltip(label)
             .child(content);
+            let virtual_sort = virtual_sort.clone();
             group = group.child(action_picker(button, enabled, move |mut m| {
                 if is_view {
                     for mode in Presentation::ALL {
+                        if virtual_sort.is_some() && mode == Presentation::Columns {
+                            continue;
+                        }
                         let owner = owner.clone();
                         m = m.item(
                             PopupMenuItem::new(mode.label())
@@ -153,6 +159,20 @@ impl DotDir {
                                 .on_click(move |_, w, cx| {
                                     let _ = owner.update(cx, |this, cx| {
                                         this.set_presentation(pane, mode, w, cx)
+                                    });
+                                }),
+                        );
+                    }
+                } else if let Some(options) = &virtual_sort {
+                    for (i, (label, checked)) in options.iter().enumerate() {
+                        let owner = owner.clone();
+                        m = m.item(
+                            PopupMenuItem::new(label.clone())
+                                .checked(*checked)
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        this.sort_listing(pane, i);
+                                        cx.notify()
                                     });
                                 }),
                         );
@@ -653,8 +673,9 @@ impl DotDir {
         };
         let stacked = display == Display::LabelsBelow;
         let separator = p.inactive_outline();
-        let mut views =
-            matches!(scope, "Files" | "Archive" | "Remote").then(|| self.view_switcher(cx));
+        let mut views = (matches!(scope, "Files" | "Archive" | "Remote")
+            || scope != "Terminal" && self.listing(self.active).is_some())
+        .then(|| self.view_switcher(cx));
         let mut room = f32::from(workspace::content_bounds(w).size.width)
             - controls
             - if self.show_update_button() {

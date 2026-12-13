@@ -1,6 +1,7 @@
 //! Bounded request/reply framing for local native providers.
 use anyhow::{Result, ensure};
 use std::io::{Read, Write};
+pub mod panel;
 pub mod processes;
 const LIMIT: usize = 64 * 1024 * 1024;
 pub fn send(mut out: impl Write, value: &impl serde::Serialize) -> Result<()> {

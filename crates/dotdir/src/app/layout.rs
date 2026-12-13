@@ -45,7 +45,8 @@ impl DotDir {
             0.
         };
         PanelLayout::new(
-            self.settings.presentation(pane),
+            self.listing(pane)
+                .map_or_else(|| self.settings.presentation(pane), |l| l.mode),
             self.pane_widths(window)[pane] - 8.,
             self.panel_content_height(window) - terminal,
         )

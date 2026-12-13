@@ -303,6 +303,28 @@ impl PanelLayout {
             cell_height,
         }
     }
+    /// Brief fills a viewport downwards, icons fill each row across.
+    pub fn cell_index(self, line: usize, column: usize) -> usize {
+        if self.presentation == Presentation::Brief {
+            (line / self.rows * self.columns + column) * self.rows + line % self.rows
+        } else {
+            line * self.columns + column
+        }
+    }
+    pub fn line_of(self, index: usize) -> usize {
+        if self.presentation == Presentation::Brief {
+            index / (self.rows * self.columns) * self.rows + index % self.rows
+        } else {
+            index / self.columns
+        }
+    }
+    pub fn line_count(self, len: usize) -> usize {
+        if self.presentation != Presentation::Brief || len == 0 {
+            return len.div_ceil(self.columns);
+        }
+        let page = self.rows * self.columns;
+        (len - 1) / page * self.rows + ((len - 1) % page + 1).min(self.rows)
+    }
     pub fn delta(self, command: Motion) -> isize {
         let row_major = self.presentation == Presentation::Icons;
         match command {
