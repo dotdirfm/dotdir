@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+pub use dotdir_i18n as i18n;
 pub mod access;
 pub mod adapter;
 mod format;

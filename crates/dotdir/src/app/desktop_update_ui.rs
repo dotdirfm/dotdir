@@ -56,7 +56,7 @@ impl DotDir {
                 self.error("No downloaded update. Use Download Update first.", cx);
                 return;
             }
-            self.quit_with_update(false, true, w, cx);
+            self.exit_application(false, ExitAction::InstallUpdate, w, cx);
             return;
         }
         self.start_desktop_check(true, id == "desktop-download", cx)

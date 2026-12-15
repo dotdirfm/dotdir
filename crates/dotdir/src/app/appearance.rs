@@ -6,6 +6,7 @@ pub(crate) enum PreferenceChoice {
     Font(Option<String>),
     Keymap(Option<String>, String),
     WheelSensitivity(u16),
+    DisplayLanguage(Option<String>),
     DefaultIcons,
     Color(ThemeSource),
     Icons {
@@ -27,6 +28,7 @@ impl PreferenceChoice {
             }
             Self::Font(Some(name)) => name.clone(),
             Self::Keymap(_, label) => label.clone(),
+            Self::DisplayLanguage(tag) => display_language::label(tag.as_deref()),
             Self::WheelSensitivity(percent) => format!("{percent}%"),
             Self::DefaultIcons => "Built-in file icons".into(),
             Self::Color(source) => source.label.clone().unwrap_or_else(|| {
@@ -218,6 +220,7 @@ impl DotDir {
                         .icon_theme
                         .as_ref()
                         .is_some_and(|t| t.root == *root && t.id == *id),
+                    PreferenceChoice::DisplayLanguage(tag) => tag == &self.settings.vscode.locale,
                     PreferenceChoice::Font(name) => name == &self.settings.ui_font_family,
                     PreferenceChoice::Keymap(id, _) => id == &self.settings.keymap,
                     PreferenceChoice::WheelSensitivity(percent) => {
@@ -228,7 +231,7 @@ impl DotDir {
                 };
                 extension_adapter::QuickPickItem {
                     label: choice.label(),
-                    description: active.then(|| "Current".into()),
+                    description: active.then(|| crate::tr!("preference-current")),
                     detail: None,
                     separator: false,
                 }
@@ -274,6 +277,7 @@ impl DotDir {
                 PreferenceChoice::LoadColor
                     | PreferenceChoice::LoadIcons
                     | PreferenceChoice::Keymap(..)
+                    | PreferenceChoice::DisplayLanguage(_)
                     | PreferenceChoice::WheelSensitivity(_)
             )
         }) else {
@@ -302,6 +306,7 @@ impl DotDir {
                         PreferenceChoice::LoadColor
                         | PreferenceChoice::LoadIcons
                         | PreferenceChoice::Keymap(..)
+                        | PreferenceChoice::DisplayLanguage(_)
                         | PreferenceChoice::WheelSensitivity(_) => unreachable!(),
                     })
                 })
@@ -343,6 +348,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match choice {
+            PreferenceChoice::DisplayLanguage(tag) => self.set_display_language(tag, window, cx),
             PreferenceChoice::Builtin(t) => self.use_builtin_theme(t, cx),
             PreferenceChoice::Keymap(id, _) => {
                 if let Err(error) = self.update_shared_settings(|settings| settings.keymap = id, cx)

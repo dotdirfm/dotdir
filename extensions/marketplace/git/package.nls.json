@@ -1,0 +1,68 @@
+{
+  "fetch.title": {
+    "message": "Auto Fetch",
+    "comment": [
+      "Title of the automatic fetch setting."
+    ]
+  },
+  "fetch.off": {
+    "message": "Off",
+    "comment": [
+      "Option disabling automatic fetch."
+    ]
+  },
+  "fetch.default": {
+    "message": "Default remote",
+    "comment": [
+      "Option selecting the default Git remote."
+    ]
+  },
+  "fetch.all": {
+    "message": "All remotes",
+    "comment": [
+      "Option selecting all Git remotes."
+    ]
+  },
+  "fetch.defaultHelp": {
+    "message": "Fetch the default remote",
+    "comment": [
+      "Help for the default remote option."
+    ]
+  },
+  "fetch.allHelp": {
+    "message": "Fetch all remotes",
+    "comment": [
+      "Help for the all remotes option."
+    ]
+  },
+  "fetch.help": {
+    "message": "Automatically refresh incoming and outgoing commit counts by fetching remote changes in trusted repositories while DotDir is focused. Pauses on metered connections.",
+    "comment": [
+      "Description of the automatic fetch setting and its limits."
+    ]
+  },
+  "period.title": {
+    "message": "Auto Fetch Period",
+    "comment": [
+      "Interval setting for automatic fetch."
+    ]
+  },
+  "period.help": {
+    "message": "Seconds between automatic Git fetches.",
+    "comment": [
+      "The interval is measured in seconds."
+    ]
+  },
+  "status.title": {
+    "message": "Git Status",
+    "comment": [
+      "Toggle for file and branch indicators."
+    ]
+  },
+  "status.help": {
+    "message": "Show local Git changes on files and folders, including in Restricted Mode. Show the branch and change count when no extension supplies repository controls.",
+    "comment": [
+      "Description of the Git Status setting in Restricted Mode."
+    ]
+  }
+}

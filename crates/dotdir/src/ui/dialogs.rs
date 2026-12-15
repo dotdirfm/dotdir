@@ -1222,8 +1222,10 @@ impl DotDir {
                         "Discard Changes"
                     }
                     PromptKind::Quit => "Close Anyway",
-                    PromptKind::QuitApplication { install: true } => "Restart Anyway",
-                    PromptKind::QuitApplication { install: false } => "Quit Anyway",
+                    PromptKind::QuitApplication {
+                        action: ExitAction::Quit,
+                    } => "Quit Anyway",
+                    PromptKind::QuitApplication { .. } => "Restart Anyway",
                     PromptKind::CloseTerminal(_) => "Close Anyway",
                     PromptKind::PanelAction(_) => "Confirm",
                     PromptKind::OpenExternal { target, .. } => target.button(),

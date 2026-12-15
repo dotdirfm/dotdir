@@ -466,8 +466,8 @@ impl DotDir {
                     }
                     self.launch_target(path, target, window, cx)?;
                 }
-                PromptKind::QuitApplication { install } => {
-                    self.quit_with_update(true, install, window, cx)
+                PromptKind::QuitApplication { action } => {
+                    self.exit_application(true, action, window, cx)
                 }
                 PromptKind::Quit => {
                     if let Some(op) = self.operation.active() {

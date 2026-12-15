@@ -7,7 +7,15 @@ struct Request {
     folders: Vec<PathBuf>,
 }
 
-type Results = HashMap<PathBuf, (PathBuf, std::result::Result<Arc<Snapshot>, String>)>;
+mod ownership;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScanError {
+    root: PathBuf,
+    message: String,
+}
+
+type Results = HashMap<PathBuf, (PathBuf, std::result::Result<Arc<Snapshot>, ScanError>)>;
 
 impl Request {
     fn scan(&self) -> Results {
@@ -23,7 +31,10 @@ impl Request {
             let snapshot = repos.entry(root.clone()).or_insert_with(|| {
                 crate::git_client::snapshot(&root)
                     .map(Arc::new)
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| ScanError {
+                        root: root.clone(),
+                        message: e.to_string(),
+                    })
             });
             results.insert(folder.clone(), (dir, snapshot.clone()));
         }
@@ -90,7 +101,11 @@ impl NativeGit {
             .1
             .as_ref()
             .err()
-            .map(String::as_str)
+            .map(|e| e.message.as_str())
+    }
+    pub(crate) fn ownership_blocked(&self, folder: &Path) -> Option<&Path> {
+        let error = self.results.get(folder)?.1.as_ref().err()?;
+        ownership::is_owner_error(&error.message).then_some(error.root.as_path())
     }
     pub fn repository(&self, folder: &Path) -> Option<&Snapshot> {
         self.results.get(folder)?.1.as_ref().ok().map(Arc::as_ref)
@@ -112,6 +127,47 @@ impl NativeGit {
 }
 
 impl DotDir {
+    pub(super) fn prompt_git_trust(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = crate::tr!("git-trust-detail", path = root.display().to_string());
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &crate::tr!("git-trust-title"),
+            Some(&detail),
+            &[
+                PromptButton::cancel(crate::tr!("git-trust-cancel")),
+                PromptButton::new(crate::tr!("git-trust-confirm")),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if !matches!(answer.await, Ok(1)) {
+                return;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    ownership::trust(&root)?;
+                    crate::git_client::snapshot(&root)
+                        .map_err(|e| crate::tr!("git-trust-retry", error = e.to_string()))?;
+                    Ok::<(), String>(())
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.native_git.invalidate();
+                if let Err(message) = result {
+                    this.error(message, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn poll_native_git(&mut self, cx: &Context<Self>) -> bool {
         let now = Instant::now();
         if self.native_git.next_poll.is_some_and(|next| now < next) {
@@ -456,6 +512,19 @@ mod tests {
     use super::{Timer, policy};
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn trust_targets_the_scanned_root_even_when_browsing_a_subfolder() {
+        let root = std::env::temp_dir().join("shared");
+        let child = root.join("src");
+        let mut state = super::NativeGit::default();
+        state.results.insert(child.clone(), (child.clone(), Err(super::ScanError {
+            root: root.clone(),
+            message: "repository path '/other' is not owned by current user; class=Config (7); code=Owner (-36)".into(),
+        })));
+        assert_eq!(state.ownership_blocked(&child), Some(root.as_path()));
+        assert!(state.ownership_blocked(&root).is_none());
+    }
 
     #[test]
     fn navigation_reuses_only_the_confirmed_work_tree() {

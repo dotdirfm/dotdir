@@ -3,6 +3,7 @@ name = "dotdir-provider-api"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+dotdir-i18n = { path = "../dotdir-i18n" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

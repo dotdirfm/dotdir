@@ -88,9 +88,13 @@ impl DotDir {
         }
     }
     pub fn active_document(&self) -> Option<u64> {
-        match self.panes[self.active]
+        self.pane_document(self.active)
+    }
+
+    pub(crate) fn pane_document(&self, pane: usize) -> Option<u64> {
+        match self.panes[pane]
             .tabs
-            .get(self.panes[self.active].active)
+            .get(self.panes[pane].active)
             .map(|tab| &tab.content)
         {
             Some(TabContent::Document(id)) => Some(*id),

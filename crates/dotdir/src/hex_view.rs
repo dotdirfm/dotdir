@@ -188,6 +188,7 @@ impl Page {
 }
 
 pub struct HexView {
+    pub(crate) panel_git: Option<crate::ui::PanelGit>,
     pub(crate) viewer_menu: Option<crate::viewer_presentation::ViewerMenu>,
     pub buffer: Entity<HexBuffer>,
     pub readonly: bool,
@@ -276,6 +277,7 @@ impl HexView {
             }),
         ];
         let mut view = Self {
+            panel_git: None,
             viewer_menu: None,
             buffer,
             readonly,
@@ -907,7 +909,8 @@ impl Render for HexView {
                             .when(error.is_some(), |status| status.text_color(p.error))
                             .child(error.map(str::to_owned).unwrap_or(info)),
                     )
-                    .children(self.viewer_menu.clone()),
+                    .children(self.viewer_menu.clone())
+                    .children(self.panel_git.clone()),
             )
     }
 }

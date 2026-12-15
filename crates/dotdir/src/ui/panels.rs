@@ -506,11 +506,6 @@ impl DotDir {
                 } else {
                     status.to_owned()
                 };
-                let status = if let Some(language) = &doc.lsp_status {
-                    format!("{status} · {language}")
-                } else {
-                    status
-                };
                 let status = if let Some(error) = &doc.reload_error {
                     format!("{status} · Could not reload: {error}")
                 } else {
@@ -715,7 +710,12 @@ impl DotDir {
                                     ViewerPresentation::Text,
                                     cx,
                                 ))
-                            }),
+                            })
+                            .children(
+                                (!retained)
+                                    .then(|| self.panel_git_status(pane, cx.weak_entity()))
+                                    .flatten(),
+                            ),
                     )
                     .into_any_element()
             }
@@ -851,9 +851,11 @@ impl DotDir {
             TabContent::Hex { path, view, .. } => {
                 let menu = (view.read(cx).readonly && !retained)
                     .then(|| self.viewer_menu(viewer_tab, path, view.read(cx).mode().into(), cx));
+                let owner = cx.weak_entity();
                 view.update(cx, |view, _| {
                     view.palette = p;
                     view.viewer_menu = menu;
+                    view.panel_git = (!retained).then_some(PanelGit { owner, pane });
                 });
                 div()
                     .flex()
@@ -867,7 +869,11 @@ impl DotDir {
             TabContent::Media { path, view, .. } => {
                 let menu = (!retained)
                     .then(|| self.viewer_menu(viewer_tab, path, ViewerPresentation::Media, cx));
-                view.update(cx, |view, _| view.viewer_menu = menu);
+                let owner = cx.weak_entity();
+                view.update(cx, |view, _| {
+                    view.viewer_menu = menu;
+                    view.panel_git = (!retained).then_some(PanelGit { owner, pane });
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -890,12 +896,17 @@ impl DotDir {
                 .key_context("PreviewPane")
                 .child(self.render_breadcrumbs(pane, path, true, cx))
                 .child(view.clone())
-                .child(panel_status(p).justify_end().child(self.viewer_menu(
-                    viewer_tab,
-                    path,
-                    ViewerPresentation::Extension,
-                    cx,
-                )))
+                .child(
+                    panel_status(p)
+                        .justify_end()
+                        .child(self.viewer_menu(
+                            viewer_tab,
+                            path,
+                            ViewerPresentation::Extension,
+                            cx,
+                        ))
+                        .children(self.panel_git_status(pane, cx.weak_entity())),
+                )
                 .into_any_element(),
             TabContent::Image { path, image, .. } => div()
                 .flex()
@@ -917,12 +928,17 @@ impl DotDir {
                     ),
                 )
                 .when(!retained, |panel| {
-                    panel.child(panel_status(p).justify_end().child(self.viewer_menu(
-                        viewer_tab,
-                        path,
-                        ViewerPresentation::Media,
-                        cx,
-                    )))
+                    panel.child(
+                        panel_status(p)
+                            .justify_end()
+                            .child(self.viewer_menu(
+                                viewer_tab,
+                                path,
+                                ViewerPresentation::Media,
+                                cx,
+                            ))
+                            .children(self.panel_git_status(pane, cx.weak_entity())),
+                    )
                 })
                 .into_any_element(),
             TabContent::Listing { id, snapshot } => {

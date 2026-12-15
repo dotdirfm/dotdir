@@ -425,16 +425,6 @@ impl Items {
         self.0
             .sort_by(|a, b| b.2.priority.total_cmp(&a.2.priority).then(a.1.cmp(&b.1)));
     }
-    pub fn has_repository(&self, root: &std::path::Path, sessions: &[u64]) -> bool {
-        #[cfg(windows)]
-        let normalized = repository_path(root);
-        #[cfg(windows)]
-        let root = normalized.as_path();
-        self.0.iter().any(|(_, _, s)| {
-            s.repository_root.as_deref() == Some(root)
-                && s.session.is_none_or(|id| sessions.contains(&id))
-        })
-    }
     pub fn refresh(&mut self) -> bool {
         self.0.refresh()
     }
@@ -465,7 +455,9 @@ impl Items {
             .max_by_key(|root| root.components().count());
         let visible = move |s: &Status| {
             active(s)
-                && (s.repository_root.is_none() || s.repository_root.as_deref() == repository)
+                // Global items stay in the window bar. Each panel requests only its own repository.
+                && s.repository_root.is_some() == folder.is_some()
+                && s.repository_root.as_deref() == repository
                 && s.alignment == alignment
                 && s.selector.as_ref().is_none_or(|sel| {
                     doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
@@ -492,7 +484,7 @@ impl Items {
 mod tests {
     use super::*;
     #[test]
-    fn repository_status_follows_the_active_folder() {
+    fn panel_repository_controls_are_disjoint_from_global_items() {
         let host = endpoint(|event| assert_eq!(event["handle"], 2));
         let mut items = Items::default();
         for (handle, root) in [
@@ -511,10 +503,10 @@ mod tests {
                 .map(|(item, _)| item.text.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(labels(Some("repo/src")), ["1", "4"]);
-        assert_eq!(labels(Some("repo/nested/src")), ["2", "4"]);
-        assert_eq!(labels(Some("other")), ["3", "4"]);
-        assert_eq!(labels(Some("repo-copy")), ["4"]);
+        assert_eq!(labels(Some("repo/src")), ["1"]);
+        assert_eq!(labels(Some("repo/nested/src")), ["2"]);
+        assert_eq!(labels(Some("other")), ["3"]);
+        assert!(labels(Some("repo-copy")).is_empty());
         assert_eq!(labels(None), ["4"]);
         items
             .visible(1, &[], None, Some("repo/nested".as_ref()))

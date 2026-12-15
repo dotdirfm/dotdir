@@ -3,7 +3,7 @@ api_version: 1
 id: dotdir.temporary-panel
 name: Temporary Panel
 description: Collect files from different folders without duplicating them.
-version: 2.26.1
+version: 2.27.0
 runtime: native
 native:
   protocol: 1

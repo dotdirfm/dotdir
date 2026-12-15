@@ -22,6 +22,7 @@ pub(super) fn handles(id: &str) -> bool {
             | "check-extension-updates"
             | "update-all-extensions"
             | "manage-node-runtimes"
+            | "configure-display-language"
             | "git-auto-fetch"
             | "settings"
             | "extensions"
@@ -115,6 +116,7 @@ impl DotDir {
                 self.check_updates(id == "update-all-extensions", cx);
             }
             "manage-node-runtimes" => self.manage_node(window, cx),
+            "configure-display-language" => self.choose_display_language(window, cx),
             "git-auto-fetch" => self.open_auto_fetch_settings(window, cx),
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.open_marketplace(window, cx),

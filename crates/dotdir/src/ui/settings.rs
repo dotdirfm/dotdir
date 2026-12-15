@@ -34,8 +34,20 @@ impl DotDir {
         if matches("icons file icon theme appearance") {
             content = content.child(self.icon_theme_controls("settings-icons", cx));
         }
-        if matches("appearance color theme") {
-            content = content.child(text("Appearance").font_weight(FontWeight::SEMIBOLD));
+        let appearance = crate::tr!("settings-appearance");
+        let language = matches(&format!(
+            "appearance display language locale vscode.locale @id:vscode.locale english русский 简体中文 {} {}",
+            appearance.to_lowercase(),
+            crate::tr!("language-title").to_lowercase()
+        ));
+        let colors = matches("appearance color theme");
+        if language || colors {
+            content = content.child(text(appearance).font_weight(FontWeight::SEMIBOLD));
+        }
+        if language {
+            content = content.child(self.display_language_control(cx));
+        }
+        if colors {
             let mut themes = div().flex().flex_wrap().gap(px(8.));
             for t in crate::theme::BUILTINS {
                 let selected = if self.color_theme_name.is_none() && self.settings.theme == t.id {

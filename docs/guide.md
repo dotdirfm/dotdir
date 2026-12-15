@@ -1394,11 +1394,15 @@ Enabled packages in the command host can discover each other with
 exported APIs, and execute each other’s registered commands. Language servers
 run in separate project hosts.
 
-VS Code extension labels and runtime messages use the system locale and the
-translations bundled with each extension. Set `vscode.locale` in
-`settings.json` and restart DotDir to choose a locale such as `fr-CA`.
-The command palette also matches the original command name when a translation
-is available.
+### Display language
+
+Press **F1 → Configure Display Language** or open **Settings → User → DotDir** and find **Display Language** under **Appearance**. Choose **System Default**, **English**, **Русский** or **简体中文**. This preference applies to all windows. The file language picker still controls syntax and language services.
+
+Choose **Restart Now** to apply your choice or **Restart Later** to keep working. Your selection is saved either way. You can return to the setting to restart later. DotDir checks for pending operations, running terminals and changes that cannot be restored before restarting.
+
+Russian and Simplified Chinese cover the language controls and parts of Git and Source Control. Other text falls back to English. F1 also matches the original English command name.
+
+Extensions supply their own translations. You can still set `vscode.locale` in `settings.json` to another locale such as `fr-CA` and restart. **System Default** removes this override.
 
 F1 filters extension commands using their `menus.commandPalette` conditions and
 command `enablement`. Contributed shortcuts use their own `when` clauses, OS

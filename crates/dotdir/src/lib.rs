@@ -3,6 +3,9 @@
 //! `src/main.rs` is a thin binary that calls [`run`]; everything else lives in
 //! this library target so the shell logic can be exercised through unit tests.
 
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 mod activation;
 mod app;
 mod archive {

@@ -59,6 +59,7 @@ mod appearance;
 mod command_line;
 mod command_state;
 mod context_service;
+mod display_language;
 mod document_format;
 mod document_impl;
 mod document_service;
@@ -350,6 +351,13 @@ pub(crate) struct Document {
     pub _subscription: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitAction {
+    Quit,
+    InstallUpdate,
+    Restart,
+}
+
 #[derive(Clone)]
 pub(crate) enum PromptKind {
     EditCell(notebooks::Choice, Entity<TextareaState>),
@@ -393,7 +401,7 @@ pub(crate) enum PromptKind {
         ids: Vec<u64>,
     },
     QuitApplication {
-        install: bool,
+        action: ExitAction,
     },
     Quit,
     OpenExternal {

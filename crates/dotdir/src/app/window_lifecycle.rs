@@ -280,12 +280,12 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.quit_with_update(confirmed, false, window, cx)
+        self.exit_application(confirmed, ExitAction::Quit, window, cx)
     }
-    pub(super) fn quit_with_update(
+    pub(super) fn exit_application(
         &mut self,
         confirmed: bool,
-        install: bool,
+        action: ExitAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -317,7 +317,9 @@ impl DotDir {
                 "Finish or cancel pending operations before quitting DotDir.",
                 cx,
             );
-        } else if dirty && install {
+        } else if dirty && action == ExitAction::Restart {
+            self.error(crate::tr!("language-restart-unsaved"), cx);
+        } else if dirty && action == ExitAction::InstallUpdate {
             self.error(
                 "Save or close changes that cannot be restored before updating.",
                 cx,
@@ -330,11 +332,11 @@ impl DotDir {
             };
             append_terminal_warning(&mut message, running);
             self.prompt(
-                PromptKind::QuitApplication { install },
-                if install {
-                    "Restart to Update"
-                } else {
-                    "Quit DotDir"
+                PromptKind::QuitApplication { action },
+                &match action {
+                    ExitAction::Restart => crate::tr!("language-restart-title"),
+                    ExitAction::InstallUpdate => "Restart to Update".to_owned(),
+                    ExitAction::Quit => "Quit DotDir".to_owned(),
                 },
                 message,
                 String::new(),
@@ -355,12 +357,18 @@ impl DotDir {
                 self.report_error("Could not preserve window sessions", &e, cx);
                 return;
             }
-            if install && let Err(e) = desktop_update_ui::install() {
+            if action == ExitAction::InstallUpdate
+                && let Err(e) = desktop_update_ui::install()
+            {
                 self.report_error("Could not install DotDir update", &e, cx);
                 return;
             }
             self.shutting_down = true;
-            cx.quit();
+            if action == ExitAction::Restart {
+                cx.restart();
+            } else {
+                cx.quit();
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/dotdir",
+    "crates/dotdir-i18n",
     "extensions/embedded/image-viewer",
     "extensions/embedded/temporary-panel",
     "crates/dotdir-storage",
@@ -51,7 +52,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.26.1"
+version = "2.27.0"
 
 [workspace.dependencies]
 dotdir-core = { path = "crates/dotdir-core" }

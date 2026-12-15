@@ -8,6 +8,7 @@ edition.workspace = true
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
 [dependencies]
+dotdir-i18n = { path = "../dotdir-i18n" }
 keepawake = "0.6.1"
 dotdir-vscode-protocol = { path = "../dotdir-vscode-protocol" }
 dotdir-vscode-theme = { path = "../dotdir-vscode-theme" }

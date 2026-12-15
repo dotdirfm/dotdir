@@ -128,6 +128,7 @@ enum Backend {
 }
 
 pub struct MediaViewer {
+    pub(crate) panel_git: Option<crate::ui::PanelGit>,
     pub(crate) viewer_menu: Option<crate::viewer_presentation::ViewerMenu>,
     pub path: Location,
     filesystems: Filesystems,
@@ -191,6 +192,7 @@ impl MediaViewer {
             watcher.add("media", &parent.to_string_lossy());
         }
         let mut this = Self {
+            panel_git: None,
             viewer_menu: None,
             path,
             filesystems,
@@ -616,7 +618,8 @@ impl Render for MediaViewer {
                                 })),
                         )
                     })
-                    .children(self.viewer_menu.clone()),
+                    .children(self.viewer_menu.clone())
+                    .children(self.panel_git.clone()),
             )
     }
 }

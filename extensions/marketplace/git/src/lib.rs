@@ -1,4 +1,7 @@
 //! Local Git integration. Repository handles stay on background workers.
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 #[path = "../../../../crates/dotdir-vcs-api/src/repository.rs"]
 mod types;
 pub use types::*;

@@ -18,14 +18,15 @@ impl DotDir {
                         .is_none_or(|command| command.in_palette())
             })
             .map(|c| {
-                (
-                    c.id.to_string(),
-                    self.panel_action_title(c.id)
-                        .unwrap_or(c.title(&state))
-                        .to_string(),
-                    "",
-                    None,
-                )
+                let original = self.panel_action_title(c.id).unwrap_or(c.title(&state));
+                let title = match c.id {
+                    "configure-display-language" => crate::tr!("language-command"),
+                    "source-control" => crate::tr!("scm-open"),
+                    "git-auto-fetch" => crate::tr!("scm-configure-fetch"),
+                    _ => original.to_owned(),
+                };
+                let alias = (title != original).then_some(original);
+                (c.id.to_string(), title, "", alias)
             })
             .chain(self.native_services.panels().map(|(s, title)| {
                 (

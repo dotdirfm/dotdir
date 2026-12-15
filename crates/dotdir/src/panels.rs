@@ -327,6 +327,32 @@ impl DotDir {
 
         let presentation = layout.presentation;
         let icons = presentation == Presentation::Icons;
+        let gutter = self
+            .native_git
+            .change(directory, entry, !interactive)
+            .map(|change| {
+                use crate::git_client::Change;
+                match change {
+                    Change::Conflict => (p.git.conflict, crate::tr!("git-gutter-conflict")),
+                    Change::Deleted => (p.git.deleted, crate::tr!("git-gutter-deleted")),
+                    Change::Added => (p.git.added, crate::tr!("git-gutter-added")),
+                    Change::Untracked => (p.git.untracked, crate::tr!("git-gutter-untracked")),
+                    Change::Renamed => (p.git.renamed, crate::tr!("git-gutter-renamed")),
+                    Change::Modified => (p.git.modified, crate::tr!("git-gutter-modified")),
+                    Change::Mixed => (p.git.modified, crate::tr!("git-gutter-mixed")),
+                }
+            });
+        let mut description = format!(
+            "{}; {} bytes; {}; mode {:o}",
+            kind(entry),
+            entry.size,
+            modified(entry),
+            entry.mode & 0o7777
+        );
+        if let Some((_, label)) = &gutter {
+            description.push_str(". ");
+            description.push_str(label);
+        }
         let mut item = div()
             .id(SharedString::from(format!(
                 "file-{pane}-{}-{index}",
@@ -334,13 +360,7 @@ impl DotDir {
             )))
             .role(Role::ListBoxOption)
             .aria_label(crate::display_name::display_name(&entry.name).into_owned())
-            .aria_description(format!(
-                "{}; {} bytes; {}; mode {:o}",
-                kind(entry),
-                entry.size,
-                modified(entry),
-                entry.mode & 0o7777
-            ));
+            .aria_description(description);
         item = PanelCell {
             layout,
             top: directory.top,
@@ -411,37 +431,9 @@ impl DotDir {
         let decorations =
             self.file_decorations
                 .badges(entry.path.local().filter(|_| !entry.parent), p, cx);
-        let badge = self
-            .native_git
-            .change(directory, entry, !interactive)
-            .map(|change| {
-                use crate::git_client::Change;
-                let color = match change {
-                    Change::Conflict => p.git.conflict,
-                    Change::Deleted => p.git.deleted,
-                    Change::Added => p.git.added,
-                    Change::Untracked => p.git.untracked,
-                    Change::Renamed => p.git.renamed,
-                    Change::Modified | Change::Mixed => p.git.modified,
-                };
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(color)
-                    .id("git-change")
-                    .aria_label(format!("Git {change:?}"))
-                    .tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(format!("Git · {change:?}"))
-                            .build(w, cx)
-                    })
-                    .child(change.badge())
-            });
         if icons {
             item = icon_cell(item, icon)
                 .children(decorations.map(|d| d.absolute().top(px(6.)).left(px(8.))))
-                .when_some(badge, |item, badge| {
-                    item.child(badge.absolute().top(px(6.)).right(px(8.)))
-                })
                 .child(
                     icon_caption()
                         .when(warning.is_some(), |s| s.text_color(p.error))
@@ -471,7 +463,6 @@ impl DotDir {
                         .when(entry.hidden && !entry.directory, |s| s.text_color(p.muted))
                         .when(warning.is_some(), |s| s.text_color(p.error)),
                 )
-                .children(badge)
                 .children(decorations);
             if presentation == Presentation::Details {
                 item = item
@@ -510,6 +501,23 @@ impl DotDir {
                         .text_color(p.muted),
                 );
             }
+        }
+        // Keep the cursor outline visible and leave the filename and size columns untouched.
+        if let Some((color, label)) = gutter {
+            let inset = px(if icons { 8. } else { 1. });
+            item = item.child(
+                div()
+                    .id("git-change")
+                    .absolute()
+                    .left(px(1.))
+                    .top(inset)
+                    .bottom(inset)
+                    .w(px(7.))
+                    .child(div().w(px(3.)).h_full().bg(color))
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                    }),
+            );
         }
         let expected_listing = (directory.id, directory.generation);
         item.when(interactive, |item| {
@@ -1052,7 +1060,7 @@ impl DotDir {
                                     this.run("manage-workspace-trust", window, cx);
                                 })),
                         )
-                    }).children(menu),
+                    }).children(menu).children(self.panel_git_status(pane, cx.weak_entity())),
             )
             .into_any_element()
     }

@@ -422,6 +422,9 @@ macro_rules! primary {
     };
 }
 
+// F1 keeps this English search alias even when the visible command is translated.
+const DISPLAY_LANGUAGE_ALIAS: &str = "Configure Display Language";
+
 pub const COMMANDS: &[Command] = &[
     Command {
         id: "customize-toolbar",
@@ -637,6 +640,13 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "select-file-icon-theme",
         title: "Preferences: File Icon Theme…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "configure-display-language",
+        title: DISPLAY_LANGUAGE_ALIAS,
         key: "",
         context: "DotDir",
         availability: Availability::Always,

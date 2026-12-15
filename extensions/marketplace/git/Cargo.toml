@@ -1,9 +1,10 @@
 [package]
 name = "dotdir-git"
-version = "1.0.3"
+version = "1.0.4"
 edition.workspace = true
 
 [dependencies]
+dotdir-i18n = { path = "../../../crates/dotdir-i18n" }
 serde.workspace = true
 dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
 anyhow.workspace = true

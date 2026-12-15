@@ -75,6 +75,7 @@ impl Worker {
         }
         Ok(Self(
             cmd.env("DOTDIR_SERVICE", role)
+                .env("DOTDIR_LOCALE", dotdir_i18n::locale())
                 .arg("--dotdir-v1")
                 .current_dir(binary.parent().unwrap())
                 .stdin(Stdio::piped())

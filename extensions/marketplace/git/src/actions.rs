@@ -286,15 +286,15 @@ pub fn perform(root: &Path, file: &FileChange, action: Action) -> Result<Vec<Hun
 
 /// Only call after checking Workspace Trust. System Git honors hooks and signing.
 pub fn commit(root: &Path, message: &str) -> Result<()> {
-    ensure!(!message.trim().is_empty(), "Enter a commit message");
+    ensure!(!message.trim().is_empty(), crate::tr!("commit-empty"));
     let current = Snapshot::read(root)?;
     ensure!(
         !current.files.iter().any(|f| f.group == Group::Conflict),
-        "Resolve conflicts before committing"
+        crate::tr!("commit-conflicts")
     );
     ensure!(
         current.files.iter().any(|f| f.group == Group::Staged),
-        "Stage changes before committing"
+        crate::tr!("commit-unstaged")
     );
     system_git(root, &["commit", "-m", message]).map(|_| ())
 }

@@ -18,6 +18,10 @@ impl Locale {
         )
     }
 
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     fn candidates(&self) -> impl Iterator<Item = &str> {
         std::iter::successors(Some(self.0.as_str()), |locale| {
             locale.rsplit_once('-').map(|(parent, _)| parent)

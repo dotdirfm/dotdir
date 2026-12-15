@@ -187,7 +187,7 @@ impl Page {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 6)
-                .placeholder("Commit message")
+                .placeholder(crate::tr!("scm-message"))
         });
         let message_subscription = cx.subscribe(&message, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -256,9 +256,9 @@ impl Page {
     }
 
     pub fn title(&self) -> String {
-        format!(
-            "Source Control · {}",
-            label(Path::new(self.root.file_name().unwrap_or_default()))
+        crate::tr!(
+            "scm-title",
+            repo = label(Path::new(self.root.file_name().unwrap_or_default()))
         )
     }
     pub fn duplicate(&self, id: u64, window: &mut Window, cx: &mut Context<DotDir>) -> Self {
@@ -300,18 +300,25 @@ impl DotDir {
             self.run_external_source_control(id, dotdir_vcs_api::Request::Status, window, cx);
             return;
         }
+        if let Some(root) = location
+            .local()
+            .and_then(|dir| self.native_git.ownership_blocked(dir))
+        {
+            self.prompt_git_trust(root.to_owned(), window, cx);
+            return;
+        }
         if let Some(error) = location
             .local()
             .and_then(|dir| self.native_git.scan_error(dir))
         {
-            self.error(format!("Could not read Git status. {error}"), cx);
+            self.error(crate::tr!("scm-error", error = error), cx);
             return;
         }
         let Some(repo) = location
             .local()
             .and_then(|dir| self.native_git.repository(dir))
         else {
-            self.error("No Source Control provider found for this folder. Enable a source control provider in Extensions.", cx);
+            self.error(crate::tr!("scm-no-provider"), cx);
             return;
         };
         self.show_source_control(repo.root.clone(), None, window, cx);
@@ -453,12 +460,10 @@ impl DotDir {
         let Some(repo) = self.native_git.snapshot(&page.root) else {
             if let Some(error) = self.native_git.scan_error(&page.root) {
                 return body
-                    .child(format!("Could not read Git status. {error}"))
+                    .child(crate::tr!("scm-error", error = error))
                     .into_any_element();
             }
-            return body
-                .child("Repository status unavailable. Check the folder and enable its source control provider in F11.")
-                .into_any_element();
+            return body.child(crate::tr!("scm-unavailable")).into_any_element();
         };
         let branch = repo.branch.clone();
         let root = label(&page.root);
@@ -629,22 +634,22 @@ impl DotDir {
             "Ctrl+Enter"
         };
         let status = if busy {
-            "Working…"
+            crate::tr!("scm-busy")
         } else if conflicts {
-            "Resolve and stage conflicts before committing."
+            crate::tr!("scm-conflicts")
         } else if repo.files.is_empty() {
-            "Working tree is clean."
+            crate::tr!("scm-clean")
         } else if staged == 0 {
-            "Stage changes to commit."
+            crate::tr!("scm-stage")
         } else if self.settings.trust_source(&page.root).is_none() {
-            "Commit requires workspace trust because Git may run hooks."
+            crate::tr!("scm-trust")
         } else {
-            shortcut
+            shortcut.to_owned()
         };
         let commit_label = if staged == 0 {
-            "Commit staged".into()
+            crate::tr!("scm-commit")
         } else {
-            format!("Commit staged · {staged}")
+            crate::tr!("scm-commit-count", count = staged)
         };
         let commit = if can_commit {
             self.primary_button(
@@ -702,7 +707,7 @@ impl DotDir {
                     }))
                     .child(
                         Textarea::new(&page.message)
-                            .aria_label("Commit message")
+                            .aria_label(crate::tr!("scm-message"))
                             .bg(p.input)
                             .rounded_md()
                             .p_2(),

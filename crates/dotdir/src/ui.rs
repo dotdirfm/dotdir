@@ -808,6 +808,229 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
         .child(content)
 }
 
+// Viewer entities render their own footer, so resolve the current panel at paint time.
+#[derive(Clone, IntoElement)]
+pub(crate) struct PanelGit {
+    pub owner: WeakEntity<DotDir>,
+    pub pane: usize,
+}
+
+impl RenderOnce for PanelGit {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.owner
+            .upgrade()
+            .and_then(|owner| owner.read(cx).panel_git_status(self.pane, self.owner))
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| Empty.into_any_element())
+    }
+}
+
+impl DotDir {
+    fn status_items(&self, pane: usize, folder: Option<&std::path::Path>) -> [Vec<AnyElement>; 2] {
+        let p = self.palette;
+        let document = self
+            .pane_document(pane)
+            .and_then(|id| self.documents.get(&id));
+        let path = document.and_then(|doc| doc.path.local());
+        let filter = path.map(|path| {
+            let language = document
+                .and_then(|d| d.requested_language())
+                .or_else(|| {
+                    document
+                        .and_then(|d| d.services.primary())
+                        .map(|b| b.language.as_str())
+                })
+                .or_else(|| {
+                    crate::extension_adapter::language_extension(
+                        &self.vscode_extensions,
+                        &self.settings.vscode,
+                        path,
+                    )
+                    .map(|(_, l)| l)
+                })
+                .unwrap_or_else(|| crate::extension_adapter::language_id(path));
+            (language, "file", path.to_str().unwrap_or(""))
+        });
+        let sessions: Vec<_> = document
+            .into_iter()
+            .flat_map(|doc| doc.services.buffers.iter().map(|buffer| buffer.session()))
+            .collect();
+        let status_items = |alignment| {
+            self.extension_status
+                .visible(alignment, &sessions, filter, folder)
+                .enumerate()
+                .map(move |(i, (item, click))| {
+                    let tip = item.tooltip.clone();
+                    let markdown = item.markdown;
+                    let icons = item.icons;
+                    let commands = item.commands.clone();
+                    let follow = click.clone();
+                    div()
+                        .id((
+                            if alignment == 1 {
+                                "left-status"
+                            } else {
+                                "right-status"
+                            },
+                            i,
+                        ))
+                        .text_size(px(11.))
+                        .max_w(px(220.))
+                        .truncate()
+                        .text_color(match item.severity {
+                            2 => p.error,
+                            1 => p.accent,
+                            _ => p.fg,
+                        })
+                        .when(item.busy, |el| el.child("◌ "))
+                        .child(prompt_ui::icon_label(&item.text))
+                        .when(!tip.is_empty(), |el| {
+                            use gpui_kit::component::tooltip::Tooltip;
+                            if !markdown {
+                                return el
+                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
+                            }
+                            el.hoverable_tooltip(move |w, cx| {
+                                let source = if icons {
+                                    crate::markdown_view::theme_icons(&tip)
+                                } else {
+                                    tip.clone()
+                                };
+                                let commands = commands.clone();
+                                let follow = follow.clone();
+                                Tooltip::element(move |window, _| {
+                                    let size = window.viewport_size();
+                                    div()
+                                        .id("status-tooltip-scroll")
+                                        .w((size.width * 0.8).min(px(360.)))
+                                        .max_h(size.height * 0.55)
+                                        .overflow_y_scroll()
+                                        .py_1()
+                                        .font(crate::markdown_view::icon_font(window))
+                                        .child(crate::markdown_view::status_markdown(
+                                            source.clone(),
+                                            commands.clone(),
+                                            follow.clone(),
+                                        ))
+                                })
+                                .build(w, cx)
+                            })
+                        })
+                        .when(item.clickable, |el| {
+                            el.cursor_pointer().on_click(move |_, _, _| click(None))
+                        })
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        [status_items(1), status_items(2)]
+    }
+
+    pub(crate) fn panel_git_status(&self, pane: usize, owner: WeakEntity<Self>) -> Option<Div> {
+        use gpui_kit::component::tooltip::Tooltip;
+        let location = self.pane_location(pane);
+        let directory = self.directory(pane);
+        let retained = directory
+            .and_then(|d| d.retained_path(std::time::Instant::now()))
+            .and_then(Location::local);
+        let folder = retained.or_else(|| location.local())?;
+        let canonical = retained
+            .or_else(|| directory.and_then(|dir| dir.canonical_folder.as_deref()))
+            .unwrap_or(folder);
+        let [left, right] = self.status_items(pane, Some(canonical));
+        let bar = div()
+            .flex()
+            .items_center()
+            .ml_auto()
+            .justify_end()
+            .min_w_0()
+            .max_w(px(320.))
+            .overflow_hidden()
+            .text_color(self.palette.fg);
+        if !left.is_empty() || !right.is_empty() {
+            return Some(
+                bar.child(
+                    div()
+                        .id(("repository-controls", pane))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| this.focus_pane(pane, window, cx));
+                        })
+                        .children(left)
+                        .children(right),
+                ),
+            );
+        }
+        let button = div()
+            .id(("panel-git-status", pane))
+            .role(Role::Button)
+            .flex()
+            .items_center()
+            .min_w_0()
+            .overflow_hidden()
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(move |_, window, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.focus_pane(pane, window, cx);
+                    this.open_source_control(window, cx);
+                });
+            });
+        if let Some(root) = self.native_git.ownership_blocked(folder) {
+            let tip = crate::tr!("git-trust-tip", path = root.display().to_string());
+            return Some(
+                bar.child(
+                    button
+                        .aria_label(tip.clone())
+                        .text_color(self.palette.accent)
+                        .child(prompt_ui::icon_label("$(warning) "))
+                        .child(text(crate::tr!("git-trust-status")).truncate())
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                ),
+            );
+        }
+        let repo = if retained.is_some() {
+            self.native_git.displayed_repository(folder)
+        } else {
+            self.native_git.repository(folder)
+        }?;
+        let tracking = repo
+            .tracking
+            .map(|(ahead, behind)| format!("  ↑{ahead} ↓{behind}"))
+            .unwrap_or_default();
+        let mut tip = crate::tr!("scm-title", repo = repo.root.display().to_string());
+        if repo.tracking.is_some() {
+            tip.push('\n');
+            tip.push_str(&crate::tr!("scm-tracking"));
+        }
+        Some(
+            bar.child(
+                button
+                    .aria_label(crate::tr!(
+                        "panel-git-open",
+                        branch = repo.branch.as_str(),
+                        count = repo.count,
+                        tracking = tracking.as_str()
+                    ))
+                    .child(prompt_ui::icon_label(&format!(
+                        "$(source-control) Git {}  $(git-branch) ",
+                        repo.count
+                    )))
+                    .child(
+                        text(format!("{}{tracking}", repo.branch))
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+            ),
+        )
+    }
+}
+
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_command_owner(window, cx);
@@ -1156,7 +1379,7 @@ impl Render for DotDir {
                     ),
             );
         }
-        let mut status_bar = div()
+        let status_bar = div()
             .bg(p.bg)
             .mt(px(PANEL_MARGIN))
             .h(px(WINDOW_STATUS_HEIGHT))
@@ -1167,150 +1390,8 @@ impl Render for DotDir {
             .px(px(8.))
             .border_t_1()
             .border_color(p.inactive_outline());
-        let document = self
-            .active_document()
-            .and_then(|id| self.documents.get(&id));
-        let path = document.and_then(|doc| doc.path.local());
-        let filter = path.map(|path| {
-            let language = document
-                .and_then(|d| d.requested_language())
-                .or_else(|| {
-                    document
-                        .and_then(|d| d.services.primary())
-                        .map(|b| b.language.as_str())
-                })
-                .or_else(|| {
-                    crate::extension_adapter::language_extension(
-                        &self.vscode_extensions,
-                        &self.settings.vscode,
-                        path,
-                    )
-                    .map(|(_, l)| l)
-                })
-                .unwrap_or_else(|| crate::extension_adapter::language_id(path));
-            (language, "file", path.to_str().unwrap_or(""))
-        });
-        let sessions: Vec<_> = document
-            .into_iter()
-            .flat_map(|doc| doc.services.buffers.iter().map(|buffer| buffer.session()))
-            .collect();
-        let location = self.pane_location(self.active);
-        let folder = self
-            .directory(self.active)
-            .and_then(|dir| dir.canonical_folder.as_deref())
-            .or_else(|| location.local());
-        let status_items = |alignment| {
-            self.extension_status
-                .visible(alignment, &sessions, filter, folder)
-                .enumerate()
-                .map(move |(i, (item, click))| {
-                    let tip = item.tooltip.clone();
-                    let markdown = item.markdown;
-                    let icons = item.icons;
-                    let commands = item.commands.clone();
-                    let follow = click.clone();
-                    div()
-                        .id((
-                            if alignment == 1 {
-                                "left-status"
-                            } else {
-                                "right-status"
-                            },
-                            i,
-                        ))
-                        .text_size(px(11.))
-                        .max_w(px(220.))
-                        .truncate()
-                        .text_color(match item.severity {
-                            2 => p.error,
-                            1 => p.accent,
-                            _ => p.fg,
-                        })
-                        .when(item.busy, |el| el.child("◌ "))
-                        .child(prompt_ui::icon_label(&item.text))
-                        .when(!tip.is_empty(), |el| {
-                            use gpui_kit::component::tooltip::Tooltip;
-                            if !markdown {
-                                return el
-                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
-                            }
-                            el.hoverable_tooltip(move |w, cx| {
-                                let source = if icons {
-                                    crate::markdown_view::theme_icons(&tip)
-                                } else {
-                                    tip.clone()
-                                };
-                                let commands = commands.clone();
-                                let follow = follow.clone();
-                                Tooltip::element(move |window, _| {
-                                    let size = window.viewport_size();
-                                    div()
-                                        .id("status-tooltip-scroll")
-                                        .w((size.width * 0.8).min(px(360.)))
-                                        .max_h(size.height * 0.55)
-                                        .overflow_y_scroll()
-                                        .py_1()
-                                        .font(crate::markdown_view::icon_font(window))
-                                        .child(crate::markdown_view::status_markdown(
-                                            source.clone(),
-                                            commands.clone(),
-                                            follow.clone(),
-                                        ))
-                                })
-                                .build(w, cx)
-                            })
-                        })
-                        .when(item.clickable, |el| {
-                            el.cursor_pointer().on_click(move |_, _, _| click(None))
-                        })
-                })
-                .collect::<Vec<_>>()
-        };
-        let retained = self
-            .directory(self.active)
-            .and_then(|d| d.retained_path(std::time::Instant::now()));
-        if let Some(repo) = retained
-            .and_then(Location::local)
-            .and_then(|p| self.native_git.displayed_repository(p))
-            .or_else(|| {
-                location
-                    .local()
-                    .and_then(|dir| self.native_git.repository(dir))
-            })
-            && !self.extension_status.has_repository(&repo.root, &sessions)
-        {
-            use gpui_kit::component::tooltip::Tooltip;
-            let tracking = repo
-                .tracking
-                .map(|(ahead, behind)| format!("  ↑{ahead} ↓{behind}"))
-                .unwrap_or_default();
-            let mut tip = format!("Source Control · {}", repo.root.display());
-            if repo.tracking.is_some() {
-                tip.push_str("\nAhead and behind reflect the last fetch. Use Repository → Fetch to check the remote.");
-            }
-            status_bar = status_bar.child(
-                div()
-                    .id("native-git-status")
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_source_control(window, cx)),
-                    )
-                    .flex()
-                    .items_center()
-                    .text_size(px(11.))
-                    .max_w(px(280.))
-                    .overflow_hidden()
-                    .child(prompt_ui::icon_label(&format!(
-                        "$(source-control) Git {}  $(git-branch) ",
-                        repo.count
-                    )))
-                    .child(text(format!("{}{tracking}", repo.branch)).truncate())
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
-            );
-        }
-        let left_status = status_items(1);
-        let right_status = status_items(2);
-        status_bar = status_bar
+        let [left_status, right_status] = self.status_items(self.active, None);
+        let status_bar = status_bar
             .children(left_status)
             .child(
                 div()
