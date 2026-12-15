@@ -120,7 +120,7 @@ impl DotDir {
             "open" => {
                 if let Some(e) = self
                     .directory(self.active)
-                    .and_then(Directory::focused)
+                    .and_then(Directory::cursor_entry)
                     .cloned()
                 {
                     self.open_entry(self.active, e, true, window, cx);

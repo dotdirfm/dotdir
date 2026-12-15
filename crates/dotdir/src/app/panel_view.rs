@@ -80,14 +80,14 @@ impl DotDir {
         });
         if event.modifiers.shift {
             for entry in &directory.entries[previous.min(index)..=previous.max(index)] {
-                if !entry.parent {
+                if !entry.parent && !entry.deleted {
                     directory.marked.insert(entry.path.clone());
                 }
             }
         } else if marking {
             directory.toggle_mark();
         }
-        let entry = directory.focused().cloned();
+        let entry = directory.cursor_entry().cloned();
         self.file_press = press;
         if !marking {
             self.update_column_preview(pane);

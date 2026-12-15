@@ -76,7 +76,7 @@ impl DotDir {
         };
         let select = f.select;
         if let Some(d) = self.directory_mut(self.active) {
-            for e in d.entries.iter().filter(|e| filter.matches(e)) {
+            for e in d.entries.iter().filter(|e| !e.deleted && filter.matches(e)) {
                 if select {
                     d.marked.insert(e.path.clone());
                 } else {

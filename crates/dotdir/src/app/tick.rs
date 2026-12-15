@@ -500,7 +500,10 @@ impl DotDir {
         changed |= self.sync_history();
         changed |= self.file_decorations.sync();
         changed |= self.extension_status.refresh();
-        changed |= self.poll_native_git(cx);
+        if self.poll_native_git(cx) {
+            self.sync_deleted_entries(None);
+            changed = true;
+        }
         self.poll_gutters(cx);
         self.poll_auto_fetch(window, cx);
         changed |= self.poll_git_diffs(cx);

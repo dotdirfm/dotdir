@@ -39,10 +39,24 @@ impl DotDir {
         });
         directory.settings_root = settings_root.or_else(|| canonical.clone());
         directory.canonical_folder = canonical_folder;
+        let was_deleted = directory
+            .restore_name
+            .is_none()
+            .then(|| directory.cursor_entry())
+            .flatten()
+            .filter(|e| e.deleted)
+            .map(|e| e.path.clone());
         directory.apply(generation, result);
         let local = directory.path.local().map(PathBuf::from);
         if let (Some(folder), Some(dir)) = (&local, canonical) {
             self.native_git.reuse(folder, dir, git_root.as_deref());
+            self.sync_deleted_entries(Some(id));
+            if let Some(path) = was_deleted
+                && let Some(dir) = self.directory_by_id(id)
+                && let Some(index) = dir.entries.iter().position(|e| e.path == path)
+            {
+                dir.cursor = index;
+            }
         }
         if reveal && let Some(pane) = self.panes.iter().position(|pane| pane.tabs.iter().any(|tab|
             matches!(&tab.content,TabContent::Directory(browser) if browser.columns.iter().any(|d| d.id == id))

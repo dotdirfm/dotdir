@@ -56,6 +56,8 @@ pub(crate) fn panel_split_at(viewport_width: f32, pointer_x: f32) -> Option<f32>
 
 #[derive(Debug, Clone)]
 pub struct Entry {
+    /// Git reported a missing tracked path. Never pass this row to disk operations.
+    pub deleted: bool,
     pub name: String,
     pub path: Location,
     pub directory: bool,
@@ -78,6 +80,7 @@ impl Entry {
 
 fn parent_entry(path: &Location) -> Option<Entry> {
     Some(Entry {
+        deleted: false,
         name: "..".into(),
         path: path.parent()?,
         directory: true,
@@ -112,6 +115,7 @@ fn read_sorted(
         // Join the exact name: the lossy display name could alias another file.
         let child = path.join(&e.file_name);
         Entry {
+            deleted: false,
             directory: matches!(e.kind, EntryKind::Directory)
                 || (matches!(e.kind, EntryKind::Symlink) && child.is_dir()),
             symlink: matches!(e.kind, EntryKind::Symlink),
@@ -166,6 +170,7 @@ pub fn read_location_sorted_cancellable(
                 .filter_map(|(path, member)| {
                     let is_hidden = member.name.starts_with('.');
                     (hidden || !is_hidden).then_some(Entry {
+                        deleted: false,
                         path,
                         name: member.name,
                         directory: member.directory,
@@ -188,6 +193,7 @@ pub fn read_location_sorted_cancellable(
                 .filter_map(|item| {
                     let is_hidden = item.name.starts_with('.');
                     (hidden || !is_hidden).then(|| Entry {
+                        deleted: false,
                         path: Location::Provider(address.child(item.name.clone())),
                         name: item.name,
                         directory: item.directory,
@@ -451,7 +457,7 @@ impl PanelLayout {
         previous_selection: Option<ShiftSelection>,
     ) -> Option<ShiftSelection> {
         let start = directory.cursor;
-        let focused = directory.focused()?;
+        let focused = directory.cursor_entry()?;
         let selection = previous_selection
             .filter(|selection| selection.directory == directory.id)
             .unwrap_or_else(|| ShiftSelection {
@@ -465,7 +471,7 @@ impl PanelLayout {
         let exclude_destination = start != end && matches!(command, Motion::Up | Motion::Down);
         for index in start.min(end)..=start.max(end) {
             let entry = &directory.entries[index];
-            if entry.parent || (exclude_destination && index == end) {
+            if entry.deleted || entry.parent || (exclude_destination && index == end) {
                 continue;
             }
             if selection.mark {
@@ -609,7 +615,11 @@ impl Directory {
             .as_deref()
             .is_some_and(|path| settings.trust_source(path).is_none())
     }
+    /// Disk commands see only live entries. Navigation and preview can use the full list.
     pub fn focused(&self) -> Option<&Entry> {
+        self.cursor_entry().filter(|e| !e.deleted)
+    }
+    pub fn cursor_entry(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
     }
     pub fn system_open_target(&self) -> Option<(Location, bool)> {
@@ -619,14 +629,14 @@ impl Directory {
     pub fn selected(&self) -> Vec<Entry> {
         if self.marked.is_empty() {
             self.focused()
-                .filter(|e| !e.parent)
+                .filter(|e| !e.parent && !e.deleted)
                 .cloned()
                 .into_iter()
                 .collect()
         } else {
             self.entries
                 .iter()
-                .filter(|e| !e.parent && self.marked.contains(&e.path))
+                .filter(|e| !e.deleted && !e.parent && self.marked.contains(&e.path))
                 .cloned()
                 .collect()
         }
@@ -645,7 +655,7 @@ impl Directory {
                 let restore = self
                     .restore_name
                     .take()
-                    .or_else(|| self.focused().map(|e| e.name.clone()));
+                    .or_else(|| self.cursor_entry().map(|e| e.name.clone()));
                 self.cursor = restore
                     .and_then(|name| entries.iter().position(|e| e.name == name))
                     .unwrap_or(self.cursor.min(entries.len().saturating_sub(1)));
@@ -720,6 +730,7 @@ impl Directory {
         Arc::make_mut(&mut self.entries).insert(
             index,
             Entry {
+                deleted: false,
                 name: "Loading…".into(),
                 path,
                 directory: false,
@@ -823,7 +834,7 @@ impl Directory {
         .ensure_visible(self);
     }
     pub fn toggle_mark(&mut self) {
-        if let Some(entry) = self.focused().filter(|e| !e.parent) {
+        if let Some(entry) = self.focused().filter(|e| !e.parent && !e.deleted) {
             let path = entry.path.clone();
             if !self.marked.remove(&path) {
                 self.marked.insert(path);
@@ -834,7 +845,7 @@ impl Directory {
         self.marked = self
             .entries
             .iter()
-            .filter(|e| !e.parent)
+            .filter(|e| !e.parent && !e.deleted)
             .map(|e| e.path.clone())
             .collect();
     }
@@ -974,7 +985,7 @@ impl DirectoryBrowser {
         let path = self
             .current()
             .focused()
-            .filter(|e| !e.parent)
+            .filter(|e| !e.parent && !e.deleted)
             .and_then(|e| {
                 if e.directory {
                     return Some(e.path.clone());
@@ -1644,6 +1655,7 @@ mod tests {
         directory.entries = Arc::new(
             (0..count)
                 .map(|i| Entry {
+                    deleted: false,
                     name: format!("{i:03}.txt"),
                     path: PathBuf::from(format!("/fixture/{i:03}.txt")).into(),
                     directory: false,

@@ -46,6 +46,9 @@ impl DotDir {
                 }
             }
             "view" | "edit" | "quick-view" | "quick-edit" => {
+                if id == "view" && self.view_deleted(self.active, window, cx) {
+                    return true;
+                }
                 if let Some(dir) = self.directory(self.active)
                     && let Some(e) = dir.focused()
                 {

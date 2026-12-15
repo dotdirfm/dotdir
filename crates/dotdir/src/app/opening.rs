@@ -19,7 +19,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if entry.directory {
+        if entry.deleted {
+            self.view_deleted(pane, window, cx);
+        } else if entry.directory {
             self.navigate(pane, entry.path, window, cx);
         } else if let Some(path) = entry
             .path

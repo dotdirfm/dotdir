@@ -156,6 +156,9 @@ impl DotDir {
             remote_create_file: matches!(&location, Location::Provider(path)
                 if self.filesystems.can_create_remote_file(path)),
             entry: entry.is_some(),
+            deleted_entry: directory
+                .and_then(Directory::cursor_entry)
+                .is_some_and(|e| e.deleted),
             previous_column: self.settings.presentation(self.active) == Presentation::Columns
                 && self
                     .browser(self.active)

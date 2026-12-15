@@ -112,7 +112,7 @@ impl NativeGit {
     }
 
     // Match the canonical directory used by the scanner, even through a symlink.
-    pub(crate) fn deleted_names(&self, directory: &Directory, hidden: bool) -> Vec<String> {
+    fn deleted_names(&self, directory: &Directory, hidden: bool) -> Vec<std::ffi::OsString> {
         let Some((dir, Ok(repo))) = directory
             .path
             .local()
@@ -137,18 +137,76 @@ impl NativeGit {
         let present: std::collections::HashSet<_> = directory
             .entries
             .iter()
+            .filter(|entry| !entry.deleted)
             .filter_map(|entry| entry.path.file_name())
             .collect();
         names.retain(|name| !present.contains(name));
         names.sort_unstable();
         names.dedup();
-        names
-            .into_iter()
-            .map(|name| name.to_string_lossy().into_owned())
-            .collect()
+        names.into_iter().map(|name| name.to_owned()).collect()
+    }
+
+    fn sync_deleted(
+        &self,
+        directory: &mut Directory,
+        hidden: bool,
+        rules: &crate::sorting::Sorting,
+    ) {
+        if directory.loading || directory.error.is_some() {
+            return;
+        }
+        let names = self.deleted_names(directory, hidden);
+        let mut previous: Vec<_> = directory
+            .entries
+            .iter()
+            .filter(|e| e.deleted)
+            .filter_map(|e| e.path.file_name())
+            .collect();
+        previous.sort_unstable();
+        if previous == names {
+            return;
+        }
+        let Some(folder) = directory.path.local() else {
+            return;
+        };
+        let cursor = directory.cursor_entry().map(|e| e.path.clone());
+        let entries = Arc::make_mut(&mut directory.entries);
+        entries.retain(|e| !e.deleted);
+        let parent = entries
+            .first()
+            .is_some_and(|e| e.parent)
+            .then(|| entries.remove(0));
+        entries.extend(names.into_iter().map(|file| {
+            let name = file.to_string_lossy().into_owned();
+            Entry {
+                deleted: true,
+                path: folder.join(file).into(),
+                hidden: name.starts_with('.'),
+                name,
+                directory: false,
+                symlink: false,
+                parent: false,
+                loading: false,
+                size: 0,
+                modified: 0.,
+                mode: 0,
+            }
+        }));
+        rules.sort(entries, directory.sort);
+        if let Some(entry) = parent {
+            entries.insert(0, entry);
+        }
+        directory.cursor = cursor
+            .and_then(|path| entries.iter().position(|e| e.path == path))
+            .unwrap_or(directory.cursor.min(entries.len().saturating_sub(1)));
+        // Invalidate mouse callbacks that captured indices before the merge.
+        directory.generation += 1;
     }
 
     pub fn change(&self, directory: &Directory, entry: &Entry, retained: bool) -> Option<Change> {
+        if entry.deleted {
+            return Some(Change::Deleted);
+        }
         if entry.parent {
             return None;
         }
@@ -164,6 +222,125 @@ impl NativeGit {
 }
 
 impl DotDir {
+    pub(super) fn sync_deleted_entries(&mut self, only: Option<u64>) {
+        for pane in &mut self.panes {
+            for tab in &mut pane.tabs {
+                let TabContent::Directory(browser) = &mut tab.content else {
+                    continue;
+                };
+                for dir in &mut browser.columns {
+                    let Some(folder) = dir
+                        .path
+                        .local()
+                        .filter(|_| only.is_none_or(|id| dir.id == id))
+                    else {
+                        continue;
+                    };
+                    // Two tabs can show the same path. Keep both in sync even when
+                    // switching tabs doesn't change the set of watched folders.
+                    if only.is_none()
+                        && !self.native_git.results.contains_key(folder)
+                        && !dir.entries.iter().any(|e| e.deleted)
+                    {
+                        continue;
+                    }
+                    let rules = super::file_rules::load(
+                        &self.config_catalog,
+                        &self.settings.vscode,
+                        dir.settings_root.as_deref(),
+                    );
+                    self.native_git
+                        .sync_deleted(dir, self.settings.show_hidden, &rules);
+                }
+            }
+        }
+    }
+
+    pub(super) fn view_deleted(
+        &mut self,
+        pane: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(dir) = self.directory(pane) else {
+            return false;
+        };
+        let Some(entry) = dir.cursor_entry().filter(|e| e.deleted) else {
+            return false;
+        };
+        let Some((folder, Ok(repo))) = dir
+            .path
+            .local()
+            .and_then(|p| self.native_git.results.get(p))
+        else {
+            return true;
+        };
+        let Some(relative) = folder
+            .strip_prefix(&repo.root)
+            .ok()
+            .zip(entry.path.file_name())
+            .map(|(dir, name)| dir.join(name))
+        else {
+            return true;
+        };
+        let repo = repo.clone();
+        let uri = format!("git://HEAD/{}", relative.display());
+        let path = entry.path.clone();
+        let name = entry.name.clone();
+        let listing = dir.id;
+        self.panes[pane].begin_open();
+        let request = self.panes[pane].request();
+        let read = cx.background_executor().spawn(async move {
+            crate::git_client::committed_text(
+                &repo.root,
+                &relative,
+                repo.head.as_deref(),
+                false,
+                4 * 1024 * 1024,
+            )
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let text = read.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                if this.active != pane
+                    || this.panes[pane].request() != request
+                    || this.has_dialog()
+                    || !this.directory(pane).is_some_and(|dir| {
+                        dir.id == listing
+                            && dir
+                                .cursor_entry()
+                                .is_some_and(|e| e.deleted && e.path == path)
+                    })
+                {
+                    return;
+                }
+                let Some(text) = text else {
+                    this.error(crate::tr!("deleted-preview-unavailable"), cx);
+                    return;
+                };
+                let input = this.virtual_editor(&name, text.into(), w, cx);
+                let id = this.id();
+                let mut tab = Tab::new(TabContent::Virtual {
+                    id,
+                    uri,
+                    name: crate::tr!("tab-deleted", name = name),
+                    input,
+                    subscription: None,
+                });
+                tab.preview = true;
+                let p = &mut this.panes[pane];
+                let source = p.tabs[p.active].id();
+                p.insert_after_active(tab);
+                p.activate_preview(p.active, Some(source));
+                this.release_unused_documents(cx);
+                this.focus_pane(pane, w, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
     pub(super) fn prompt_git_trust(
         &mut self,
         root: PathBuf,
@@ -621,11 +798,102 @@ mod tests {
             state.deleted_names(&dir, true),
             [".hidden", "gone", "staged"]
         );
+        let rules = crate::sorting::Sorting::default();
+        state.sync_deleted(&mut dir, false, &rules);
+        assert_eq!(
+            dir.entries
+                .iter()
+                .filter(|e| !e.parent && !e.directory)
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["back", "gone", "staged"]
+        );
+        let entry = dir.entries.iter().position(|e| e.name == "gone").unwrap();
+        dir.cursor = entry;
+        assert!(dir.cursor_entry().unwrap().deleted);
+        assert!(dir.focused().is_none());
+        assert!(dir.selected().is_empty());
+        dir.toggle_mark();
+        assert!(dir.marked.is_empty());
+        let head = state.repository(&root).unwrap().head.as_deref();
+        for name in ["gone", "staged"] {
+            assert_eq!(
+                crate::git_client::committed_text(
+                    &root,
+                    std::path::Path::new(name),
+                    head,
+                    false,
+                    1024
+                )
+                .as_deref(),
+                Some("old")
+            );
+            assert!(!root.join(name).exists());
+        }
         dir.select_all();
         assert!(
             !dir.marked
                 .contains(&super::Location::Local(root.join("gone")))
         );
+    }
+
+    #[test]
+    fn deleted_rows_follow_extension_sort_and_disappear_on_restore() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut dir = super::Directory::new(2, super::Location::Local(root.clone()));
+        dir.sort = super::SortOrder::Extension;
+        let mut entries = vec![];
+        for name in ["last.css", "first.txt"] {
+            entries.push(super::Entry {
+                name: name.into(),
+                path: root.join(name).into(),
+                deleted: false,
+                directory: false,
+                symlink: false,
+                size: 5,
+                modified: 1.,
+                hidden: false,
+                parent: false,
+                loading: false,
+                mode: 0,
+            });
+        }
+        dir.entries = entries.into();
+        dir.cursor = 1;
+        let mut state = super::NativeGit::default();
+        let mut repo = crate::git_client::snapshot(&root).unwrap();
+        repo.files.push(crate::git_client::FileChange {
+            path: "demo.rs".into(),
+            group: crate::git_client::Group::Unstaged,
+            change: super::Change::Deleted,
+            previous: None,
+        });
+        state
+            .results
+            .insert(root.clone(), (root, Ok(std::sync::Arc::new(repo))));
+        let rules = crate::sorting::Sorting::default();
+        state.sync_deleted(&mut dir, true, &rules);
+        assert_eq!(
+            dir.entries
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["last.css", "demo.rs", "first.txt"]
+        );
+        assert_eq!(dir.focused().unwrap().name, "first.txt");
+        state.results.clear();
+        state.sync_deleted(&mut dir, true, &rules);
+        assert_eq!(dir.entries.len(), 2);
+        assert_eq!(dir.focused().unwrap().name, "first.txt");
     }
 
     #[test]

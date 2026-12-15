@@ -350,15 +350,21 @@ impl DotDir {
                     Change::Mixed => (p.git.modified, crate::tr!("git-gutter-mixed")),
                 }
             });
-        let mut description = format!(
-            "{}; {} bytes; {}; mode {:o}",
-            kind(entry),
-            entry.size,
-            modified(entry),
-            entry.mode & 0o7777
-        );
+        let mut description = if entry.deleted {
+            String::new()
+        } else {
+            format!(
+                "{}; {} bytes; {}; mode {:o}",
+                kind(entry),
+                entry.size,
+                modified(entry),
+                entry.mode & 0o7777
+            )
+        };
         if let Some((_, label)) = &gutter {
-            description.push_str(". ");
+            if !description.is_empty() {
+                description.push_str(". ");
+            }
             description.push_str(label);
         }
         let mut item = div()
@@ -436,20 +442,42 @@ impl DotDir {
         } else {
             div().into_any_element()
         };
-        let decorations =
-            self.file_decorations
-                .badges(entry.path.local().filter(|_| !entry.parent), p, cx);
+        let caption = |name: String| {
+            if !entry.deleted {
+                return name.into_any_element();
+            }
+            let span = 0..name.len();
+            let style = HighlightStyle {
+                color: Some(p.muted),
+                strikethrough: Some(StrikethroughStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            StyledText::new(name)
+                .with_highlights([(span, style)])
+                .into_any_element()
+        };
+        let decorations = self.file_decorations.badges(
+            entry
+                .path
+                .local()
+                .filter(|_| !entry.parent && !entry.deleted),
+            p,
+            cx,
+        );
         if icons {
             item = icon_cell(item, icon)
                 .children(decorations.map(|d| d.absolute().top(px(6.)).left(px(8.))))
                 .child(
                     icon_caption()
                         .when(warning.is_some(), |s| s.text_color(p.error))
-                        .child(if warning.is_some() {
+                        .child(caption(if warning.is_some() {
                             format!("⚠ {name}")
                         } else {
                             name
-                        }),
+                        })),
                 );
         } else {
             item = line_cell(item, icon)
@@ -464,7 +492,11 @@ impl DotDir {
                     )
                 })
                 .child(
-                    text(name)
+                    div()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(caption(name))
                         .flex_1()
                         .min_w_0()
                         .when(entry.directory, |s| s.font_weight(FontWeight::SEMIBOLD))
@@ -475,7 +507,7 @@ impl DotDir {
             if presentation == Presentation::Details {
                 item = item
                     .child(
-                        text(if entry.directory {
+                        text(if entry.directory || entry.deleted {
                             "—".into()
                         } else {
                             human_size(entry.size)
@@ -492,17 +524,21 @@ impl DotDir {
                             .text_size(px(11.)),
                     )
                     .child(
-                        text(modified(entry))
-                            .w(px(126.))
-                            .text_color(p.muted)
-                            .text_size(px(11.)),
+                        text(if entry.deleted {
+                            "—".into()
+                        } else {
+                            modified(entry)
+                        })
+                        .w(px(126.))
+                        .text_color(p.muted)
+                        .text_size(px(11.)),
                     );
             } else if presentation == Presentation::Columns {
                 if entry.directory && (entry.parent || arrows) {
                     item =
                         item.child(text(if entry.parent { "↑" } else { "›" }).text_color(p.muted));
                 }
-            } else if !entry.directory {
+            } else if !entry.directory && !entry.deleted {
                 item = item.child(
                     text(human_size(entry.size))
                         .text_size(px(11.))
@@ -529,25 +565,34 @@ impl DotDir {
         }
         let expected_listing = (directory.id, directory.generation);
         item.when(interactive, |item| {
-            let item = item.when(!entry.parent, |item| {
-                self.file_drag_source(item, expected_listing, index, cx)
-            });
-            let item =
-                self.file_drop_target(item, expected_listing, Some(index), entry.directory, cx);
-            item.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if !this.focus_context_entry(pane, column, expected_listing, index, window, cx)
-                    {
-                        return;
-                    }
-                    let menu = this.explorer_resources(pane, expected_listing, index, window, cx);
-                    if !menu.is_empty() {
-                        cx.stop_propagation();
-                        menu.show(event.position, window, cx)
-                    }
-                }),
-            )
+            item.when(!entry.deleted, |item| {
+                let item = item.when(!entry.parent, |item| {
+                    self.file_drag_source(item, expected_listing, index, cx)
+                });
+                let item =
+                    self.file_drop_target(item, expected_listing, Some(index), entry.directory, cx);
+                item.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if !this.focus_context_entry(
+                            pane,
+                            column,
+                            expected_listing,
+                            index,
+                            window,
+                            cx,
+                        ) {
+                            return;
+                        }
+                        let menu =
+                            this.explorer_resources(pane, expected_listing, index, window, cx);
+                        if !menu.is_empty() {
+                            cx.stop_propagation();
+                            menu.show(event.position, window, cx)
+                        }
+                    }),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -583,19 +628,6 @@ impl DotDir {
         if let Some(retained_at) = retained_at {
             self.redraw_at(retained_at + PREVIOUS_LISTING_DURATION, window, cx);
         }
-        // Keep missing paths out of the selectable listing and all file operations.
-        // A separately scrollable tail also works when every file was deleted.
-        let mut layout = layout;
-        let deleted =
-            if interactive && !directory.loading && directory.error.is_none() && layout.rows > 1 {
-                self.native_git
-                    .deleted_names(&directory, self.settings.show_hidden)
-            } else {
-                vec![]
-            };
-        let reserved = deleted.len().min((layout.rows / 4).max(1));
-        layout.rows -= reserved;
-        let deleted_height = (reserved as f32 * layout.cell_height).min(deleted.len() as f32 * 26.);
         layout.ensure_visible(&mut directory);
         let scroll_position = if let Some(retained_at) = retained_at {
             if layout.presentation == Presentation::Icons {
@@ -686,71 +718,7 @@ impl DotDir {
                         }
                     }))
             })
-            .child(content.when(!deleted.is_empty(), |grid| {
-                let count = directory.entries.len().saturating_sub(directory.top);
-                let lines = if layout.presentation == Presentation::Icons {
-                    count.div_ceil(layout.columns)
-                } else {
-                    count
-                };
-                grid.max_h(px(lines.min(layout.rows) as f32 * layout.cell_height))
-            }))
-            .when(!deleted.is_empty(), |list| {
-                let status = crate::tr!("git-gutter-deleted");
-                list.child(
-                    uniform_list(
-                        ("deleted-files", id as usize),
-                        deleted.len(),
-                        move |range, _, _| {
-                            range
-                                .map(|i| {
-                                    let name =
-                                        crate::display_name::display_name(&deleted[i]).into_owned();
-                                    let strike = HighlightStyle {
-                                        strikethrough: Some(StrikethroughStyle {
-                                            thickness: px(1.),
-                                            ..Default::default()
-                                        }),
-                                        ..Default::default()
-                                    };
-                                    let span = 0..name.len();
-                                    div()
-                                        .id(("deleted", i))
-                                        .role(Role::Label)
-                                        .aria_label(name.clone())
-                                        .aria_description(status.clone())
-                                        .flex()
-                                        .items_center()
-                                        .h(px(26.))
-                                        .pl(px(1.))
-                                        .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .w(px(3.))
-                                                .h(px(24.))
-                                                .flex_shrink_0()
-                                                .bg(p.git.deleted),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .text_ellipsis()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_color(p.muted)
-                                                .child(
-                                                    StyledText::new(name)
-                                                        .with_highlights([(span, strike)]),
-                                                ),
-                                        )
-                                })
-                                .collect::<Vec<_>>()
-                        },
-                    )
-                    .h(px(deleted_height))
-                    .flex_shrink_0(),
-                )
-            })
+            .child(content)
             .into_any_element()
     }
     pub(crate) fn render_directory(
@@ -1034,12 +1002,12 @@ impl DotDir {
         let count = d
             .entries
             .iter()
-            .filter(|e| !e.parent && !e.directory)
+            .filter(|e| !e.parent && !e.directory && !e.deleted)
             .count();
         let bytes = d
             .entries
             .iter()
-            .filter(|e| !e.parent && !e.directory)
+            .filter(|e| !e.parent && !e.directory && !e.deleted)
             .map(|e| e.size)
             .sum();
         let summary = if d.loading {

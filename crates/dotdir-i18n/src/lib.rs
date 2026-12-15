@@ -47,6 +47,9 @@ impl Catalog {
             .chain([("en", english)])
             .filter_map(|(lang, src)| {
                 let mut bundle = Bundle::new_concurrent(vec![lang.parse().ok()?]);
+                // DotDir escapes bidi controls in untrusted filenames and UI labels.
+                // Do not inject invisible control characters around Fluent arguments.
+                bundle.set_use_isolating(false);
                 let resource = FluentResource::try_new(src.to_owned()).ok()?;
                 bundle.add_resource(resource).ok()?;
                 Some(bundle)
@@ -93,6 +96,14 @@ macro_rules! tr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tab_arguments_do_not_add_directional_controls() {
+        let catalog = Catalog::new("en", "tab = { $name } (deleted)", &[]);
+        let mut args = FluentArgs::new();
+        args.set("name", "parser.rs");
+        assert_eq!(catalog.format("tab", &args), "parser.rs (deleted)");
+    }
+
     #[test]
     fn parent_locale_and_message_fallback() {
         let ru = Catalog::new(

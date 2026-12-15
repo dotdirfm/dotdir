@@ -3971,3 +3971,6 @@ shell-warning = This executes the file inside the shell. It can change variables
 
 # Explanation for opening another session.
 shell-busy = The current terminal is busy or has no confirmed shell prompt. Its input will be left untouched.
+
+# F3 failed to read the deleted file from the current Git commit.
+deleted-preview-unavailable = Cannot preview this deletion. Git must have a committed text version of 4 MB or less.

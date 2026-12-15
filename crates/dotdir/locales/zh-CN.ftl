@@ -1369,3 +1369,4 @@ shell-source = 在当前终端的 Shell 中执行“{ $name }”？
 shell-source-new = 在新终端的 Shell 中执行“{ $name }”？
 shell-warning = 这会在 Shell 内执行文件。它可以更改变量、函数和 Shell 设置，或退出会话。
 shell-busy = 当前终端正忙或尚未确认 Shell 提示符。其输入将保持不变。
+deleted-preview-unavailable = 无法预览此删除项。Git 中需要有不超过 4 MB 的已提交文本版本。

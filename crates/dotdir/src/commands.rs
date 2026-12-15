@@ -14,6 +14,7 @@ pub struct RunCommand {
 /// moves focus into an input without changing this command target.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    pub deleted_entry: bool,
     pub source_control_provider: bool,
     pub auto_fetch_setting: bool,
     pub remote_provider: bool,
@@ -259,6 +260,9 @@ pub struct Command {
 pub(crate) const ROW_COMMANDS: [&str; 4] = ["open", "view", "trash", "delete-permanently"];
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
+        if state.deleted_entry && matches!(self.id, "open" | "view") {
+            return true;
+        }
         if matches!(self.id, "run-in-terminal" | "source-in-current-shell") {
             return state.panels_visible && state.shell_file;
         }
