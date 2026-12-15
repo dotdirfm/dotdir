@@ -453,10 +453,12 @@ impl Items {
             .filter_map(|(_, _, s)| s.repository_root.as_deref())
             .filter(|root| folder.is_some_and(|dir| dir.starts_with(root)))
             .max_by_key(|root| root.components().count());
+        // Capture the scope flag, not the temporary normalized Windows path.
+        let panel = folder.is_some();
         let visible = move |s: &Status| {
             active(s)
                 // Global items stay in the window bar. Each panel requests only its own repository.
-                && s.repository_root.is_some() == folder.is_some()
+                && s.repository_root.is_some() == panel
                 && s.repository_root.as_deref() == repository
                 && s.alignment == alignment
                 && s.selector.as_ref().is_none_or(|sel| {
