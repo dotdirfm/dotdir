@@ -79,9 +79,9 @@ impl DotDir {
         self.market_input.update(cx, |input, cx| {
             input.set_placeholder(
                 if installed {
-                    "Filter installed extensions"
+                    tr_static!("marketplace-open-marketplace-filter-installed-extensions")
                 } else {
-                    "Search extensions"
+                    tr_static!("marketplace-open-marketplace-search-extensions")
                 },
                 window,
                 cx,
@@ -116,7 +116,9 @@ impl DotDir {
         let Some((publisher, name)) =
             open_vsx::extension_id(&id).filter(|(p, n)| format!("{p}.{n}") == id)
         else {
-            return reply.error("Expected a publisher.name extension ID");
+            return reply.error(tr_static!(
+                "marketplace-extension-marketplace-expected-a-publisher-name-extension-id"
+            ));
         };
         if let Some(package) = self.market.installed.get(&id) {
             let entry = package.entry.clone();
@@ -143,7 +145,7 @@ impl DotDir {
                 Err(error) => {
                     reply.error(format!("{error:#}"));
                     let _ = this.update(cx, |this, cx| {
-                        this.report_error("Extension Marketplace", &error, cx)
+                        this.report_error(tr_static!("marketplace-extension-marketplace-extension-marketplace"), &error, cx)
                     });
                     return;
                 }
@@ -157,7 +159,7 @@ impl DotDir {
             let requester = if open_vsx::extension_id(&owner).is_some() {
                 owner.as_str()
             } else {
-                "An extension"
+                tr_static!("marketplace-extension-marketplace-an-extension")
             };
             let detail = format!(
                 "{requester} requested version {} of {id}. Installing it can also install dependencies and allow extension code to run with your permissions.",
@@ -168,18 +170,18 @@ impl DotDir {
                     PromptLevel::Warning,
                     &format!("Install {id}?"),
                     Some(&detail),
-                    &["Cancel", "Install"],
+                    &[gpui_kit::PromptButton::cancel(tr_static!("marketplace-extension-marketplace-cancel")), gpui_kit::PromptButton::new(tr_static!("marketplace-extension-marketplace-install"))],
                     cx,
                 )
             }) else {
                 return;
             };
             if !matches!(answer.await, Ok(1)) {
-                return reply.error("Extension installation cancelled");
+                return reply.error(tr_static!("marketplace-extension-marketplace-extension-installation-cancelled"));
             }
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.market.operations.busy() {
-                    return reply.error("Another extension operation is in progress");
+                    return reply.error(tr_static!("marketplace-extension-marketplace-another-extension-operation-is-in-progress"));
                 }
                 this.refresh_market_installed();
                 if this.market.installed.contains_key(&id) {
@@ -314,9 +316,9 @@ impl DotDir {
         self.market_input.update(cx, |input, cx| {
             input.set_placeholder(
                 if installed {
-                    "Filter installed extensions"
+                    tr_static!("marketplace-set-market-filter-filter-installed-extensions")
                 } else {
-                    "Search extensions"
+                    tr_static!("marketplace-set-market-filter-search-extensions")
                 },
                 window,
                 cx,
@@ -582,7 +584,10 @@ impl DotDir {
                             Some(Ok(())) => return false,
                             Some(Err(error)) => error,
                             None if Instant::now() < deadline => return true,
-                            None => "The video codec could not be loaded.".into(),
+                            None => tr_static!(
+                                "marketplace-play-market-video-the-video-codec-could-not-be"
+                            )
+                            .into(),
                         };
                         video.state = VideoState::Error(error);
                         cx.notify();
@@ -633,12 +638,23 @@ impl DotDir {
             return;
         }
         if id == crate::extension_adapter::adapter::ID {
-            let message = "Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility.";
+            let message = tr_static!(
+                "marketplace-confirm-extension-uninstall-your-vs-code-extensions-will-stay"
+            );
             let answer = window.prompt(
                 PromptLevel::Warning,
-                "Remove VS Code Compatibility update?",
+                tr_static!(
+                    "marketplace-confirm-extension-uninstall-remove-vs-code-compatibility-update"
+                ),
                 Some(message),
-                &["Cancel", "Remove Update"],
+                &[
+                    gpui_kit::PromptButton::cancel(tr_static!(
+                        "marketplace-confirm-extension-uninstall-cancel"
+                    )),
+                    gpui_kit::PromptButton::new(tr_static!(
+                        "marketplace-confirm-extension-uninstall-remove-update"
+                    )),
+                ],
                 cx,
             );
             cx.spawn(async move |this, cx| {
@@ -670,7 +686,14 @@ impl DotDir {
             PromptLevel::Warning,
             &format!("Uninstall {id}?"),
             Some(&details),
-            &["Cancel", "Uninstall"],
+            &[
+                gpui_kit::PromptButton::cancel(tr_static!(
+                    "marketplace-confirm-extension-uninstall-cancel"
+                )),
+                gpui_kit::PromptButton::new(tr_static!(
+                    "marketplace-confirm-extension-uninstall-uninstall"
+                )),
+            ],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -766,7 +789,11 @@ impl DotDir {
             return;
         }
         if let Err(error) = crate::policy::current().check_local() {
-            self.report_error("Installation blocked", &error, cx);
+            self.report_error(
+                tr_static!("marketplace-confirm-extension-package-installation-blocked"),
+                &error,
+                cx,
+            );
             return;
         }
         cx.activate(true);
@@ -797,7 +824,11 @@ impl DotDir {
             return;
         }
         if let Err(error) = crate::policy::current().check_local() {
-            self.report_error("Installation blocked", &error, cx);
+            self.report_error(
+                tr_static!("marketplace-choose-vsix-installation-blocked"),
+                &error,
+                cx,
+            );
             return;
         }
         let Some(ticket) = self.market.operations.pick() else {
@@ -808,7 +839,9 @@ impl DotDir {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a .dotdirext or .vsix package".into()),
+            prompt: Some(
+                tr_static!("marketplace-choose-vsix-select-a-dotdirext-or-vsix-package").into(),
+            ),
         });
         cx.spawn_in(window, async move |this, cx| {
             let selection = selection.await;
@@ -822,7 +855,13 @@ impl DotDir {
                     }
                     Ok(Err(error)) => {
                         this.market.vsix_result = Some(Err(format!("{error:#}")));
-                        this.report_error("Could Not Select Extension Package", &error, cx);
+                        this.report_error(
+                            tr_static!(
+                                "marketplace-choose-vsix-could-not-select-extension-package"
+                            ),
+                            &error,
+                            cx,
+                        );
                     }
                     _ => {}
                 }
@@ -922,7 +961,13 @@ impl DotDir {
                         {
                             self.toggle_vscode_extension(&id, cx);
                         }
-                        self.report_error("Could Not Uninstall Extension", &error, cx);
+                        self.report_error(
+                            tr_static!(
+                                "marketplace-handle-marketplace-could-not-uninstall-extension"
+                            ),
+                            &error,
+                            cx,
+                        );
                     }
                 }
                 self.reload_shared_extensions(cx);
@@ -969,7 +1014,13 @@ impl DotDir {
                 }
                 self.reload_shared_extensions(cx);
                 if let Some(error) = enable_error {
-                    self.report_error("Could Not Enable Installed Extensions", &error, cx);
+                    self.report_error(
+                        tr_static!(
+                            "marketplace-handle-marketplace-could-not-enable-installed-extensions"
+                        ),
+                        &error,
+                        cx,
+                    );
                 }
                 match result {
                     Ok(mut package) => {
@@ -1031,9 +1082,10 @@ impl DotDir {
         .markdown_block_parser({
             let readme = readme.clone();
             move |node, _| {
-                readme
-                    .video(node)
-                    .map(|video| MarkdownNode::new(VIDEO_BLOCK, video).accessibility_label("Video"))
+                readme.video(node).map(|video| {
+                    MarkdownNode::new(VIDEO_BLOCK, video)
+                        .accessibility_label(tr_static!("marketplace-market-readme-video"))
+                })
             }
         })
         .markdown_block_renderer(VIDEO_BLOCK, move |node, _, cx| {
@@ -1050,7 +1102,11 @@ impl DotDir {
                         .as_ref()
                         .filter(|entry| entry.block == key)?;
                     Some(match &playing.state {
-                        VideoState::Loading => (None, Some("Loading video…".into()), true),
+                        VideoState::Loading => (
+                            None,
+                            Some(tr_static!("marketplace-market-readme-loading-video").into()),
+                            true,
+                        ),
                         VideoState::Playing(native) => (Some(native.view()), None, true),
                         VideoState::Error(error) => (None, Some(error.clone()), false),
                     })
@@ -1059,11 +1115,11 @@ impl DotDir {
                 .flatten();
             let (native, status, started) = state.unwrap_or_default();
             let control = if started {
-                "Close video"
+                tr_static!("marketplace-market-readme-close-video")
             } else if cfg!(target_os = "macos") {
-                "Play video"
+                tr_static!("marketplace-market-readme-play-video")
             } else {
-                "Open video ↗"
+                tr_static!("marketplace-market-readme-open-video")
             };
             let button = |id, label: &'static str| {
                 div()
@@ -1111,8 +1167,11 @@ impl DotDir {
                         }))
                         .when(cfg!(target_os = "macos"), |s| {
                             s.child(
-                                button("readme-video-external", "Open in browser ↗")
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                                button(
+                                    "readme-video-external",
+                                    tr_static!("marketplace-market-readme-open-in-browser"),
+                                )
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
                             )
                         }),
                 )
@@ -1154,17 +1213,17 @@ impl DotDir {
     pub(crate) fn render_marketplace(&self, cx: &Context<Self>) -> Div {
         let p = self.palette;
         for label in [
-            "Retry",
-            "Previous",
-            "Next",
-            "Registry page ↗",
-            "Use Color Theme…",
-            "Use File Icons",
-            "Retry details",
-            "Update",
-            "Install",
-            "Enable",
-            "Disable",
+            tr_static!("marketplace-render-marketplace-retry"),
+            tr_static!("marketplace-render-marketplace-previous"),
+            tr_static!("marketplace-render-marketplace-next"),
+            tr_static!("marketplace-render-marketplace-registry-page"),
+            tr_static!("marketplace-render-marketplace-use-color-theme"),
+            tr_static!("marketplace-render-marketplace-use-file-icons"),
+            tr_static!("marketplace-render-marketplace-retry-details"),
+            tr_static!("marketplace-render-marketplace-update"),
+            tr_static!("marketplace-render-marketplace-install"),
+            tr_static!("marketplace-render-marketplace-enable"),
+            tr_static!("marketplace-render-marketplace-disable"),
         ] {
             self.mnemonics.reserve(label);
         }
@@ -1180,14 +1239,14 @@ impl DotDir {
             .overflow_y_scroll()
             .track_scroll(&self.market.results_scroll)
             .role(Role::ListBox)
-            .aria_label("Extensions");
+            .aria_label(tr_static!("marketplace-render-marketplace-extensions"));
         for entry in entries {
             let id = entry.id();
             let is_selected = selected.as_ref() == Some(&id);
             let row_status = if self.market.installed_only && crate::bundled::find(&id).is_some() {
-                Some("Bundled")
+                Some(tr_static!("marketplace-render-marketplace-bundled"))
             } else if self.market.operations.installing(&id) {
-                Some("Installing…")
+                Some(tr_static!("marketplace-render-marketplace-installing"))
             } else if self
                 .workspace
                 .updates()
@@ -1196,9 +1255,11 @@ impl DotDir {
                 .available
                 .contains_key(&id)
             {
-                Some("Update available")
+                Some(tr_static!(
+                    "marketplace-render-marketplace-update-available"
+                ))
             } else if self.market.installed.contains_key(&id) {
-                Some("Installed")
+                Some(tr_static!("marketplace-render-marketplace-installed"))
             } else {
                 None
             };
@@ -1270,14 +1331,14 @@ impl DotDir {
                 crate::bundled::all().filter(|m| m.available).count()
             )
         } else if self.market.search_request.is_some() {
-            "Searching…".into()
+            tr_static!("marketplace-render-marketplace-searching").into()
         } else if self.market.query.is_empty() {
             if private {
-                "Organization extensions".into()
+                tr_static!("marketplace-render-marketplace-organization-extensions").into()
             } else if self.market.dotdir_only {
                 "DotDir extensions".into()
             } else {
-                "Popular on Open VSX".into()
+                tr_static!("marketplace-render-marketplace-popular-on-open-vsx").into()
             }
         } else {
             format!("{} results", self.market.page.total_size)
@@ -1299,8 +1360,14 @@ impl DotDir {
                     .gap(px(8.))
                     .p(px(10.))
                     .flex_shrink_0()
-                    .child(self.input_label("Search extensions", &self.market_input, cx))
-                    .child(Input::new(&self.market_input).aria_label("Search extensions"))
+                    .child(self.input_label(
+                        tr_static!("marketplace-render-marketplace-search-extensions"),
+                        &self.market_input,
+                        cx,
+                    ))
+                    .child(Input::new(&self.market_input).aria_label(tr_static!(
+                        "marketplace-render-marketplace-search-extensions"
+                    )))
                     .child(
                         div()
                             .flex()
@@ -1310,12 +1377,22 @@ impl DotDir {
                             .children(
                                 [
                                     (
-                                        if private { "Organization" } else { "Open VSX" },
+                                        if private {
+                                            tr_static!(
+                                                "marketplace-render-marketplace-organization"
+                                            )
+                                        } else {
+                                            "Open VSX"
+                                        },
                                         false,
                                         false,
                                     ),
                                     (".dir", false, true),
-                                    ("Installed", true, false),
+                                    (
+                                        tr_static!("marketplace-render-marketplace-installed"),
+                                        true,
+                                        false,
+                                    ),
                                 ]
                                 .into_iter()
                                 .filter(|(_, _, dotdir)| !private || !*dotdir)
@@ -1368,13 +1445,13 @@ impl DotDir {
                                 .gap_1()
                                 .child(self.button(
                                     "check-now",
-                                    "Check Now",
+                                    tr_static!("marketplace-render-marketplace-check-now"),
                                     |a, _, cx| a.check_updates(false, cx),
                                     cx,
                                 ))
                                 .child(self.button(
                                     "update-all",
-                                    "Update All",
+                                    tr_static!("marketplace-render-marketplace-update-all"),
                                     |a, _, cx| a.check_updates(true, cx),
                                     cx,
                                 )),
@@ -1388,7 +1465,9 @@ impl DotDir {
                     .when(self.workspace.updates().borrow().ready.is_some(), |d| {
                         d.child(self.button(
                             "apply-updates",
-                            "Apply and Restart Extensions",
+                            tr_static!(
+                                "marketplace-render-marketplace-apply-and-restart-extensions"
+                            ),
                             |a, _, cx| {
                                 a.workspace.updates().borrow_mut().apply_batch();
                                 cx.notify()
@@ -1412,7 +1491,7 @@ impl DotDir {
                     .child(div().text_color(p.error).child(error.clone()))
                     .child(self.button(
                         "open-vsx-retry",
-                        "Retry",
+                        tr_static!("marketplace-render-marketplace-retry"),
                         |this, _, cx| {
                             let query = this.market.query.clone();
                             this.search_marketplace(&query, this.market.page.offset, cx);
@@ -1421,12 +1500,9 @@ impl DotDir {
                     )),
             );
         } else if is_empty && self.market.search_request.is_none() {
-            sidebar = sidebar.child(
-                div()
-                    .p(px(10.))
-                    .text_color(p.muted)
-                    .child("No extensions found"),
-            );
+            sidebar = sidebar.child(div().p(px(10.)).text_color(p.muted).child(tr_static!(
+                "marketplace-render-marketplace-no-extensions-found"
+            )));
         }
         sidebar = sidebar.child(list);
         if !self.market.installed_only
@@ -1446,21 +1522,27 @@ impl DotDir {
                         .border_color(p.inactive_outline())
                         .text_size(px(12.))
                         .children(
-                            [("Previous", previous), ("Next", next)]
-                                .into_iter()
-                                .filter_map(|(label, offset)| {
-                                    offset.map(|offset| {
-                                        self.button(
-                                            label,
-                                            label,
-                                            move |this, _, cx| {
-                                                let query = this.market.query.clone();
-                                                this.search_marketplace(&query, offset, cx);
-                                            },
-                                            cx,
-                                        )
-                                    })
-                                }),
+                            [
+                                (
+                                    tr_static!("marketplace-render-marketplace-previous"),
+                                    previous,
+                                ),
+                                (tr_static!("marketplace-render-marketplace-next"), next),
+                            ]
+                            .into_iter()
+                            .filter_map(|(label, offset)| {
+                                offset.map(|offset| {
+                                    self.button(
+                                        label,
+                                        label,
+                                        move |this, _, cx| {
+                                            let query = this.market.query.clone();
+                                            this.search_marketplace(&query, offset, cx);
+                                        },
+                                        cx,
+                                    )
+                                })
+                            }),
                         ),
                 );
             }
@@ -1524,7 +1606,9 @@ impl DotDir {
             return panel
                 .p(px(18.))
                 .text_color(p.muted)
-                .child("Select an extension to see its details.")
+                .child(tr_static!(
+                    "marketplace-render-market-detail-select-an-extension-to-see-its"
+                ))
                 .into_any_element();
         };
         let id = selected.id();
@@ -1554,7 +1638,7 @@ impl DotDir {
             |actions| {
                 actions.child(self.button(
                     "open-vsx-page",
-                    "Registry page ↗",
+                    tr_static!("marketplace-render-market-detail-registry-page"),
                     move |_, _, cx| cx.open_url(&external),
                     cx,
                 ))
@@ -1565,7 +1649,7 @@ impl DotDir {
                 let root = package.root.clone();
                 actions = actions.child(self.button(
                     "open-vsx-color-theme",
-                    "Use Color Theme…",
+                    tr_static!("marketplace-render-market-detail-use-color-theme"),
                     move |this, window, cx| {
                         if let Err(error) = this.choose_color_theme(root.clone(), window, cx) {
                             this.error(format!("{error:#}"), cx);
@@ -1578,10 +1662,10 @@ impl DotDir {
                 let root = package.root.clone();
                 actions = actions.child(self.button(
                     "open-vsx-icon-theme",
-                    "Use File Icons",
+                    tr_static!("marketplace-render-market-detail-use-file-icons"),
                     move |this, window, cx| {
                         if let Err(error) = this.choose_icon_theme(root.clone(), window, cx) {
-                            this.report_error("Could Not Load File Icon Theme", &error, cx);
+                            this.report_error(tr_static!("marketplace-render-market-detail-could-not-load-file-icon-theme"), &error, cx);
                         }
                     },
                     cx,
@@ -1650,7 +1734,17 @@ impl DotDir {
                 .border_b_1()
                 .border_color(p.inactive_outline())
                 .children(
-                    [("Details", false), ("Features", true)].map(|(label, features)| {
+                    [
+                        (
+                            tr_static!("marketplace-render-market-detail-details"),
+                            false,
+                        ),
+                        (
+                            tr_static!("marketplace-render-market-detail-features"),
+                            true,
+                        ),
+                    ]
+                    .map(|(label, features)| {
                         let active = self.market.show_features == features;
                         div()
                             .id(label)
@@ -1701,7 +1795,10 @@ impl DotDir {
                             .items_center()
                             .justify_between()
                             .gap(px(8.))
-                            .child(text("Details").font_weight(FontWeight::SEMIBOLD))
+                            .child(
+                                text(tr_static!("marketplace-render-market-detail-details"))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
                             .child(
                                 text(id.clone())
                                     .min_w_0()
@@ -1733,7 +1830,12 @@ impl DotDir {
                         },
                     )
                     .when(self.market.detail_request.is_some(), |s| {
-                        s.child(text("Loading details…").text_color(p.muted))
+                        s.child(
+                            text(tr_static!(
+                                "marketplace-render-market-detail-loading-details"
+                            ))
+                            .text_color(p.muted),
+                        )
                     })
                     .when_some(self.market.detail_error.as_ref(), |s, error| {
                         s.child(
@@ -1744,7 +1846,7 @@ impl DotDir {
                         )
                         .child(div().flex().child(self.button(
                             "open-vsx-retry-details",
-                            "Retry details",
+                            tr_static!("marketplace-render-market-detail-retry-details"),
                             |this, _, cx| {
                                 if let Some(entry) = this.market.selected.clone() {
                                     this.select_market_entry(entry, cx);
@@ -1771,7 +1873,9 @@ impl DotDir {
             Some(Ok(_)) => {
                 return pane
                     .p(px(16.))
-                    .child("This extension declares no features.")
+                    .child(tr_static!(
+                        "marketplace-render-market-features-this-extension-declares-no-features"
+                    ))
                     .into_any_element();
             }
             other => {
@@ -1784,11 +1888,13 @@ impl DotDir {
                     .items_start()
                     .gap(px(8.))
                     .text_color(p.muted)
-                    .child(error.cloned().unwrap_or_else(|| "Loading features…".into()))
+                    .child(error.cloned().unwrap_or_else(|| {
+                        tr_static!("marketplace-render-market-features-loading-features").into()
+                    }))
                     .when(error.is_some(), |s| {
                         s.child(self.button(
                             "features-retry",
-                            "Retry",
+                            tr_static!("marketplace-render-market-features-retry"),
                             |this, _, cx| {
                                 this.market.features = None;
                                 if this.market.detail.is_none() {
@@ -1805,7 +1911,9 @@ impl DotDir {
             }
         };
         let availability = self.service_availability(&details.services);
-        let service_title = String::from("Service availability");
+        let service_title = String::from(tr_static!(
+            "marketplace-render-market-features-service-availability"
+        ));
         let groups = (!availability.is_empty())
             .then_some((&service_title, &availability))
             .into_iter()
@@ -1904,11 +2012,30 @@ impl DotDir {
                             .child(row.label.clone())
                             .when(row.support != Support::Supported, |s| {
                                 let (label, color) = match row.support {
-                                    Support::Unsupported => ("Unsupported", p.error),
-                                    Support::Blocked => ("Blocked", p.error),
-                                    Support::Available => ("Available", p.accent),
-                                    Support::Declared => ("Declared", p.muted),
-                                    _ => ("Partial support", p.accent),
+                                    Support::Unsupported => (
+                                        tr_static!(
+                                            "marketplace-render-market-features-unsupported"
+                                        ),
+                                        p.error,
+                                    ),
+                                    Support::Blocked => (
+                                        tr_static!("marketplace-render-market-features-blocked"),
+                                        p.error,
+                                    ),
+                                    Support::Available => (
+                                        tr_static!("marketplace-render-market-features-available"),
+                                        p.accent,
+                                    ),
+                                    Support::Declared => (
+                                        tr_static!("marketplace-render-market-features-declared"),
+                                        p.muted,
+                                    ),
+                                    _ => (
+                                        tr_static!(
+                                            "marketplace-render-market-features-partial-support"
+                                        ),
+                                        p.accent,
+                                    ),
                                 };
                                 s.child(
                                     div()
@@ -1957,16 +2084,21 @@ impl DotDir {
             .text_size(px(12.));
         if crate::bundled::find(&id).is_some() {
             return actions.child(
-                text("Bundled with DotDir · Updated with the application").text_color(p.muted),
+                text(tr_static!(
+                    "marketplace-market-install-controls-bundled-with-dotdir-updated-with"
+                ))
+                .text_color(p.muted),
             );
         }
         let approvals = crate::policy::current();
         if self.vscode_extensions.iter().any(|e| e.id == id) {
             let adapter = crate::extension_adapter::adapter::ID;
             let label = if self.config_catalog.vscode_adapter.is_some() {
-                "VS Code Compatibility · Installed"
+                tr_static!("marketplace-market-install-controls-vs-code-compatibility-installed")
             } else {
-                "VS Code Compatibility · Setup required"
+                tr_static!(
+                    "marketplace-market-install-controls-vs-code-compatibility-setup-required"
+                )
             };
             actions = actions.child(self.button(
                 "manage-vscode-adapter",
@@ -2030,20 +2162,22 @@ impl DotDir {
             && !self.config_catalog.policy_blocks.contains_key(&id)
         {
             let message = if package.verification_failed {
-                Some(
-                    "Package verification failed. Check the approved version and SHA-256, then uninstall and reinstall the approved package.",
-                )
+                Some(tr_static!(
+                    "marketplace-market-install-controls-package-verification-failed-check-the-approved"
+                ))
             } else if package.incompatible {
-                Some(
-                    "This version uses an incompatible provider. Update the extension to activate it.",
-                )
+                Some(tr_static!(
+                    "marketplace-market-install-controls-this-version-uses-an-incompatible-provider"
+                ))
             } else if let Some(extension) = self.vscode_extensions.iter().find(|e| e.id == id) {
                 if !self.settings.vscode.enabled(&id) {
-                    Some("Disabled in this profile. Choose Enable to activate it.")
+                    Some(tr_static!(
+                        "marketplace-market-install-controls-disabled-in-this-profile-choose-enable"
+                    ))
                 } else if !extension.available(self.extension_workspace_trusted()) {
-                    Some(
-                        "Disabled by Workspace Trust. Review this folder in Manage Workspace Trust.",
-                    )
+                    Some(tr_static!(
+                        "marketplace-market-install-controls-disabled-by-workspace-trust-review-this"
+                    ))
                 } else {
                     None
                 }
@@ -2055,7 +2189,10 @@ impl DotDir {
             }
         }
         if self.market.operations.installing(&id) {
-            return actions.child(text("Installing…").text_color(p.accent));
+            return actions.child(
+                text(tr_static!("marketplace-market-install-controls-installing"))
+                    .text_color(p.accent),
+            );
         }
         if let Some(current) = installed {
             let shared = self.workspace.updates();
@@ -2065,7 +2202,7 @@ impl DotDir {
             let auto_id = id.clone();
             actions = actions.child(self.dialog_checkbox(
                 "extension-auto-update",
-                "Auto Update",
+                tr_static!("marketplace-market-install-controls-auto-update"),
                 policy.automatic.unwrap_or(!current.local_vsix),
                 move |a, v, _, cx| {
                     a.change_updates(
@@ -2093,16 +2230,23 @@ impl DotDir {
             if state.cache.needs_node.contains_key(&id)
                 && !state.ready.iter().any(|p| p.job.entry.id() == id)
             {
-                actions = actions.child(text("Requires Node.js update").text_color(p.accent));
+                actions = actions.child(
+                    text(tr_static!(
+                        "marketplace-market-install-controls-requires-node-js-update"
+                    ))
+                    .text_color(p.accent),
+                );
             }
             if policy.runtime != crate::updates::Decision::Ask {
                 let key = id.clone();
                 actions = actions.child(self.button(
                     "reset-node-choice",
                     if policy.runtime == crate::updates::Decision::Allow {
-                        "Automatic Node downloads · Reset"
+                        tr_static!(
+                            "marketplace-market-install-controls-automatic-node-downloads-reset"
+                        )
                     } else {
-                        "Keep on Node change · Reset"
+                        tr_static!("marketplace-market-install-controls-keep-on-node-change-reset")
                     },
                     move |a, _, cx| {
                         a.change_updates(
@@ -2119,7 +2263,7 @@ impl DotDir {
             let key = id.clone();
             actions = actions.child(self.button(
                 "other-version",
-                "Install Another Version…",
+                tr_static!("marketplace-market-install-controls-install-another-version"),
                 move |a, _, cx| {
                     let shared = a.workspace.updates();
                     let mut s = shared.borrow_mut();
@@ -2128,7 +2272,9 @@ impl DotDir {
                     } else {
                         let tx = s.tx.clone();
                         let id = key.clone();
-                        s.status = "Loading versions…".into();
+                        s.status =
+                            tr_static!("marketplace-market-install-controls-loading-versions")
+                                .into();
                         std::thread::spawn(move || {
                             let result = crate::updates::versions(&id, None);
                             let _ = tx.send(crate::updates::Event::Versions(id, result));
@@ -2175,7 +2321,7 @@ impl DotDir {
         {
             actions = actions.child(self.primary_button(
                 "open-vsx-install",
-                "Install",
+                tr_static!("marketplace-market-install-controls-install"),
                 |a, _, cx| a.install_market_entry(false, cx),
                 cx,
             ));
@@ -2183,29 +2329,41 @@ impl DotDir {
                 actions = actions
                     .child(self.button(
                         "install-runtime",
-                        "Install with runtime",
+                        tr_static!("marketplace-market-install-controls-install-with-runtime"),
                         |a, _, cx| a.install_market_entry(true, cx),
                         cx,
                     ))
                     .child(text(self.runtime_install_hint()).text_color(p.muted));
             } else if id == crate::extension_adapter::adapter::ID {
                 actions = actions.child(
-                    text("This signed update runs VS Code extensions with your user permissions.")
-                        .text_color(p.muted),
+                    text(tr_static!(
+                        "marketplace-market-install-controls-this-signed-update-runs-vs-code"
+                    ))
+                    .text_color(p.muted),
                 );
             }
         } else if self.market.detail.is_some() && !release.installable() {
-            actions = actions.child(text("Unavailable for this platform").text_color(p.muted));
+            actions = actions.child(
+                text(tr_static!(
+                    "marketplace-market-install-controls-unavailable-for-this-platform"
+                ))
+                .text_color(p.muted),
+            );
         }
         if self.market.operations.removing(&id) {
-            return actions.child(text("Uninstalling…").text_color(p.muted));
+            return actions.child(
+                text(tr_static!(
+                    "marketplace-market-install-controls-uninstalling"
+                ))
+                .text_color(p.muted),
+            );
         }
         if let Some(current) = installed {
             if !self.market.operations.busy() {
                 let package_id = id.clone();
                 actions = actions.child(self.button(
                     "open-vsx-uninstall",
-                    "Uninstall",
+                    tr_static!("marketplace-market-install-controls-uninstall"),
                     move |this, window, cx| {
                         this.confirm_extension_uninstall(package_id.clone(), window, cx)
                     },
@@ -2218,7 +2376,11 @@ impl DotDir {
                     crate::native_package::disabled(&self.extensions_directory(), &service);
                 actions = actions.child(self.button(
                     "toggle-native",
-                    if disabled { "Enable" } else { "Disable" },
+                    if disabled {
+                        tr_static!("marketplace-market-install-controls-enable")
+                    } else {
+                        tr_static!("marketplace-market-install-controls-disable")
+                    },
                     move |a, _, cx| match crate::native_package::set_disabled(
                         &a.extensions_directory(),
                         &service,
@@ -2233,14 +2395,15 @@ impl DotDir {
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
             if id == crate::extension_adapter::adapter::ID {
-                actions =
-                    actions.child(text("Keep this adapter enabled to run VS Code extensions."));
+                actions = actions.child(text(tr_static!(
+                    "marketplace-market-install-controls-keep-this-adapter-enabled-to-run"
+                )));
             }
             if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {
-                    "Disable"
+                    tr_static!("marketplace-market-install-controls-disable")
                 } else {
-                    "Enable"
+                    tr_static!("marketplace-market-install-controls-enable")
                 };
                 actions = actions.child(self.button(
                     "open-vsx-enable",

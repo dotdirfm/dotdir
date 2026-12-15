@@ -43,7 +43,7 @@ impl Service for Documents<'_, '_> {
         match self.document(uri) {
             Some(id) => Ok(self.app.documents[&id].extension_snapshot(self.cx)),
             None if uri.is_none() => Ok(Value::Null),
-            None => Err("No open document".into()),
+            None => Err(tr_static!("document-service-snapshot-no-open-document").into()),
         }
     }
 
@@ -67,7 +67,9 @@ impl Service for Documents<'_, '_> {
             }
         });
         if !valid {
-            return Err("Invalid selection range".into());
+            return Err(
+                tr_static!("document-service-set-selection-invalid-selection-range").into(),
+            );
         }
         Ok(self.app.documents[&id].extension_snapshot(self.cx))
     }
@@ -96,7 +98,9 @@ impl Service for Documents<'_, '_> {
             .entry(extension.to_owned())
             .or_default();
         if !entries.contains_key(&id) && entries.len() >= 256 {
-            return Err("Too many document subscriptions".into());
+            return Err(
+                tr_static!("document-service-watch-too-many-document-subscriptions").into(),
+            );
         }
         entries.insert(
             id,

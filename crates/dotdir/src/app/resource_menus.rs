@@ -354,9 +354,9 @@ impl DotDir {
         let mut opening = vec![(
             "open",
             if entry.parent {
-                "Go to Parent Folder"
+                tr_static!("resource-menus-explorer-resources-go-to-parent-folder")
             } else {
-                "Open"
+                tr_static!("resource-menus-explorer-resources-open")
             }
             .to_owned(),
         )];
@@ -367,7 +367,16 @@ impl DotDir {
             cx,
         ));
         if !entry.directory {
-            opening.extend([("view", "View".to_owned()), ("edit", "Edit".to_owned())]);
+            opening.extend([
+                (
+                    "view",
+                    tr_static!("resource-menus-explorer-resources-view").to_owned(),
+                ),
+                (
+                    "edit",
+                    tr_static!("resource-menus-explorer-resources-edit").to_owned(),
+                ),
+            ]);
         }
         let mut menu = NativeMenu::new();
         for (command, label) in opening {
@@ -387,12 +396,27 @@ impl DotDir {
         }
         for group in [
             &[
-                ("copy-path", "Copy Path"),
-                ("copy", "Copy…"),
-                ("move", "Move…"),
-                ("rename", "Rename…"),
+                (
+                    "copy-path",
+                    tr_static!("resource-menus-explorer-resources-copy-path"),
+                ),
+                ("copy", tr_static!("resource-menus-explorer-resources-copy")),
+                ("move", tr_static!("resource-menus-explorer-resources-move")),
+                (
+                    "rename",
+                    tr_static!("resource-menus-explorer-resources-rename"),
+                ),
             ][..],
-            &[("mkdir", "New Folder…"), ("trash", "Move to Trash…")],
+            &[
+                (
+                    "mkdir",
+                    tr_static!("resource-menus-explorer-resources-new-folder"),
+                ),
+                (
+                    "trash",
+                    tr_static!("resource-menus-explorer-resources-move-to-trash"),
+                ),
+            ],
         ] {
             if !menu.is_empty() {
                 menu = menu.separator();

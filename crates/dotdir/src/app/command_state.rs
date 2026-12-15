@@ -23,7 +23,7 @@ impl DotDir {
                     "configure-display-language" => crate::tr!("language-command"),
                     "source-control" => crate::tr!("scm-open"),
                     "git-auto-fetch" => crate::tr!("scm-configure-fetch"),
-                    _ => original.to_owned(),
+                    _ => crate::translated_actions::title(original).to_owned(),
                 };
                 let alias = (title != original).then_some(original);
                 (c.id.to_string(), title, "", alias)
@@ -32,7 +32,7 @@ impl DotDir {
                 (
                     format!("panel:{}", s.id),
                     title.to_owned(),
-                    "Extension",
+                    tr_static!("extension-kind"),
                     None,
                 )
             }))
@@ -43,7 +43,7 @@ impl DotDir {
                         (
                             cmd.id.clone(),
                             cmd.title.clone(),
-                            "Extension",
+                            tr_static!("extension-kind"),
                             cmd.original_title.as_deref(),
                         )
                     }),
@@ -54,7 +54,14 @@ impl DotDir {
                     .filter(move |c| {
                         c.viewer.is_none() && !self.declared_script_command(&e.manifest.id, &c.id)
                     })
-                    .map(|c| (c.id.clone(), c.title.clone(), "Extension", None))
+                    .map(|c| {
+                        (
+                            c.id.clone(),
+                            c.title.clone(),
+                            tr_static!("extension-kind"),
+                            None,
+                        )
+                    })
             }))
             .chain(
                 self.vscode_commands()

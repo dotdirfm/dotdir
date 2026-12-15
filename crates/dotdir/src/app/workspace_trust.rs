@@ -73,7 +73,13 @@ impl DotDir {
             return;
         }
         if let Err(error) = self.workspace.follow_definition(&source, &root) {
-            self.report_error("Could Not Trust Definition Workspace", &error, cx);
+            self.report_error(
+                tr_static!(
+                    "workspace-trust-follow-definition-trust-could-not-trust-definition-workspace"
+                ),
+                &error,
+                cx,
+            );
         } else {
             self.sync_workspace(cx);
         }
@@ -139,7 +145,11 @@ impl DotDir {
                 self.sync_workspace(cx);
                 self.close_modal(window, cx)
             }
-            Err(error) => self.report_error("Could Not Trust Folder", &error, cx),
+            Err(error) => self.report_error(
+                tr_static!("workspace-trust-trust-reviewed-folder-could-not-trust-folder"),
+                &error,
+                cx,
+            ),
         }
     }
 
@@ -164,9 +174,9 @@ impl DotDir {
             .whitespace_normal();
         if let Some(folder) = folder {
             let mode = if trusted {
-                "You trust this folder"
+                tr_static!("workspace-trust-render-workspace-trust-you-trust-this-folder")
             } else {
-                "You are in Restricted Mode"
+                tr_static!("workspace-trust-render-workspace-trust-you-are-in-restricted-mode")
             };
             editor = editor
                 .child(
@@ -200,15 +210,21 @@ impl DotDir {
             };
             let restricted_card = card(
                 !trusted,
-                "Restricted Mode",
-                "Browse, edit, and save files.",
-                "Extensions run only when they declare support. Some features and workspace settings are restricted.",
+                tr_static!("workspace-trust-render-workspace-trust-restricted-mode"),
+                tr_static!("workspace-trust-render-workspace-trust-browse-edit-and-save-files"),
+                tr_static!(
+                    "workspace-trust-render-workspace-trust-extensions-run-only-when-they-declare"
+                ),
             );
             let trusted_card = card(
                 trusted,
-                "Trusted Folder",
-                "Enabled language servers and extension commands can run.",
-                "Project tools and build scripts can execute code with your permissions.",
+                tr_static!("workspace-trust-render-workspace-trust-trusted-folder"),
+                tr_static!(
+                    "workspace-trust-render-workspace-trust-enabled-language-servers-and-extension-commands"
+                ),
+                tr_static!(
+                    "workspace-trust-render-workspace-trust-project-tools-and-build-scripts-can"
+                ),
             );
             editor = editor.child(
                 div()
@@ -231,7 +247,7 @@ impl DotDir {
                 let root = root.to_owned();
                 let toggle = self.dialog_checkbox(
                     "trust-definitions",
-                    "Automatically trust external workspaces reached by Go to Definition",
+                    tr_static!("workspace-trust-render-workspace-trust-automatically-trust-external-workspaces-reached-by"),
                     enabled,
                     move |this, checked, _, cx| match this
                         .workspace
@@ -241,7 +257,7 @@ impl DotDir {
                             this.sync_workspace(cx);
                             cx.notify();
                         }
-                        Err(e) => this.report_error("Workspace Trust", &e, cx),
+                        Err(e) => this.report_error(tr_static!("workspace-trust-render-workspace-trust-workspace-trust"), &e, cx),
                     },
                     cx,
                 );
@@ -255,7 +271,7 @@ impl DotDir {
                     editor = editor
                         .child(self.dialog_checkbox(
                             "trust-parent",
-                            "Trust the parent folder and all its subfolders",
+                            tr_static!("workspace-trust-render-workspace-trust-trust-the-parent-folder-and-all"),
                             trust_parent,
                             |this, checked, _, cx| {
                                 if let Some(Modal::WorkspaceTrust { trust_parent, .. }) =
@@ -281,16 +297,20 @@ impl DotDir {
                         .gap_2()
                         .child(self.primary_button(
                             "keep-restricted",
-                            "Continue in Restricted Mode",
+                            tr_static!(
+                                "workspace-trust-render-workspace-trust-continue-in-restricted-mode"
+                            ),
                             |this, w, cx| this.close_modal(w, cx),
                             cx,
                         ))
                         .child(self.button(
                             "trust-reviewed",
                             if trust_parent {
-                                "Trust Parent Folder"
+                                tr_static!(
+                                    "workspace-trust-render-workspace-trust-trust-parent-folder"
+                                )
                             } else {
-                                "Trust Folder"
+                                tr_static!("workspace-trust-render-workspace-trust-trust-folder")
                             },
                             |this, w, cx| this.trust_reviewed_folder(w, cx),
                             cx,
@@ -315,7 +335,9 @@ impl DotDir {
                 div()
                     .id("restricted-extensions")
                     .role(gpui_kit::Role::Button)
-                    .aria_label("Extensions in Restricted Mode")
+                    .aria_label(tr_static!(
+                        "workspace-trust-render-workspace-trust-extensions-in-restricted-mode"
+                    ))
                     .aria_expanded(expanded)
                     .cursor_pointer()
                     .flex()
@@ -329,7 +351,9 @@ impl DotDir {
                         },
                         p.fg,
                     ))
-                    .child(heading("Extensions in Restricted Mode"))
+                    .child(heading(tr_static!(
+                        "workspace-trust-render-workspace-trust-extensions-in-restricted-mode"
+                    )))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(Modal::WorkspaceTrust { expanded, .. }) = &mut this.modal {
                             *expanded = !*expanded;
@@ -342,8 +366,12 @@ impl DotDir {
             use extension_adapter::RestrictedSupport;
             let status = match extension.restricted_support() {
                 RestrictedSupport::Full if extension.restricted_settings().is_empty() => continue,
-                RestrictedSupport::Full | RestrictedSupport::Limited => "Limited",
-                RestrictedSupport::Disabled => "Disabled",
+                RestrictedSupport::Full | RestrictedSupport::Limited => {
+                    tr_static!("workspace-trust-render-workspace-trust-limited")
+                }
+                RestrictedSupport::Disabled => {
+                    tr_static!("workspace-trust-render-workspace-trust-disabled")
+                }
             };
             count += 1;
             let mut row = div().flex().flex_col().gap_1().child(
@@ -370,11 +398,9 @@ impl DotDir {
             affected = affected.child(row);
         }
         if expanded && count == 0 {
-            affected = affected.child(
-                div()
-                    .text_sm()
-                    .child("No enabled extensions are limited or disabled by Restricted Mode."),
-            );
+            affected = affected.child(div().text_sm().child(tr_static!(
+                "workspace-trust-render-workspace-trust-no-enabled-extensions-are-limited-or"
+            )));
         }
         editor = editor.child(affected);
         let mut grants = div()
@@ -384,14 +410,16 @@ impl DotDir {
             .border_t_1()
             .border_color(p.inactive_outline())
             .pt_3()
-            .child(heading("Trusted folders")).child(div().text_sm().child("Trust expires after 180 days of inactivity. DotDir keeps up to 500 recently used folders."));
+            .child(heading(tr_static!(
+                "workspace-trust-render-workspace-trust-trusted-folders"
+            )))
+            .child(div().text_sm().child(tr_static!(
+                "workspace-trust-render-workspace-trust-trust-expires-after-180-days-of"
+            )));
         if self.settings.trusted_folders.is_empty() {
-            grants = grants.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("No trusted folders."),
-            );
+            grants = grants.child(div().text_sm().text_color(p.muted).child(tr_static!(
+                "workspace-trust-render-workspace-trust-no-trusted-folders"
+            )));
         }
         for (i, root) in self.settings.trusted_folders.iter().enumerate() {
             let root = root.clone();
@@ -420,14 +448,14 @@ impl DotDir {
                     )
                     .child(self.button(
                         ("remove-trust", i),
-                        "Remove",
+                        tr_static!("workspace-trust-render-workspace-trust-remove"),
                         move |this, _, cx| {
                             match this.workspace.remove_trust(&root) {
                                 Ok(()) => {
                                     this.sync_workspace(cx);
                                 }
                                 Err(e) => {
-                                    this.report_error("Could Not Remove Trusted Folder", &e, cx)
+                                    this.report_error(tr_static!("workspace-trust-render-workspace-trust-could-not-remove-trusted-folder"), &e, cx)
                                 }
                             }
                             cx.notify();

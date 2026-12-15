@@ -3,7 +3,11 @@ use super::*;
 impl DotDir {
     pub fn error(&mut self, e: impl ToString, cx: &mut Context<Self>) {
         let message = e.to_string();
-        self.log_error(ErrorMessage::new("Error", message.clone()), &message, cx);
+        self.log_error(
+            ErrorMessage::new(tr_static!("errors-error-error"), message.clone()),
+            &message,
+            cx,
+        );
     }
     pub(crate) fn report_error(
         &mut self,

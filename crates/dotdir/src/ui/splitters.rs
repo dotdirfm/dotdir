@@ -20,7 +20,9 @@ impl DotDir {
                     resize_handle("terminal-splitter", Axis::Vertical)
                         .with_appearance(component::resizable::indicator_only_appearance())
                         .role(Role::Splitter)
-                        .aria_label("Resize terminal")
+                        .aria_label(tr_static!(
+                            "splitters-render-terminal-splitter-resize-terminal"
+                        ))
                         .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| PanelResize))
                         .on_drag_move(cx.listener(
                             move |this, event: &DragMoveEvent<TerminalResize>, window, cx| {
@@ -63,7 +65,9 @@ impl DotDir {
                     resize_handle("panel-splitter", Axis::Horizontal)
                         .with_appearance(component::resizable::indicator_only_appearance())
                         .role(Role::Splitter)
-                        .aria_label("Resize file panels")
+                        .aria_label(tr_static!(
+                            "splitters-render-panel-splitter-resize-file-panels"
+                        ))
                         .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| PanelResize))
                         .on_drag_move(cx.listener(
                             |this, event: &DragMoveEvent<PanelResize>, window, cx| {

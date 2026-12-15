@@ -114,7 +114,7 @@ impl DotDir {
     fn import_checkbox(&self, cx: &Context<Self>) -> Checkbox {
         self.dialog_checkbox(
             "update-imports",
-            "Update imports",
+            tr_static!("dialogs-import-checkbox-update-imports"),
             self.update_imports,
             |this, checked, _, cx| {
                 this.update_imports = checked;
@@ -240,14 +240,14 @@ impl DotDir {
             });
             for (i, (label, name, folder)) in history.chain(suggestions).enumerate() {
                 if i == 0 && !input.history.is_empty() {
-                    list = list.child(header("History"));
+                    list = list.child(header(tr_static!("dialogs-render-path-input-history")));
                 }
                 if i == input.history.len() {
                     list = list.child(header(
                         if input.mode == crate::path_input::PathMode::Directory {
-                            "Folders"
+                            tr_static!("dialogs-render-path-input-folders")
                         } else {
-                            "Files and folders"
+                            tr_static!("dialogs-render-path-input-files-and-folders")
                         },
                     ));
                 }
@@ -317,16 +317,16 @@ impl DotDir {
             && virtual_target.is_none()
             && sources.iter().all(|source| source.local().is_some());
         for label in [
-            "Symbolic links",
-            "Multiple destinations",
-            "Also ask about read-only files",
-            "Copy permissions",
-            "Copy extended attributes",
-            "Disable write cache",
-            "Produce sparse files",
-            "Use copy-on-write if possible",
-            "Use file filter",
-            "File filter",
+            tr_static!("dialogs-render-transfer-options-symbolic-links"),
+            tr_static!("dialogs-render-transfer-options-multiple-destinations"),
+            tr_static!("dialogs-render-transfer-options-also-ask-about-read-only-files"),
+            tr_static!("dialogs-render-transfer-options-copy-permissions"),
+            tr_static!("dialogs-render-transfer-options-copy-extended-attributes"),
+            tr_static!("dialogs-render-transfer-options-disable-write-cache"),
+            tr_static!("dialogs-render-transfer-options-produce-sparse-files"),
+            tr_static!("dialogs-render-transfer-options-use-copy-on-write-if-possible"),
+            tr_static!("dialogs-render-transfer-options-use-file-filter"),
+            tr_static!("dialogs-render-transfer-options-file-filter"),
         ] {
             self.mnemonics.reserve(label);
         }
@@ -336,57 +336,93 @@ impl DotDir {
             &self.copy_options
         };
         let choices = [
-            ("Ask", ConflictPolicy::Ask),
-            ("Overwrite", ConflictPolicy::Overwrite),
-            ("Skip", ConflictPolicy::Skip),
-            ("Rename", ConflictPolicy::Rename),
-            ("Append", ConflictPolicy::Append),
-            ("Resume", ConflictPolicy::Resume),
-            ("Only newer files", ConflictPolicy::OnlyNewer),
+            (
+                tr_static!("dialogs-render-transfer-options-ask"),
+                ConflictPolicy::Ask,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-overwrite"),
+                ConflictPolicy::Overwrite,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-skip"),
+                ConflictPolicy::Skip,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-rename"),
+                ConflictPolicy::Rename,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-append"),
+                ConflictPolicy::Append,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-resume"),
+                ConflictPolicy::Resume,
+            ),
+            (
+                tr_static!("dialogs-render-transfer-options-only-newer-files"),
+                ConflictPolicy::OnlyNewer,
+            ),
         ]
         .into_iter()
         .filter(|(_, policy)| self.transfer_supports_policy(kind, sources, virtual_target, *policy))
         .collect();
         let mut form = div().flex().flex_col().gap(px(10.))
             .child(div().flex().flex_col().gap(px(4.))
-                .child(self.input_label("Destination", &self.dialog_input, cx).text_color(p.muted))
-                .child(self.render_path_input(Input::new(&self.dialog_input).aria_label("Destination"),cx))
-                .when(self.copy_multiple, |s| s.child(text("Separate paths with commas or semicolons. Quote names containing either separator.")
+                .child(self.input_label(tr_static!("dialogs-render-transfer-options-destination"), &self.dialog_input, cx).text_color(p.muted))
+                .child(self.render_path_input(Input::new(&self.dialog_input).aria_label(tr_static!("dialogs-render-transfer-options-destination")),cx))
+                .when(self.copy_multiple, |s| s.child(text(tr_static!("dialogs-render-transfer-options-separate-paths-with-commas-or-semicolons"))
                     .text_color(p.muted).text_size(px(12.))))
             )
-            .child(self.transfer_dropdown("transfer-policy", "Existing files", options.conflict_policy, choices,
+            .child(self.transfer_dropdown("transfer-policy", tr_static!("dialogs-render-transfer-options-existing-files"), options.conflict_policy, choices,
                 |this, policy| this.dialog_transfer_options_mut().conflict_policy = policy, cx));
         let quarantine = cfg!(target_os = "macos") && virtual_target.is_none() && !moving;
-        self.mnemonics.reserve("Remove quarantine from copies");
+        self.mnemonics.reserve(tr_static!(
+            "dialogs-render-transfer-options-remove-quarantine-from-copies"
+        ));
         if !local && !quarantine {
             return form;
         }
         if moving && local {
             form = form.child(
-                text("Copy options apply when moving between volumes.")
-                    .text_color(p.muted)
-                    .text_size(px(12.)),
+                text(tr_static!(
+                    "dialogs-render-transfer-options-copy-options-apply-when-moving-between"
+                ))
+                .text_color(p.muted)
+                .text_size(px(12.)),
             );
         }
         if local && !moving {
             form = form.child(self.transfer_dropdown(
                 "copy-symlinks",
-                "Symbolic links",
+                tr_static!("dialogs-render-transfer-options-symbolic-links"),
                 options.symlink_mode,
                 vec![
-                    ("Always copy link", SymlinkMode::AlwaysLink),
-                    ("Smart", SymlinkMode::Smart),
-                    ("Always copy target", SymlinkMode::AlwaysTarget),
+                    (
+                        tr_static!("dialogs-render-transfer-options-always-copy-link"),
+                        SymlinkMode::AlwaysLink,
+                    ),
+                    (
+                        tr_static!("dialogs-render-transfer-options-smart"),
+                        SymlinkMode::Smart,
+                    ),
+                    (
+                        tr_static!("dialogs-render-transfer-options-always-copy-target"),
+                        SymlinkMode::AlwaysTarget,
+                    ),
                 ],
                 |this, mode| this.dialog_transfer_options_mut().symlink_mode = mode,
                 cx,
             ));
             if options.symlink_mode == SymlinkMode::Smart {
                 form = form.child(
-                text("Keep links within the selection and copy the contents of external targets. Check that no link points at private files.")
+                    text(tr_static!(
+                        "dialogs-render-transfer-options-keep-links-within-the-selection-and"
+                    ))
                     .text_color(p.muted)
                     .text_size(px(12.)),
-            );
+                );
             }
         }
         form.child(
@@ -406,7 +442,7 @@ impl DotDir {
                         .when(local && !moving, |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-multiple",
-                                "Multiple destinations",
+                                tr_static!("dialogs-render-transfer-options-multiple-destinations"),
                                 self.copy_multiple,
                                 |this, checked, window, cx| {
                                     this.set_copy_multiple(checked, window, cx);
@@ -417,7 +453,7 @@ impl DotDir {
                         .when(local, |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-read-only",
-                                "Also ask about read-only files",
+                                tr_static!("dialogs-render-transfer-options-also-ask-about-read-only-files"),
                                 options.ask_read_only,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().ask_read_only = checked;
@@ -429,7 +465,7 @@ impl DotDir {
                         .when(local && cfg!(unix), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-permissions",
-                                "Copy permissions",
+                                tr_static!("dialogs-render-transfer-options-copy-permissions"),
                                 options.copy_permissions,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().copy_permissions = checked;
@@ -441,7 +477,7 @@ impl DotDir {
                         .when(local && cfg!(unix), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-xattrs",
-                                "Copy extended attributes",
+                                tr_static!("dialogs-render-transfer-options-copy-extended-attributes"),
                                 options.copy_xattrs,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().copy_xattrs = checked;
@@ -460,7 +496,7 @@ impl DotDir {
                         .when(local && cfg!(target_os = "macos"), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-write-cache",
-                                "Disable write cache",
+                                tr_static!("dialogs-render-transfer-options-disable-write-cache"),
                                 options.disable_write_cache,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().disable_write_cache =
@@ -473,7 +509,7 @@ impl DotDir {
                         .when(local && cfg!(unix), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-sparse",
-                                "Produce sparse files",
+                                tr_static!("dialogs-render-transfer-options-produce-sparse-files"),
                                 options.sparse_files,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().sparse_files = checked;
@@ -487,7 +523,7 @@ impl DotDir {
                             |s| {
                                 s.child(self.dialog_checkbox(
                                     "copy-cow",
-                                    "Use copy-on-write if possible",
+                                    tr_static!("dialogs-render-transfer-options-use-copy-on-write-if-possible"),
                                     options.use_cow,
                                     |this, checked, _, cx| {
                                         this.dialog_transfer_options_mut().use_cow = checked;
@@ -500,7 +536,7 @@ impl DotDir {
                         .when(local && !moving, |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-filter-enabled",
-                                "Use file filter",
+                                tr_static!("dialogs-render-transfer-options-use-file-filter"),
                                 self.copy_use_filter,
                                 |this, checked, _, cx| {
                                     this.copy_use_filter = checked;
@@ -512,7 +548,7 @@ impl DotDir {
                         .when(quarantine, |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-remove-quarantine",
-                                "Remove quarantine from copies",
+                                tr_static!("dialogs-render-transfer-options-remove-quarantine-from-copies"),
                                 options.remove_quarantine,
                                 |this, checked, _, cx| {
                                     this.dialog_transfer_options_mut().remove_quarantine = checked;
@@ -524,8 +560,8 @@ impl DotDir {
                 ),
         )
         .when(local && !moving && self.copy_use_filter, |s| {
-            s.child(self.input_label("File filter", &self.copy_filter, cx))
-                .child(Input::new(&self.copy_filter).aria_label("File filter"))
+            s.child(self.input_label(tr_static!("dialogs-render-transfer-options-file-filter"), &self.copy_filter, cx))
+                .child(Input::new(&self.copy_filter).aria_label(tr_static!("dialogs-render-transfer-options-file-filter")))
         })
     }
 
@@ -534,7 +570,7 @@ impl DotDir {
         div()
             .id("close-modal")
             .role(Role::Button)
-            .aria_label("Close")
+            .aria_label(tr_static!("dialogs-dialog-close-close"))
             .cursor_pointer()
             .w(px(42.))
             .min_h(px(38.))
@@ -618,24 +654,28 @@ impl DotDir {
             .min_h_0()
             .p(px(10.))
             .child(self.render_marketplace(cx));
-        self.mnemonics.reserve("Extension Tools…");
-        self.mnemonics.reserve("Install from File…");
+        self.mnemonics
+            .reserve(tr_static!("dialogs-market-page-extension-tools"));
+        self.mnemonics
+            .reserve(tr_static!("dialogs-market-page-install-from-file"));
         let install_vsix = if !self.market.operations.busy() {
             self.button(
                 "install-vsix",
-                "Install from File…",
+                tr_static!("dialogs-market-page-install-from-file"),
                 |this, window, cx| this.choose_vsix(window, cx),
                 cx,
             )
             .into_any_element()
         } else if self.market.operations.local_package() {
-            text("Installing VSIX…")
+            text(tr_static!("dialogs-market-page-installing-vsix"))
                 .text_color(p.muted)
                 .into_any_element()
         } else {
-            text("Another installation is running")
-                .text_color(p.muted)
-                .into_any_element()
+            text(tr_static!(
+                "dialogs-market-page-another-installation-is-running"
+            ))
+            .text_color(p.muted)
+            .into_any_element()
         };
         let content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
             content.child(match result {
@@ -650,7 +690,7 @@ impl DotDir {
             .child(install_vsix)
             .child(self.button(
                 "extension-tools",
-                "Extension Tools…",
+                tr_static!("dialogs-market-page-extension-tools"),
                 |this, window, cx| this.show_modal(Modal::ExtensionTools, window, cx),
                 cx,
             ));
@@ -680,18 +720,27 @@ impl DotDir {
         }
         let (title, description) = match modal {
             Modal::Timeline(view) => (view.title(), String::new()),
-            Modal::WorkspaceTrust { .. } => ("Workspace Trust".into(), String::new()),
+            Modal::WorkspaceTrust { .. } => (
+                tr_static!("dialogs-render-modal-workspace-trust").into(),
+                String::new(),
+            ),
             Modal::Prompt {
                 title, description, ..
             } => (title.clone(), description.clone()),
-            Modal::Toolbar(_) => ("Customize Toolbar".into(), String::new()),
-            Modal::Palette => ("Commands".into(), String::new()),
+            Modal::Toolbar(_) => (
+                tr_static!("dialogs-render-modal-customize-toolbar").into(),
+                String::new(),
+            ),
+            Modal::Palette => (
+                tr_static!("dialogs-render-modal-commands").into(),
+                String::new(),
+            ),
             Modal::CreateArchive(dialog) => (
-                "Create Archive".into(),
-                format!("{} selected item(s)", dialog.selection_count()),
+                tr_static!("dialogs-render-modal-create-archive").into(),
+                crate::tr!("transfer-count", count = dialog.selection_count()),
             ),
             Modal::ArchivePassword { request, .. } => (
-                "Unlock Archive".into(),
+                tr_static!("dialogs-render-modal-unlock-archive").into(),
                 if request.member.as_os_str().is_empty() {
                     request.archive.clone()
                 } else {
@@ -703,35 +752,44 @@ impl DotDir {
                 request
                     .title
                     .clone()
-                    .unwrap_or_else(|| "Select an option".into()),
+                    .unwrap_or_else(|| tr_static!("dialogs-render-modal-select-an-option").into()),
                 request.place_holder.clone().unwrap_or_default(),
             ),
             Modal::PanelMenu(_) => unreachable!(),
             Modal::RemoteConnections { form, .. } => (
                 match form {
                     Some(form) => form.title(),
-                    None => "Remote Connections",
+                    None => tr_static!("dialogs-render-modal-remote-connections"),
                 }
                 .into(),
                 String::new(),
             ),
-            Modal::ExtensionTools => ("Extension Tools".into(), String::new()),
-            Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
+            Modal::ExtensionTools => (
+                tr_static!("dialogs-render-modal-extension-tools").into(),
+                String::new(),
+            ),
+            Modal::NodeRuntime => (
+                tr_static!("dialogs-render-modal-node-js-runtimes").into(),
+                String::new(),
+            ),
             Modal::InstallExtensionPackage(path) => (
-                "Install this extension in DotDir?".into(),
+                tr_static!("dialogs-render-modal-install-this-extension-in-dotdir").into(),
                 format!(
                     "{}\n\n{}",
                     crate::display_name::display_name(&path.to_string_lossy()),
                     self.runtime_install_hint()
                 ),
             ),
-            Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
+            Modal::ExtensionLogs => (
+                tr_static!("dialogs-render-modal-extension-logs").into(),
+                String::new(),
+            ),
             Modal::FileGroup(f) => (format!("{} Group", f.action()), String::new()),
             Modal::Search => (
                 if self.find.replace {
-                    "Replace in Files"
+                    tr_static!("dialogs-render-modal-replace-in-files")
                 } else {
-                    "Find in Files"
+                    tr_static!("dialogs-render-modal-find-in-files")
                 }
                 .into(),
                 String::new(),
@@ -742,13 +800,16 @@ impl DotDir {
                 observed,
             } => {
                 let question = if observed.is_none() {
-                    "The file was removed by an external program. Recreate it?"
+                    tr_static!("dialogs-render-modal-the-file-was-removed-by-an")
                 } else if self.documents.get(id).is_some_and(|d| &d.path != target) {
-                    "The destination already exists. Replace it?"
+                    tr_static!("dialogs-render-modal-the-destination-already-exists-replace-it")
                 } else {
-                    "The file was changed by an external program. Save?"
+                    tr_static!("dialogs-render-modal-the-file-was-changed-by-an")
                 };
-                ("Editor".into(), format!("{question}\n{}", target.display()))
+                (
+                    tr_static!("dialogs-render-modal-editor").into(),
+                    format!("{question}\n{}", target.display()),
+                )
             }
             #[cfg(windows)]
             Modal::DeleteLocked {
@@ -760,7 +821,7 @@ impl DotDir {
             } => {
                 if let Some(locker) = confirm.and_then(|index| lockers.get(index)) {
                     (
-                        "Force quit this process?".into(),
+                        tr_static!("dialogs-render-modal-force-quit-this-process").into(),
                         format!(
                             "{}\nPID {}\n\nUnsaved work in this process may be lost. DotDir will retry the operation on {} after the process exits.",
                             locker.image.as_deref().unwrap_or("Unknown process"),
@@ -770,7 +831,7 @@ impl DotDir {
                     )
                 } else {
                     (
-                        "Item is in use".into(),
+                        tr_static!("dialogs-render-modal-item-is-in-use").into(),
                         format!("{}\n{message}", path.display()),
                     )
                 }
@@ -780,7 +841,7 @@ impl DotDir {
                 destination,
                 ..
             } => (
-                "File already exists".into(),
+                tr_static!("dialogs-render-modal-file-already-exists").into(),
                 format!("{}\n→ {}", source.display(), destination.display()),
             ),
         };
@@ -888,12 +949,23 @@ impl DotDir {
             Modal::PanelMenu(_) => unreachable!(),
             Modal::ArchivePassword { request, input } => {
                 if request.incorrect {
-                    content =
-                        content.child(text("Incorrect password. Try again.").text_color(p.error));
+                    content = content.child(
+                        text(tr_static!(
+                            "dialogs-render-modal-incorrect-password-try-again"
+                        ))
+                        .text_color(p.error),
+                    );
                 }
                 content = content
-                    .child(self.input_label("Archive password", input, cx))
-                    .child(Input::new(input).aria_label("Archive password"));
+                    .child(self.input_label(
+                        tr_static!("dialogs-render-modal-archive-password"),
+                        input,
+                        cx,
+                    ))
+                    .child(
+                        Input::new(input)
+                            .aria_label(tr_static!("dialogs-render-modal-archive-password")),
+                    );
                 footer = Some(
                     div()
                         .flex()
@@ -902,8 +974,16 @@ impl DotDir {
                         .when(request.skip.is_some(), |bar| {
                             let mut bar = bar;
                             for (id, label, all) in [
-                                ("skip-password", "Skip archive", false),
-                                ("skip-all-passwords", "Skip all locked", true),
+                                (
+                                    "skip-password",
+                                    tr_static!("dialogs-render-modal-skip-archive"),
+                                    false,
+                                ),
+                                (
+                                    "skip-all-passwords",
+                                    tr_static!("dialogs-render-modal-skip-all-locked"),
+                                    true,
+                                ),
                             ] {
                                 bar = bar.child(self.button(
                                     id,
@@ -927,13 +1007,13 @@ impl DotDir {
                         })
                         .child(self.button(
                             "password-cancel",
-                            "Cancel",
+                            tr_static!("dialogs-render-modal-cancel"),
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
                         .child(self.primary_button(
                             "password-unlock",
-                            "Unlock",
+                            tr_static!("dialogs-render-modal-unlock"),
                             |this, window, cx| this.accept_modal(window, cx),
                             cx,
                         )),
@@ -970,10 +1050,17 @@ impl DotDir {
                     );
                 }
                 content = content
-                    .child(text("Format"))
+                    .child(text(tr_static!("dialogs-render-modal-format")))
                     .child(formats)
-                    .child(self.input_label("Output file", &self.dialog_input, cx))
-                    .child(Input::new(&self.dialog_input).aria_label("Output file"));
+                    .child(self.input_label(
+                        tr_static!("dialogs-render-modal-output-file"),
+                        &self.dialog_input,
+                        cx,
+                    ))
+                    .child(
+                        Input::new(&self.dialog_input)
+                            .aria_label(tr_static!("dialogs-render-modal-output-file")),
+                    );
                 let schema = dialog.format.creation().unwrap();
                 for (index, (field, value)) in schema.fields.iter().zip(&dialog.options).enumerate()
                 {
@@ -1014,13 +1101,13 @@ impl DotDir {
                         .gap(px(8.))
                         .child(self.button(
                             "cancel",
-                            "Cancel",
+                            tr_static!("dialogs-render-modal-cancel"),
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
                         .child(self.primary_button(
                             "create",
-                            "Create Archive",
+                            tr_static!("dialogs-render-modal-create-archive"),
                             |this, window, cx| this.accept_modal(window, cx),
                             cx,
                         )),
@@ -1031,13 +1118,20 @@ impl DotDir {
             }
             Modal::Palette => {
                 content = content
-                    .child(self.input_label("Search", &self.dialog_input, cx))
+                    .child(self.input_label(
+                        tr_static!("dialogs-render-modal-search"),
+                        &self.dialog_input,
+                        cx,
+                    ))
                     .child(Input::new(&self.dialog_input));
                 let commands = self.filtered_commands(window, cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
                 let count = commands.len();
                 if count == 0 {
-                    content = content.child(text("No available commands").text_color(p.muted));
+                    content = content.child(
+                        text(tr_static!("dialogs-render-modal-no-available-commands"))
+                            .text_color(p.muted),
+                    );
                 } else {
                     let view = cx.entity();
                     content = content.child(
@@ -1059,7 +1153,11 @@ impl DotDir {
             }
             Modal::QuickPick { request, action } => {
                 content = content
-                    .child(self.input_label("Search", &self.dialog_input, cx))
+                    .child(self.input_label(
+                        tr_static!("dialogs-render-modal-search"),
+                        &self.dialog_input,
+                        cx,
+                    ))
                     .child(Input::new(&self.dialog_input));
                 let indices = action.matches(request, &self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));
@@ -1130,7 +1228,7 @@ impl DotDir {
                 } else if let PromptKind::EditCell(_, input) = kind {
                     content = content.child(
                         Textarea::new(input)
-                            .aria_label("Cell source")
+                            .aria_label(tr_static!("dialogs-render-modal-cell-source"))
                             .bg(p.input)
                             .rounded_md()
                             .p_2(),
@@ -1138,16 +1236,30 @@ impl DotDir {
                 } else {
                     let label = match kind {
                         PromptKind::SaveCollection | PromptKind::ForgetCollection(..) => {
-                            Some("Collection name")
+                            Some(tr_static!("dialogs-render-modal-collection-name"))
                         }
-                        PromptKind::SaveAs(_) | PromptKind::NewFile(_) => Some("Filename"),
-                        PromptKind::IconTheme | PromptKind::ColorTheme => Some("Theme path"),
-                        PromptKind::Location => Some("Location"),
-                        PromptKind::SaveAlias(_) => Some("Bookmark name"),
-                        PromptKind::Mkdir(_) => Some("Folder name"),
-                        PromptKind::Rename(_) | PromptKind::RenameSymbol { .. } => Some("New name"),
-                        PromptKind::ArchiveCache => Some("Minutes"),
-                        PromptKind::RemoteArchiveCache => Some("Megabytes"),
+                        PromptKind::SaveAs(_) | PromptKind::NewFile(_) => {
+                            Some(tr_static!("dialogs-render-modal-filename"))
+                        }
+                        PromptKind::IconTheme | PromptKind::ColorTheme => {
+                            Some(tr_static!("dialogs-render-modal-theme-path"))
+                        }
+                        PromptKind::Location => Some(tr_static!("dialogs-render-modal-location")),
+                        PromptKind::SaveAlias(_) => {
+                            Some(tr_static!("dialogs-render-modal-bookmark-name"))
+                        }
+                        PromptKind::Mkdir(_) => {
+                            Some(tr_static!("dialogs-render-modal-folder-name"))
+                        }
+                        PromptKind::Rename(_) | PromptKind::RenameSymbol { .. } => {
+                            Some(tr_static!("dialogs-render-modal-new-name"))
+                        }
+                        PromptKind::ArchiveCache => {
+                            Some(tr_static!("dialogs-render-modal-minutes"))
+                        }
+                        PromptKind::RemoteArchiveCache => {
+                            Some(tr_static!("dialogs-render-modal-megabytes"))
+                        }
                         _ => None,
                     };
                     if let Some(label) = label {
@@ -1193,15 +1305,31 @@ impl DotDir {
                     content = content.child(self.import_checkbox(cx));
                 }
                 if matches!(kind, PromptKind::Mkdir(_)) {
-                    content = content.child(self.dialog_checkbox("mkdir-multiple","Process multiple names",self.mkdir_multiple,|this,checked,_,cx|{
-                        this.mkdir_multiple = checked;
-                        cx.notify();
-                    },cx)).when(self.mkdir_multiple, |s|s.child(text("Separate names with commas or semicolons. Quote names containing either separator.").text_color(p.muted).text_size(px(12.))));
+                    content = content
+                        .child(self.dialog_checkbox(
+                            "mkdir-multiple",
+                            tr_static!("dialogs-render-modal-process-multiple-names"),
+                            self.mkdir_multiple,
+                            |this, checked, _, cx| {
+                                this.mkdir_multiple = checked;
+                                cx.notify();
+                            },
+                            cx,
+                        ))
+                        .when(self.mkdir_multiple, |s| {
+                            s.child(
+                                text(tr_static!(
+                                    "dialogs-render-modal-separate-names-with-commas-or-semicolons"
+                                ))
+                                .text_color(p.muted)
+                                .text_size(px(12.)),
+                            )
+                        });
                 }
                 if let PromptKind::OpenExternal { can_skip: true, .. } = kind {
                     content = content.child(self.dialog_checkbox(
                         "skip-run-confirmation",
-                        "Don't ask again before running programs",
+                        tr_static!("dialogs-render-modal-don-t-ask-again-before-running-programs"),
                         self.skip_run_confirmation,
                         |this, checked, _, cx| {
                             this.skip_run_confirmation = checked;
@@ -1213,21 +1341,25 @@ impl DotDir {
                 let confirm = match kind {
                     PromptKind::RemoveLocal {
                         permanent: true, ..
-                    } => "Delete Permanently",
+                    } => tr_static!("dialogs-render-modal-delete-permanently"),
                     PromptKind::RemoveLocal {
                         permanent: false, ..
-                    } => "Move to Trash",
-                    PromptKind::DeleteArchive(_) | PromptKind::DeleteRemote(_) => "Delete Entries",
-                    PromptKind::CloseTab { .. } | PromptKind::CloseOtherTabs { .. } => {
-                        "Discard Changes"
+                    } => tr_static!("dialogs-render-modal-move-to-trash"),
+                    PromptKind::DeleteArchive(_) | PromptKind::DeleteRemote(_) => {
+                        tr_static!("dialogs-render-modal-delete-entries")
                     }
-                    PromptKind::Quit => "Close Anyway",
+                    PromptKind::CloseTab { .. } | PromptKind::CloseOtherTabs { .. } => {
+                        tr_static!("dialogs-render-modal-discard-changes")
+                    }
+                    PromptKind::Quit => tr_static!("dialogs-render-modal-close-anyway"),
                     PromptKind::QuitApplication {
                         action: ExitAction::Quit,
-                    } => "Quit Anyway",
-                    PromptKind::QuitApplication { .. } => "Restart Anyway",
-                    PromptKind::CloseTerminal(_) => "Close Anyway",
-                    PromptKind::PanelAction(_) => "Confirm",
+                    } => tr_static!("dialogs-render-modal-quit-anyway"),
+                    PromptKind::QuitApplication { .. } => {
+                        tr_static!("dialogs-render-modal-restart-anyway")
+                    }
+                    PromptKind::CloseTerminal(_) => tr_static!("dialogs-render-modal-close-anyway"),
+                    PromptKind::PanelAction(_) => tr_static!("dialogs-render-modal-confirm"),
                     PromptKind::OpenExternal { target, .. } => target.button(),
                     PromptKind::Transfer { .. }
                         if self
@@ -1238,7 +1370,7 @@ impl DotDir {
                         "Rename/Move"
                     }
                     PromptKind::Transfer { kind, .. } => kind.title(),
-                    _ => "OK",
+                    _ => tr_static!("dialogs-render-modal-ok"),
                 };
                 footer = Some(
                     div()
@@ -1247,7 +1379,7 @@ impl DotDir {
                         .gap(px(8.))
                         .child(self.button(
                             "cancel",
-                            "Cancel",
+                            tr_static!("dialogs-render-modal-cancel"),
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
@@ -1278,7 +1410,7 @@ impl DotDir {
                         .gap(px(8.))
                         .child(self.button(
                             "extension-logs",
-                            "Extension Logs",
+                            tr_static!("dialogs-render-modal-extension-logs"),
                             |this, window, cx| {
                                 this.extension_log_scroll.scroll_to_bottom();
                                 this.show_modal(Modal::ExtensionLogs, window, cx);
@@ -1287,7 +1419,7 @@ impl DotDir {
                         ))
                         .child(self.button(
                             "browse-logs",
-                            "Browse Logs",
+                            tr_static!("dialogs-render-modal-browse-logs"),
                             |this, window, cx| this.browse_extension_logs(window, cx),
                             cx,
                         ))
@@ -1332,16 +1464,28 @@ impl DotDir {
                 }
                 for (title, actions) in [
                     (
-                        "Temporary Panel",
+                        tr_static!("dialogs-render-modal-temporary-panel"),
                         &[
-                            ("New Temporary Panel", "temp-new"),
-                            ("Open Saved Collection", "temp-open"),
-                            ("Send to Temporary Panel", "temp-send"),
+                            (
+                                tr_static!("dialogs-render-modal-new-temporary-panel"),
+                                "temp-new",
+                            ),
+                            (
+                                tr_static!("dialogs-render-modal-open-saved-collection"),
+                                "temp-open",
+                            ),
+                            (
+                                tr_static!("dialogs-render-modal-send-to-temporary-panel"),
+                                "temp-send",
+                            ),
                         ][..],
                     ),
                     (
                         crate::bundled::MEDIA.name(),
-                        &[("View selected file", "view")][..],
+                        &[(
+                            tr_static!("dialogs-render-modal-view-selected-file"),
+                            "view",
+                        )][..],
                     ),
                 ] {
                     let mut row = div()
@@ -1353,7 +1497,10 @@ impl DotDir {
                         .border_color(p.inactive_outline())
                         .rounded(px(4.))
                         .child(text(title).font_weight(FontWeight::SEMIBOLD))
-                        .child(text("Bundled extension").text_color(p.muted));
+                        .child(
+                            text(tr_static!("dialogs-render-modal-bundled-extension"))
+                                .text_color(p.muted),
+                        );
                     for &(label, command) in actions {
                         row = row.child(self.button(
                             SharedString::from(format!("bundled-{command}")),
@@ -1393,7 +1540,7 @@ impl DotDir {
                                 )
                                 .child(self.button(
                                     SharedString::from(format!("viewer-{}", c.id)),
-                                    "View selected file",
+                                    tr_static!("dialogs-render-modal-view-selected-file"),
                                     |this, window, cx| {
                                         this.dismiss_to_workspace(window, cx);
                                         this.run("view", window, cx);
@@ -1445,7 +1592,11 @@ impl DotDir {
                             )
                             .child(self.button(
                                 SharedString::from(format!("vscode-extension-{id}")),
-                                if enabled { "Disable" } else { "Enable" },
+                                if enabled {
+                                    tr_static!("dialogs-render-modal-disable")
+                                } else {
+                                    tr_static!("dialogs-render-modal-enable")
+                                },
                                 move |this, _, cx| this.toggle_vscode_extension(&id, cx),
                                 cx,
                             )),
@@ -1460,13 +1611,13 @@ impl DotDir {
                         .gap(px(8.))
                         .child(self.button(
                             "tools-back",
-                            "Back to Extensions",
+                            tr_static!("dialogs-render-modal-back-to-extensions"),
                             |this, window, cx| this.open_marketplace(window, cx),
                             cx,
                         ))
                         .child(self.button(
                             "reload-extensions",
-                            "Reload Extensions",
+                            tr_static!("dialogs-render-modal-reload-extensions"),
                             |this, _, cx| {
                                 this.reload_shared_extensions(cx);
                             },
@@ -1477,7 +1628,8 @@ impl DotDir {
             Modal::ExtensionLogs => {
                 let log = self.extension_logs.snapshot();
                 let output = if log.is_empty() {
-                    text("No extension output yet").text_color(p.muted)
+                    text(tr_static!("dialogs-render-modal-no-extension-output-yet"))
+                        .text_color(p.muted)
                 } else {
                     div().whitespace_normal().child(SharedString::from(log))
                 };
@@ -1524,7 +1676,12 @@ impl DotDir {
                     div()
                         .flex()
                         .gap_2()
-                        .child(self.button("cancel-group", "Cancel", Self::dismiss, cx))
+                        .child(self.button(
+                            "cancel-group",
+                            tr_static!("dialogs-render-modal-cancel"),
+                            Self::dismiss,
+                            cx,
+                        ))
                         .child(self.primary_button(
                             "apply-group",
                             f.action(),
@@ -1544,15 +1701,24 @@ impl DotDir {
                         .child(self.compact_action(
                             "reset-find",
                             "discard",
-                            "Reset search options",
+                            tr_static!("dialogs-render-modal-reset-search-options"),
                             Self::reset_find,
                             cx,
                         ))
                         .child(div().flex_1())
-                        .child(self.button("cancel-find", "Cancel", Self::dismiss, cx))
+                        .child(self.button(
+                            "cancel-find",
+                            tr_static!("dialogs-render-modal-cancel"),
+                            Self::dismiss,
+                            cx,
+                        ))
                         .child(self.primary_button(
                             "search",
-                            if self.find.replace { "Preview" } else { "Find" },
+                            if self.find.replace {
+                                tr_static!("dialogs-render-modal-preview")
+                            } else {
+                                tr_static!("dialogs-render-modal-find")
+                            },
                             Self::begin_search,
                             cx,
                         )),
@@ -1564,16 +1730,21 @@ impl DotDir {
                         .flex()
                         .justify_end()
                         .gap_2()
-                        .child(self.button("cancel-extension-package", "Cancel", Self::dismiss, cx))
+                        .child(self.button(
+                            "cancel-extension-package",
+                            tr_static!("dialogs-render-modal-cancel"),
+                            Self::dismiss,
+                            cx,
+                        ))
                         .child(self.button(
                             "install-package-runtime",
-                            "Install with runtime",
+                            tr_static!("dialogs-render-modal-install-with-runtime"),
                             |a, w, cx| a.install_opened_package(true, w, cx),
                             cx,
                         ))
                         .child(self.primary_button(
                             "confirm-extension-package",
-                            "Install",
+                            tr_static!("dialogs-render-modal-install"),
                             |a, w, cx| a.install_opened_package(false, w, cx),
                             cx,
                         )),
@@ -1581,7 +1752,14 @@ impl DotDir {
             }
             Modal::ExternalChange { .. } => {
                 let mut buttons = div().flex().justify_end().gap(px(8.));
-                for (i, label) in ["Yes", "Save as…", "Cancel"].into_iter().enumerate() {
+                for (i, label) in [
+                    tr_static!("dialogs-render-modal-yes"),
+                    tr_static!("dialogs-render-modal-save-as"),
+                    tr_static!("dialogs-render-modal-cancel"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     buttons = buttons.child(
                         self.button(
                             ("external-change", i),
@@ -1615,7 +1793,7 @@ impl DotDir {
                             .gap(px(8.))
                             .child(self.button(
                                 "lock-back",
-                                "Back",
+                                tr_static!("dialogs-render-modal-back"),
                                 |this, window, cx| {
                                     if let Some(Modal::DeleteLocked { confirm, .. }) =
                                         &mut this.modal
@@ -1629,7 +1807,7 @@ impl DotDir {
                             ))
                             .child(self.button(
                                 "lock-force-confirm",
-                                "Force quit and retry",
+                                tr_static!("dialogs-render-modal-force-quit-and-retry"),
                                 move |this, window, cx| {
                                     resolve(Resolution::ForceQuit(index), this, window, cx);
                                 },
@@ -1638,9 +1816,9 @@ impl DotDir {
                     );
                 } else {
                     content = content.child(text(if lockers.is_empty() {
-                        "Close any app using this item, then retry. Windows did not identify a process."
+                        tr_static!("dialogs-render-modal-close-any-app-using-this-item")
                     } else {
-                        "These processes may be using the item. Close the relevant app, then retry."
+                        tr_static!("dialogs-render-modal-these-processes-may-be-using-the")
                     }));
                     for (index, locker) in lockers.iter().enumerate() {
                         let label = format!(
@@ -1661,7 +1839,9 @@ impl DotDir {
                                 .when(locker.can_quit, |row| {
                                     row.child(self.button(
                                         ("lock-force", index),
-                                        "Force quit and retry…",
+                                        tr_static!(
+                                            "dialogs-render-modal-force-quit-and-retry-1664"
+                                        ),
                                         move |this, window, cx| {
                                             if let Some(Modal::DeleteLocked { confirm, .. }) =
                                                 &mut this.modal
@@ -1682,7 +1862,7 @@ impl DotDir {
                             .gap(px(8.))
                             .child(self.button(
                                 "lock-retry",
-                                "Retry",
+                                tr_static!("dialogs-render-modal-retry"),
                                 move |this, window, cx| {
                                     resolve(Resolution::Retry, this, window, cx);
                                 },
@@ -1690,7 +1870,7 @@ impl DotDir {
                             ))
                             .child(self.button(
                                 "lock-cancel",
-                                "Cancel",
+                                tr_static!("dialogs-render-modal-cancel"),
                                 |this, window, cx| this.dismiss(window, cx),
                                 cx,
                             )),
@@ -1700,11 +1880,26 @@ impl DotDir {
             Modal::Conflict { .. } => {
                 let mut buttons = div().flex().flex_wrap().gap(px(8.));
                 for (i, (label, resolution)) in [
-                    ("Overwrite", ConflictResolution::Overwrite),
-                    ("Skip", ConflictResolution::Skip),
-                    ("Overwrite All", ConflictResolution::OverwriteAll),
-                    ("Skip All", ConflictResolution::SkipAll),
-                    ("Cancel", ConflictResolution::Cancel),
+                    (
+                        tr_static!("dialogs-render-modal-overwrite"),
+                        ConflictResolution::Overwrite,
+                    ),
+                    (
+                        tr_static!("dialogs-render-modal-skip"),
+                        ConflictResolution::Skip,
+                    ),
+                    (
+                        tr_static!("dialogs-render-modal-overwrite-all"),
+                        ConflictResolution::OverwriteAll,
+                    ),
+                    (
+                        tr_static!("dialogs-render-modal-skip-all"),
+                        ConflictResolution::SkipAll,
+                    ),
+                    (
+                        tr_static!("dialogs-render-modal-cancel"),
+                        ConflictResolution::Cancel,
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -1763,8 +1958,13 @@ impl DotDir {
                 Role::AlertDialog,
                 div().child(error.message.clone()),
                 Some(
-                    self.primary_button("dismiss-error", "OK", Self::dismiss, cx)
-                        .into_any_element(),
+                    self.primary_button(
+                        "dismiss-error",
+                        tr_static!("dialogs-render-overlay-ok"),
+                        Self::dismiss,
+                        cx,
+                    )
+                    .into_any_element(),
                 ),
             )
         } else if let Some(operation) = self.operation.active() {
@@ -1797,22 +1997,31 @@ impl DotDir {
             let button = if cancelled {
                 div()
                     .text_color(p.muted)
-                    .child("Cancelling…")
+                    .child(tr_static!("dialogs-render-overlay-cancelling"))
                     .into_any_element()
             } else {
-                self.button("cancel-operation", "Cancel", Self::dismiss, cx)
-                    .into_any_element()
+                self.button(
+                    "cancel-operation",
+                    tr_static!("dialogs-render-overlay-cancel"),
+                    Self::dismiss,
+                    cx,
+                )
+                .into_any_element()
             };
             (title, Role::Dialog, body, Some(button))
         } else if let Some(path) = &self.saving_file {
             (
-                "Saving File",
+                tr_static!("dialogs-render-overlay-saving-file"),
                 Role::Dialog,
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(bar("save-progress".into(), "Saving File", None))
+                    .child(bar(
+                        "save-progress".into(),
+                        tr_static!("dialogs-render-overlay-saving-file"),
+                        None,
+                    ))
                     .child(div().text_color(p.muted).child(path.clone())),
                 None,
             )

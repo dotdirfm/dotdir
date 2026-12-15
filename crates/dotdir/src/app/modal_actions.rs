@@ -473,7 +473,10 @@ impl DotDir {
                     if let Some(op) = self.operation.active() {
                         op.token.cancel();
                         self.quit_pending = true;
-                        self.status = "Cancelling the operation before closing…".into();
+                        self.status = tr_static!(
+                            "modal-actions-accept-modal-cancelling-the-operation-before-closing"
+                        )
+                        .into();
                     } else {
                         self.finish_close_window(window, cx);
                     }
@@ -488,7 +491,7 @@ impl DotDir {
                 title,
                 description,
             });
-            self.report_error("Error", &e, cx);
+            self.report_error(tr_static!("modal-actions-accept-modal-error"), &e, cx);
             self.focus_modal(window, cx);
         } else if !self.shutting_down && self.modal.is_none() {
             self.path_input = None;

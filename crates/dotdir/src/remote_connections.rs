@@ -64,9 +64,9 @@ impl ConnectionForm {
 
     pub fn title(&self) -> &'static str {
         if self.original.is_some() {
-            "Edit Connection"
+            tr_static!("remote-connections-title-edit-connection")
         } else {
-            "New Connection"
+            tr_static!("remote-connections-title-new-connection")
         }
     }
 
@@ -219,7 +219,7 @@ impl DotDir {
             .or_else(|| self.remote_protocols.keys().next().cloned());
         let Some(protocol) = protocol else {
             self.report_error(
-                "Remote Connection",
+                tr_static!("remote-connections-edit-remote-connection-remote-connection"),
                 &anyhow::anyhow!("Install and enable Remote Connections in F11 → .dir"),
                 cx,
             );
@@ -227,7 +227,7 @@ impl DotDir {
         };
         let Some(descriptor) = self.remote_protocols.get(&protocol).cloned() else {
             self.report_error(
-                "Remote Connection",
+                tr_static!("remote-connections-edit-remote-connection-remote-connection"),
                 &anyhow::anyhow!("No installed provider supports {protocol} connections"),
                 cx,
             );
@@ -324,7 +324,7 @@ impl DotDir {
         {
             Ok(profile) => profile,
             Err(error) => {
-                self.report_error("Remote Connection", &error, cx);
+                self.report_error(tr_static!("remote-connections-save-remote-connection-remote-connection"), &error, cx);
                 return;
             }
         };
@@ -374,7 +374,7 @@ impl DotDir {
                         if saved_credential {
                             this.remove_remote_credential(profile, cx);
                         }
-                        this.report_error("Could Not Save Connection", &error, cx);
+                        this.report_error(tr_static!("remote-connections-save-remote-connection-could-not-save-connection"), &error, cx);
                     }
                 }
             });
@@ -403,7 +403,13 @@ impl DotDir {
             },
             cx,
         ) {
-            self.report_error("Could Not Remove Connection", &error, cx);
+            self.report_error(
+                tr_static!(
+                    "remote-connections-remove-remote-connection-could-not-remove-connection"
+                ),
+                &error,
+                cx,
+            );
             return;
         }
         self.open_remote_connections(window, cx);
@@ -420,7 +426,7 @@ impl DotDir {
                     .await;
                 if let Err(error) = result {
                     let _ = this.update(cx, |this, cx| {
-                        this.report_error("Could Not Remove Saved Credential", &error, cx);
+                        this.report_error(tr_static!("remote-connections-remove-remote-credential-could-not-remove-saved-credential"), &error, cx);
                     });
                 }
             })
@@ -439,7 +445,7 @@ impl DotDir {
         let Some(form) = form else {
             let mut view = form_layout();
             if !self.has_remote_provider() {
-                view=view.child("Install and enable Remote Connections in F11 → .dir to connect. Saved profiles stay here.");
+                view=view.child(tr_static!("remote-connections-render-remote-connections-install-and-enable-remote-connections-in"));
             }
             for (index, profile) in self.settings.remote_connections.iter().enumerate() {
                 if !self.remote_protocols.contains_key(&profile.protocol) {
@@ -467,7 +473,7 @@ impl DotDir {
                         )
                         .child(self.button(
                             ("connect-remote", index),
-                            "Connect",
+                            tr_static!("remote-connections-render-remote-connections-connect"),
                             move |this, window, cx| {
                                 this.connect_remote(&connect, window, cx);
                             },
@@ -475,7 +481,7 @@ impl DotDir {
                         ))
                         .child(self.button(
                             ("edit-remote", index),
-                            "Edit…",
+                            tr_static!("remote-connections-render-remote-connections-edit"),
                             move |this, window, cx| {
                                 this.edit_remote_connection(Some(edit.clone()), window, cx);
                             },
@@ -486,7 +492,7 @@ impl DotDir {
             *footer = self.has_remote_provider().then(|| {
                 div().child(self.button(
                     "new-remote",
-                    "New Connection…",
+                    tr_static!("remote-connections-render-remote-connections-new-connection"),
                     |this, window, cx| {
                         this.edit_remote_connection(None, window, cx);
                     },
@@ -498,10 +504,10 @@ impl DotDir {
 
         let p = self.palette;
         for label in [
-            "Connection name",
-            "Remove Connection",
-            "Back",
-            "Save and Connect",
+            tr_static!("remote-connections-render-remote-connections-connection-name"),
+            tr_static!("remote-connections-render-remote-connections-remove-connection"),
+            tr_static!("remote-connections-render-remote-connections-back"),
+            tr_static!("remote-connections-render-remote-connections-save-and-connect"),
         ] {
             self.mnemonics.reserve(label);
         }
@@ -551,7 +557,10 @@ impl DotDir {
         if let Some(old) = &form.original {
             view = view.child(text(location(old).display()).text_color(p.muted));
         } else {
-            view = view.child(field("Connection name", &form.name));
+            view = view.child(field(
+                tr_static!("remote-connections-render-remote-connections-connection-name"),
+                &form.name,
+            ));
         }
         for definition in &form.descriptor.fields {
             if definition.secret {
@@ -567,14 +576,14 @@ impl DotDir {
                 view = view
                     .child(
                         text(
-                            "Not encrypted: anyone on the network can read the password and files.",
+                            tr_static!("remote-connections-render-remote-connections-not-encrypted-anyone-on-the-network"),
                         )
                         .text_color(p.error)
                         .text_size(px(12.)),
                     )
                     .child(self.dialog_checkbox(
                         "allow-cleartext",
-                        "Send the password without encryption",
+                        tr_static!("remote-connections-render-remote-connections-send-the-password-without-encryption"),
                         form.allow_cleartext,
                         |this, checked, _, cx| {
                             if let Some(Modal::RemoteConnections {
@@ -594,7 +603,7 @@ impl DotDir {
             let profile = original.clone();
             buttons = buttons.child(div().mr_auto().child(self.button(
                 "remove-remote",
-                "Remove Connection",
+                tr_static!("remote-connections-render-remote-connections-remove-connection"),
                 move |this, window, cx| {
                     this.remove_remote_connection(profile.clone(), window, cx);
                 },
@@ -602,18 +611,23 @@ impl DotDir {
             )));
         }
         if busy {
-            buttons = buttons.child(text("Saving…").text_color(p.muted));
+            buttons = buttons.child(
+                text(tr_static!(
+                    "remote-connections-render-remote-connections-saving"
+                ))
+                .text_color(p.muted),
+            );
         } else {
             buttons = buttons
                 .child(self.button(
                     "back-remote",
-                    "Back",
+                    tr_static!("remote-connections-render-remote-connections-back"),
                     |this, window, cx| this.open_remote_connections(window, cx),
                     cx,
                 ))
                 .child(self.primary_button(
                     "save-remote",
-                    "Save and Connect",
+                    tr_static!("remote-connections-render-remote-connections-save-and-connect"),
                     |this, window, cx| this.save_remote_connection(window, cx),
                     cx,
                 ));

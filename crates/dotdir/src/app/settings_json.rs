@@ -111,7 +111,11 @@ impl DotDir {
         });
         if let Err(e) = result {
             // Keep the existing buffer intact when the user is midway through a JSON edit.
-            self.report_error("Could Not Locate Setting", &e, cx);
+            self.report_error(
+                tr_static!("settings-json-reveal-json-setting-could-not-locate-setting"),
+                &e,
+                cx,
+            );
         }
     }
 
@@ -125,7 +129,13 @@ impl DotDir {
             match crate::project_settings::checked_path(root) {
                 Ok(path) => path,
                 Err(e) => {
-                    self.report_error("Could Not Open Workspace Settings", &e, cx);
+                    self.report_error(
+                        tr_static!(
+                            "settings-json-open-json-setting-could-not-open-workspace-settings"
+                        ),
+                        &e,
+                        cx,
+                    );
                     return;
                 }
             }
@@ -133,7 +143,11 @@ impl DotDir {
             if !self.settings_path.exists()
                 && let Err(e) = self.workspace.update_settings(|_| {})
             {
-                self.report_error("Could Not Open settings.json", &e, cx);
+                self.report_error(
+                    tr_static!("settings-json-open-json-setting-could-not-open-settings-json"),
+                    &e,
+                    cx,
+                );
                 return;
             }
             self.settings_path

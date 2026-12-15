@@ -107,13 +107,15 @@ pub(crate) struct SymbolSearch {
 impl QuickPickAction {
     pub(crate) fn empty_message(&self) -> &'static str {
         match self {
-            Self::Symbols(search) if search.task.is_some() => "Searching for symbols…",
+            Self::Symbols(search) if search.task.is_some() => {
+                tr_static!("editor-assistance-empty-message-searching-for-symbols")
+            }
             Self::Symbols(search)
                 if search.workspace && search.query.as_deref().unwrap_or("").trim().is_empty() =>
             {
-                "Enter a symbol name to search the workspace"
+                tr_static!("editor-assistance-empty-message-enter-a-symbol-name-to-search")
             }
-            _ => "No matching options",
+            _ => tr_static!("editor-assistance-empty-message-no-matching-options"),
         }
     }
 
@@ -232,13 +234,20 @@ impl DotDir {
                     Ok(hint) => {
                         this.signature.hint = hint;
                         if manual && this.signature.hint.is_none() {
-                            this.status = "No signature help at the cursor".into();
+                            this.status = tr_static!(
+                                "editor-assistance-update-signature-no-signature-help-at-the-cursor"
+                            )
+                            .into();
                         }
                     }
                     Err(err) => {
                         this.signature.hint = None;
                         if manual {
-                            this.report_error("Signature Help", &err, cx);
+                            this.report_error(
+                                tr_static!("editor-assistance-update-signature-signature-help"),
+                                &err,
+                                cx,
+                            );
                         }
                     }
                 }
@@ -317,13 +326,15 @@ impl DotDir {
                 request: extension_adapter::QuickPick {
                     title: Some(
                         if workspace {
-                            "Go to Symbol in Workspace"
+                            tr_static!("editor-assistance-open-symbols-go-to-symbol-in-workspace")
                         } else {
-                            "Go to Symbol in File"
+                            tr_static!("editor-assistance-open-symbols-go-to-symbol-in-file")
                         }
                         .into(),
                     ),
-                    place_holder: Some("Type a symbol name".into()),
+                    place_holder: Some(
+                        tr_static!("editor-assistance-open-symbols-type-a-symbol-name").into(),
+                    ),
                     items: Vec::new(),
                     match_on_description: true,
                     match_on_detail: false,
@@ -407,7 +418,11 @@ impl DotDir {
                             .collect();
                         search.rows = rows;
                     }
-                    Err(err) => this.report_error("Find Symbols", &err, cx),
+                    Err(err) => this.report_error(
+                        tr_static!("editor-assistance-update-symbol-search-find-symbols"),
+                        &err,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -449,14 +464,18 @@ impl DotDir {
                         Ok((path, pos)) => {
                             this.open_definition_preview(this.active, path, Some(pos), window, cx)
                         }
-                        Err(err) => this.report_error("Go to Symbol", &err, cx),
+                        Err(err) => this.report_error(
+                            tr_static!("editor-assistance-jump-to-symbol-go-to-symbol"),
+                            &err,
+                            cx,
+                        ),
                     }
                 });
             })
             .detach();
         } else {
             self.report_error(
-                "Go to Symbol",
+                tr_static!("editor-assistance-jump-to-symbol-go-to-symbol"),
                 &anyhow::anyhow!("Unsupported symbol location: {}", row.uri.as_str()),
                 cx,
             );

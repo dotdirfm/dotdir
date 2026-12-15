@@ -6,7 +6,7 @@ impl DotDir {
             return;
         }
         if !self.has_dialog() && self.workspace.resources().cancel_edit(self.window_id) {
-            self.status = "Cancelling workspace edit…".into();
+            self.status = tr_static!("escape-run-escape-cancelling-workspace-edit").into();
             cx.notify();
             return;
         }

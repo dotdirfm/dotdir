@@ -129,7 +129,8 @@ impl DotDir {
                 .iter()
                 .any(|job| job.extension == extension)
             {
-                self.status = "Command worker busy".into();
+                self.status =
+                    tr_static!("extension-listing-queue-extension-command-worker-busy").into();
                 return;
             }
             worker.invoke(command.clone(), context, event)

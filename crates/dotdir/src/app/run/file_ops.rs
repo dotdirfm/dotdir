@@ -35,7 +35,7 @@ impl DotDir {
             let (kind, title, description) = if from_archive {
                 (
                     PromptKind::DeleteArchive(sources),
-                    "Delete Archive Entries",
+                    tr_static!("file-ops-run-file-operation-delete-archive-entries"),
                     format!(
                         "{description}
 Selected entries will be permanently removed from the archive."
@@ -44,7 +44,7 @@ Selected entries will be permanently removed from the archive."
             } else if from_remote {
                 (
                     PromptKind::DeleteRemote(sources),
-                    "Delete Remote Entries",
+                    tr_static!("file-ops-run-file-operation-delete-remote-entries"),
                     format!(
                         "{description}\nSelected entries and their contents will be deleted from the server."
                     ),
@@ -70,9 +70,9 @@ Selected entries will be permanently removed from the archive."
                 (
                     PromptKind::RemoveLocal { paths, permanent },
                     if permanent {
-                        "Delete Permanently"
+                        tr_static!("file-ops-run-file-operation-delete-permanently")
                     } else {
-                        "Move to Trash"
+                        tr_static!("file-ops-run-file-operation-move-to-trash")
                     },
                     description,
                 )

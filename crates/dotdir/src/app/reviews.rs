@@ -63,7 +63,10 @@ impl DotDir {
                 self.reviews.remove(i);
             }
             (None, Some(thread)) => {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply…"));
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(tr_static!("reviews-review-update-reply"))
+                });
                 self.reviews.push(Review {
                     peer,
                     handle,

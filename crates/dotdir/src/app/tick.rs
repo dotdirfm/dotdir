@@ -41,7 +41,11 @@ impl DotDir {
                         Ok(theme) => {
                             self.status = format!("File icons: {} {}", theme.name, theme.version);
                             if let Err(error) = self.workspace.set_icon_theme(Some(*theme)) {
-                                self.report_error("Could Not Set File Icons", &error, cx);
+                                self.report_error(
+                                    tr_static!("tick-process-messages-could-not-set-file-icons"),
+                                    &error,
+                                    cx,
+                                );
                             } else {
                                 self.sync_workspace(cx);
                             }
@@ -57,7 +61,11 @@ impl DotDir {
                         Ok(theme) => {
                             self.status = format!("Color theme: {}", theme.name);
                             if let Err(error) = self.workspace.use_color_theme(*theme, cx) {
-                                self.report_error("Could Not Set Color Theme", &error, cx);
+                                self.report_error(
+                                    tr_static!("tick-process-messages-could-not-set-color-theme"),
+                                    &error,
+                                    cx,
+                                );
                             } else {
                                 self.sync_workspace(cx);
                             }
@@ -105,7 +113,11 @@ impl DotDir {
                         self.project_revisions.remove(&root);
                     }
                     match result {
-                        Err(error) => self.report_error("Could Not Save Setting", &error, cx),
+                        Err(error) => self.report_error(
+                            tr_static!("tick-process-messages-could-not-save-setting"),
+                            &error,
+                            cx,
+                        ),
                         Ok(values) if latest => self.apply_project_settings(&root, &values, cx),
                         Ok(_) => {}
                     }
@@ -123,7 +135,11 @@ impl DotDir {
                             .insert(change.root.clone(), change.revision);
                         match change.values {
                             Ok(values) => self.apply_project_settings(&change.root, &values, cx),
-                            Err(e) => self.report_error("Invalid Workspace Settings", &e, cx),
+                            Err(e) => self.report_error(
+                                tr_static!("tick-process-messages-invalid-workspace-settings"),
+                                &e,
+                                cx,
+                            ),
                         }
                         changed = true;
                     }
@@ -401,7 +417,7 @@ impl DotDir {
             if self.trust_schedule.usage_due(path, Instant::now()) {
                 let active = path.and_then(|p| p.canonicalize().ok());
                 if let Err(e) = self.workspace.record_trust_usage(active.as_slice()) {
-                    self.report_error("Workspace Trust", &e, cx);
+                    self.report_error(tr_static!("tick-tick-workspace-trust"), &e, cx);
                 }
             }
         }
@@ -471,7 +487,11 @@ impl DotDir {
         if exited {
             changed = true;
             if let Err(e) = self.save_shells(cx) {
-                self.report_error("Could not update saved terminals", &e, cx);
+                self.report_error(
+                    tr_static!("tick-tick-could-not-update-saved-terminals"),
+                    &e,
+                    cx,
+                );
             }
         }
         self.publish_terminals(window, cx);
@@ -688,7 +708,7 @@ impl DotDir {
             match result {
                 Ok(_) if cancelled => self.status = OPERATION_CANCELLED.into(),
                 Ok(target) => {
-                    self.status = "Operation completed".into();
+                    self.status = tr_static!("tick-tick-operation-completed").into();
                     if let Some(target) = target {
                         self.follow_operation(operation.kind, target, window, cx);
                     }

@@ -48,8 +48,8 @@ impl DotDir {
                 });
                 self.prompt(
                     PromptKind::SaveAs(id),
-                    "Save as",
-                    "Destination filename".into(),
+                    tr_static!("saving-resolve-external-change-save-as"),
+                    tr_static!("saving-resolve-external-change-destination-filename").into(),
                     suggested.display().to_string(),
                     window,
                     cx,

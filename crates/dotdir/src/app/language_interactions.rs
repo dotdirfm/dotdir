@@ -131,7 +131,9 @@ impl DotDir {
             })
             .collect();
         if tasks.is_empty() {
-            self.status = "No selection range provider".into();
+            self.status =
+                tr_static!("language-interactions-resize-selection-no-selection-range-provider")
+                    .into();
             cx.notify();
             return;
         }

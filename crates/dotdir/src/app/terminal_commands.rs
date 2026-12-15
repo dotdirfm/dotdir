@@ -5,7 +5,13 @@ impl DotDir {
         if let Some(t) = self.terminals.active_mut() {
             t.clear_screen();
             if let Err(e) = self.save_shells(cx) {
-                self.report_error("Could not clear saved terminal output", &e, cx);
+                self.report_error(
+                    tr_static!(
+                        "terminal-commands-clear-terminal-could-not-clear-saved-terminal-output"
+                    ),
+                    &e,
+                    cx,
+                );
             }
             cx.notify();
         }
@@ -30,7 +36,11 @@ impl DotDir {
         }
         self.sync_command_owner(window, cx);
         if let Err(e) = self.save_shells(cx) {
-            self.report_error("Could not update saved terminals", &e, cx);
+            self.report_error(
+                tr_static!("terminal-commands-remove-terminal-could-not-update-saved-terminals"),
+                &e,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -142,28 +152,37 @@ impl DotDir {
         }
         if self.shell_busy() {
             if matches!(self.pane_location(self.active), Location::Provider(_)) {
-                self.error("Shell commands require a local folder", cx);
+                self.error(
+                    tr_static!(
+                        "terminal-commands-execute-shell-shell-commands-require-a-local-folder"
+                    ),
+                    cx,
+                );
                 return;
             }
             let t = &self.terminals[self.terminals.selected()];
             let id = t.id;
             let cwd = self.cwd(self.active);
             let can_wait = t.can_wait();
-            let choices: &[&str] = if can_wait {
-                &["New Session", "Cancel", "Wait"]
-            } else {
-                &["New Session", "Cancel"]
-            };
+            let mut choices = vec![
+                gpui_kit::PromptButton::new(crate::tr!("busy-new")),
+                gpui_kit::PromptButton::cancel(crate::tr!("busy-cancel")),
+            ];
+            if can_wait {
+                choices.push(gpui_kit::PromptButton::new(crate::tr!("busy-wait")));
+            }
             let detail = if can_wait {
-                "Start another session now, or wait to run this command automatically when the current shell is ready."
+                tr_static!("terminal-commands-execute-shell-start-another-session-now-or-wait")
             } else {
-                "This session cannot queue another command. Start another session to run it now."
+                tr_static!(
+                    "terminal-commands-execute-shell-this-session-cannot-queue-another-command"
+                )
             };
             let answer = window.prompt(
                 PromptLevel::Info,
-                "Terminal is busy",
+                tr_static!("terminal-commands-execute-shell-terminal-is-busy"),
                 Some(detail),
-                choices,
+                &choices,
                 cx,
             );
             cx.spawn_in(window, async move |this, cx| {
@@ -250,7 +269,12 @@ impl DotDir {
 
     fn run_shell_line(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.pane_location(self.active), Location::Provider(_)) {
-            self.error("Shell commands require a local folder", cx);
+            self.error(
+                tr_static!(
+                    "terminal-commands-run-shell-line-shell-commands-require-a-local-folder"
+                ),
+                cx,
+            );
             return;
         }
         if !self.ensure_terminal(cx) {

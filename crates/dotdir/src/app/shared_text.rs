@@ -56,8 +56,10 @@ impl Document {
         // Never replace a concurrent user edit or a restored draft.
         self.shared_text = None;
         self.clear_language_server(None, cx);
-        self.reload_error =
-            Some("Concurrent edits in another window. This copy was kept separately.".into());
+        self.reload_error = Some(
+            tr_static!("shared-text-detach-conflict-concurrent-edits-in-another-window-this")
+                .into(),
+        );
     }
 
     pub(super) fn receive_text(&mut self, window: &mut Window, cx: &mut App) -> bool {

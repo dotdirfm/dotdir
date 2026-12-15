@@ -232,11 +232,15 @@ impl DotDir {
     pub(crate) fn render_floating(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let (title, icon, body) = match self.floating.page.as_ref()? {
             TabContent::Settings(page) => (
-                "Settings",
+                tr_static!("floating-render-floating-settings"),
                 "settings-gear",
                 self.render_settings_page(page, cx),
             ),
-            TabContent::Marketplace(_) => ("Extensions", "extensions", self.market_page(cx)),
+            TabContent::Marketplace(_) => (
+                tr_static!("floating-render-floating-extensions"),
+                "extensions",
+                self.market_page(cx),
+            ),
             _ => return None,
         };
         let p = self.palette;
@@ -304,20 +308,28 @@ impl DotDir {
             )
             .child(button(
                 "layout-sidebar-left-dock",
-                "Move to Left Panel",
+                tr_static!("floating-render-floating-move-to-left-panel"),
                 |s, w, cx| s.dock_floating(0, w, cx),
             ))
             .child(button(
                 "layout-sidebar-right-dock",
-                "Move to Right Panel",
+                tr_static!("floating-render-floating-move-to-right-panel"),
                 |s, w, cx| s.dock_floating(1, w, cx),
             ))
             .child(button(
                 if full { "screen-normal" } else { "screen-full" },
-                if full { "Restore" } else { "Maximize" },
+                if full {
+                    tr_static!("floating-render-floating-restore")
+                } else {
+                    tr_static!("floating-render-floating-maximize")
+                },
                 |s, _, cx| s.toggle_floating(cx),
             ))
-            .child(button("close", "Close", Self::close_floating));
+            .child(button(
+                "close",
+                tr_static!("floating-render-floating-close"),
+                Self::close_floating,
+            ));
         let mut frame = div()
             .id("floating-page")
             .role(Role::Dialog)

@@ -144,15 +144,22 @@ impl DotDir {
             };
             if state.status == Status::Stopped {
                 for (title, name) in [
-                    ("Continue", "continue"),
-                    ("Step Over", "next"),
-                    ("Step Into", "stepIn"),
-                    ("Step Out", "stepOut"),
+                    (
+                        tr_static!("debug-sessions-debug-modal-continue"),
+                        "continue",
+                    ),
+                    (tr_static!("debug-sessions-debug-modal-step-over"), "next"),
+                    (tr_static!("debug-sessions-debug-modal-step-into"), "stepIn"),
+                    (tr_static!("debug-sessions-debug-modal-step-out"), "stepOut"),
                 ] {
                     add(title.into(), None, Some(name));
                 }
             }
-            add("Stop Debugging".into(), None, Some("disconnect"));
+            add(
+                tr_static!("debug-sessions-debug-modal-stop-debugging").into(),
+                None,
+                Some("disconnect"),
+            );
             for frame in &state.frames {
                 add(
                     frame.name.clone(),
@@ -163,7 +170,11 @@ impl DotDir {
                     None,
                 );
                 for variable in &frame.variables {
-                    add(format!("  {variable}"), Some("Variables".into()), None);
+                    add(
+                        format!("  {variable}"),
+                        Some(tr_static!("debug-sessions-debug-modal-variables").into()),
+                        None,
+                    );
                 }
                 for value in &frame.values {
                     add(format!("  {} · {}", value.line, value.text), None, None);
@@ -183,12 +194,14 @@ impl DotDir {
         }
         Modal::QuickPick {
             request: extension_adapter::QuickPick {
-                title: Some("Debug Sessions and Call Stack".into()),
+                title: Some(
+                    tr_static!("debug-sessions-debug-modal-debug-sessions-and-call-stack").into(),
+                ),
                 place_holder: Some(
                     if items.is_empty() {
-                        "No active debug sessions"
+                        tr_static!("debug-sessions-debug-modal-no-active-debug-sessions")
                     } else {
-                        "Filter frames, output and actions"
+                        tr_static!("debug-sessions-debug-modal-filter-frames-output-and-actions")
                     }
                     .into(),
                 ),

@@ -22,7 +22,7 @@ impl PreferenceChoice {
     fn label(&self) -> String {
         match self {
             Self::Builtin(t) => format!("{} (Built-in)", t.label),
-            Self::Font(None) => "System Default".into(),
+            Self::Font(None) => tr_static!("appearance-label-system-default").into(),
             Self::Font(Some(name)) if name == crate::hex_view::MONO_FONT => {
                 format!("Monospace ({name})")
             }
@@ -30,7 +30,7 @@ impl PreferenceChoice {
             Self::Keymap(_, label) => label.clone(),
             Self::DisplayLanguage(tag) => display_language::label(tag.as_deref()),
             Self::WheelSensitivity(percent) => format!("{percent}%"),
-            Self::DefaultIcons => "Built-in file icons".into(),
+            Self::DefaultIcons => tr_static!("appearance-label-built-in-file-icons").into(),
             Self::Color(source) => source.label.clone().unwrap_or_else(|| {
                 source
                     .path
@@ -40,22 +40,30 @@ impl PreferenceChoice {
                     .into_owned()
             }),
             Self::Icons { label, .. } => label.clone(),
-            Self::LoadColor => "Load color theme from path…".into(),
-            Self::LoadIcons => "Load file icon theme from path…".into(),
+            Self::LoadColor => tr_static!("appearance-label-load-color-theme-from-path").into(),
+            Self::LoadIcons => tr_static!("appearance-label-load-file-icon-theme-from-path").into(),
         }
     }
 }
 
 impl DotDir {
     pub(crate) fn choose_keymap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let choices = std::iter::once(PreferenceChoice::Keymap(None, "DotDir Default".into()))
-            .chain(
-                self.keymaps
-                    .choices()
-                    .map(|(id, label)| PreferenceChoice::Keymap(Some(id), label)),
-            )
-            .collect();
-        self.show_preference_choices("Keyboard Shortcut Profile", choices, window, cx);
+        let choices = std::iter::once(PreferenceChoice::Keymap(
+            None,
+            tr_static!("appearance-choose-keymap-dotdir-default").into(),
+        ))
+        .chain(
+            self.keymaps
+                .choices()
+                .map(|(id, label)| PreferenceChoice::Keymap(Some(id), label)),
+        )
+        .collect();
+        self.show_preference_choices(
+            tr_static!("appearance-choose-keymap-keyboard-shortcut-profile"),
+            choices,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn choose_wheel_sensitivity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -68,7 +76,12 @@ impl DotDir {
             .into_iter()
             .map(PreferenceChoice::WheelSensitivity)
             .collect();
-        self.show_preference_choices("File Panel Wheel Sensitivity", choices, window, cx);
+        self.show_preference_choices(
+            tr_static!("appearance-choose-wheel-sensitivity-file-panel-wheel-sensitivity"),
+            choices,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn choose_interface_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,7 +104,12 @@ impl DotDir {
                 .into_iter()
                 .map(|name| PreferenceChoice::Font(Some(name))),
         );
-        self.show_preference_choices("Interface Font", choices, window, cx);
+        self.show_preference_choices(
+            tr_static!("appearance-choose-interface-font-interface-font"),
+            choices,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn choose_icon_theme(
@@ -116,7 +134,12 @@ impl DotDir {
                     label,
                 })
                 .collect();
-            self.show_preference_choices("File Icon Theme", choices, window, cx);
+            self.show_preference_choices(
+                tr_static!("appearance-choose-icon-theme-file-icon-theme"),
+                choices,
+                window,
+                cx,
+            );
         }
         Ok(())
     }
@@ -187,9 +210,9 @@ impl DotDir {
         }
         self.show_preference_choices(
             if icons {
-                "File Icon Theme"
+                tr_static!("appearance-pick-appearance-file-icon-theme")
             } else {
-                "Color Theme"
+                tr_static!("appearance-pick-appearance-color-theme")
             },
             choices,
             window,
@@ -353,7 +376,13 @@ impl DotDir {
             PreferenceChoice::Keymap(id, _) => {
                 if let Err(error) = self.update_shared_settings(|settings| settings.keymap = id, cx)
                 {
-                    self.report_error("Change Keyboard Shortcut Profile", &error, cx);
+                    self.report_error(
+                        tr_static!(
+                            "appearance-apply-preference-choice-change-keyboard-shortcut-profile"
+                        ),
+                        &error,
+                        cx,
+                    );
                 }
             }
             PreferenceChoice::Font(name) => {
@@ -366,7 +395,13 @@ impl DotDir {
                     |settings| settings.panel_wheel_sensitivity = percent,
                     cx,
                 ) {
-                    self.report_error("Change File Panel Wheel Sensitivity", &error, cx);
+                    self.report_error(
+                        tr_static!(
+                            "appearance-apply-preference-choice-change-file-panel-wheel-sensitivity"
+                        ),
+                        &error,
+                        cx,
+                    );
                 }
             }
             PreferenceChoice::DefaultIcons => self.clear_icon_theme(cx),
@@ -386,7 +421,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let request = self.workspace.next_icon_request();
-        self.status = "Loading file icon theme…".into();
+        self.status = tr_static!("appearance-load-icon-choice-loading-file-icon-theme").into();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::IconTheme(
@@ -405,8 +440,11 @@ impl DotDir {
             .unwrap_or_default();
         self.prompt(
             PromptKind::IconTheme,
-            "Load file icon theme",
-            "Enter the extension folder containing package.json and its icon assets.".into(),
+            tr_static!("appearance-prompt-icon-theme-load-file-icon-theme"),
+            tr_static!(
+                "appearance-prompt-icon-theme-enter-the-extension-folder-containing-package-json"
+            )
+            .into(),
             value,
             window,
             cx,
@@ -415,11 +453,15 @@ impl DotDir {
     pub fn clear_icon_theme(&mut self, cx: &mut Context<Self>) {
         self.workspace.next_icon_request();
         if let Err(error) = self.workspace.set_icon_theme(None) {
-            self.report_error("Could Not Set File Icons", &error, cx);
+            self.report_error(
+                tr_static!("appearance-clear-icon-theme-could-not-set-file-icons"),
+                &error,
+                cx,
+            );
             return;
         }
         self.sync_workspace(cx);
-        self.status = "Using built-in file icons".into();
+        self.status = tr_static!("appearance-clear-icon-theme-using-built-in-file-icons").into();
         cx.notify();
     }
 
@@ -432,8 +474,8 @@ impl DotDir {
             .unwrap_or_default();
         self.prompt(
             PromptKind::ColorTheme,
-            "Load VS Code Color Theme",
-            "Enter a theme file or an unpacked VS Code extension folder.".into(),
+            tr_static!("appearance-prompt-color-theme-load-vs-code-color-theme"),
+            tr_static!("appearance-prompt-color-theme-enter-a-theme-file-or-an").into(),
             value,
             window,
             cx,
@@ -454,7 +496,7 @@ impl DotDir {
             self.load_color_theme(sources.pop().unwrap(), cx);
         } else {
             self.show_preference_choices(
-                "VS Code Color Themes",
+                tr_static!("appearance-choose-color-theme-vs-code-color-themes"),
                 sources
                     .into_iter()
                     .map(appearance::PreferenceChoice::Color)
@@ -468,7 +510,7 @@ impl DotDir {
 
     pub(super) fn load_color_theme(&mut self, source: ThemeSource, cx: &mut Context<Self>) {
         let request = self.workspace.next_color_request();
-        self.status = "Loading color theme…".into();
+        self.status = tr_static!("appearance-load-color-theme-loading-color-theme").into();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::ColorTheme(
@@ -485,7 +527,11 @@ impl DotDir {
             .workspace
             .use_color_theme(ImportedTheme::builtin(builtin), cx)
         {
-            self.report_error("Could Not Set Color Theme", &error, cx);
+            self.report_error(
+                tr_static!("appearance-use-builtin-theme-could-not-set-color-theme"),
+                &error,
+                cx,
+            );
             return;
         }
         self.sync_workspace(cx);

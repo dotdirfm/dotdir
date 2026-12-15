@@ -185,9 +185,10 @@ impl DotDir {
                 let revision = buffer.revision();
                 let generation = buffer.providers.borrow().inlay_generation;
                 let target = editor.clone();
-                let log = self
-                    .extension_logs
-                    .source(buffer.extension_id(), "Inlay hints");
+                let log = self.extension_logs.source(
+                    buffer.extension_id(),
+                    tr_static!("inlay-hints-update-inlay-hints-inlay-hints"),
+                );
                 let task = cx.spawn(async move |_, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(120))

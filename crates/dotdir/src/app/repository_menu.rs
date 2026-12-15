@@ -17,8 +17,14 @@ impl State {
         Self {
             visible: false,
             menu: None,
-            branch: cx.new(|cx| InputState::new(w, cx).placeholder("New branch name")),
-            message: cx.new(|cx| InputState::new(w, cx).placeholder("Stash message (optional)")),
+            branch: cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(tr_static!("repository-menu-new-new-branch-name"))
+            }),
+            message: cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(tr_static!("repository-menu-new-stash-message-optional"))
+            }),
             progress: None,
             result: String::new(),
             confirm: None,
@@ -60,7 +66,12 @@ impl DotDir {
                         })
                 })
             {
-                self.error("Save or close unsaved editors in this repository before changing the working tree.",cx);
+                self.error(
+                    tr_static!(
+                        "repository-menu-repository-action-save-or-close-unsaved-editors-in"
+                    ),
+                    cx,
+                );
                 return;
             }
         }
@@ -71,11 +82,10 @@ impl DotDir {
         state.visible = true;
         state.confirm = None;
         state.result.clear();
-        state.progress = Some(
-            action
-                .as_ref()
-                .map_or("Reading repository…", Operation::progress),
-        );
+        state.progress = Some(action.as_ref().map_or(
+            tr_static!("repository-menu-repository-action-reading-repository"),
+            Operation::progress,
+        ));
         self.native_git.busy = true;
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -103,7 +113,8 @@ impl DotDir {
                     state.menu = menu.as_ref().ok().cloned();
                     if let Ok(Some(output)) = &result {
                         state.result = if output.is_empty() {
-                            "Git operation completed.".into()
+                            tr_static!("repository-menu-repository-action-git-operation-completed")
+                                .into()
                         } else {
                             output.clone()
                         };
@@ -152,7 +163,7 @@ impl DotDir {
                 .gap_2()
                 .child(self.button(
                     "changes",
-                    "Back to changes",
+                    tr_static!("repository-menu-render-repository-menu-back-to-changes"),
                     move |this, _, cx| {
                         if let Some(page) = this.scm_page(id) {
                             page.repository.visible = false;
@@ -165,7 +176,7 @@ impl DotDir {
                 .child(div().flex_1().min_w_0().truncate().child(label(&page.root)))
                 .child(self.button(
                     "refresh-repository",
-                    "Refresh",
+                    tr_static!("repository-menu-render-repository-menu-refresh"),
                     move |this, w, cx| this.repository_action(id, None, w, cx),
                     cx,
                 )),
@@ -184,7 +195,9 @@ impl DotDir {
         }
         let Some(menu) = &state.menu else {
             return body
-                .child("Repository unavailable. Try Refresh.")
+                .child(tr_static!(
+                    "repository-menu-render-repository-menu-repository-unavailable-try-refresh"
+                ))
                 .into_any_element();
         };
         let row = || div().flex().items_center().gap_2().flex_wrap();
@@ -241,7 +254,7 @@ impl DotDir {
                     row()
                         .child(self.button(
                             "cancel-operation",
-                            "Cancel",
+                            tr_static!("repository-menu-render-repository-menu-cancel"),
                             move |this, _, cx| {
                                 if let Some(page) = this.scm_page(id) {
                                     page.repository.confirm = None;
@@ -253,9 +266,9 @@ impl DotDir {
                         .child(self.button(
                             "confirm-operation",
                             if matches!(op, Operation::Push(_)) {
-                                "Push"
+                                tr_static!("repository-menu-render-repository-menu-push")
                             } else {
-                                "Drop stash"
+                                tr_static!("repository-menu-render-repository-menu-drop-stash")
                             },
                             move |this, w, cx| this.repository_action(id, Some(op.clone()), w, cx),
                             cx,
@@ -273,14 +286,18 @@ impl DotDir {
         }
         if !self.settings.trusts(&page.root) {
             list = list.child(
-                "Repository actions require workspace trust because Git can run hooks and helpers.",
+                tr_static!("repository-menu-render-repository-menu-repository-actions-require-workspace-trust-because"),
             );
         }
         use dotdir_vcs_api::contribution::Feature;
         if page.features.contains(&Feature::Remotes) {
-            list = list.child(heading("Remotes"));
+            list = list.child(heading(tr_static!(
+                "repository-menu-render-repository-menu-remotes"
+            )));
             if menu.remotes.is_empty() {
-                list = list.child("No remotes configured.");
+                list = list.child(tr_static!(
+                    "repository-menu-render-repository-menu-no-remotes-configured"
+                ));
             }
             for (i, r) in menu.remotes.iter().enumerate() {
                 let mut controls = row()
@@ -289,19 +306,28 @@ impl DotDir {
                             .as_ref()
                             .map_or_else(|| r.name.clone(), |b| format!("{}/{b}", r.name)),
                     )
-                    .child(action("fetch", i, "Fetch", Operation::Fetch(r.clone())));
+                    .child(action(
+                        "fetch",
+                        i,
+                        tr_static!("repository-menu-render-repository-menu-fetch"),
+                        Operation::Fetch(r.clone()),
+                    ));
                 if r.branch.is_some() {
                     controls = controls
                         .child(action(
                             "pull",
                             i,
-                            "Pull (fast-forward)",
+                            tr_static!("repository-menu-render-repository-menu-pull-fast-forward"),
                             Operation::Pull(r.clone()),
                         ))
                         .child(action(
                             "push",
                             i,
-                            if r.publish { "Publish…" } else { "Push…" },
+                            if r.publish {
+                                tr_static!("repository-menu-render-repository-menu-publish")
+                            } else {
+                                tr_static!("repository-menu-render-repository-menu-push-304")
+                            },
                             Operation::Push(r.clone()),
                         ));
                 }
@@ -312,8 +338,16 @@ impl DotDir {
             let message = state.message.clone();
             let mut save = row().child(field(&message));
             for (key, title, untracked) in [
-                ("stash", "Stash", false),
-                ("stash-all", "Stash with untracked", true),
+                (
+                    "stash",
+                    tr_static!("repository-menu-render-repository-menu-stash"),
+                    false,
+                ),
+                (
+                    "stash-all",
+                    tr_static!("repository-menu-render-repository-menu-stash-with-untracked"),
+                    true,
+                ),
             ] {
                 let message = message.clone();
                 save = save.child(self.button(
@@ -331,13 +365,29 @@ impl DotDir {
                     cx,
                 ));
             }
-            list = list.child(heading("Stashes")).child(save.my_1());
+            list = list
+                .child(heading(tr_static!(
+                    "repository-menu-render-repository-menu-stashes"
+                )))
+                .child(save.my_1());
             for s in &menu.stashes {
                 let mut controls = row().child(format!("#{}  {}", s.index, s.message));
                 for (key, title, verb) in [
-                    ("apply", "Apply", StashAction::Apply),
-                    ("pop", "Pop", StashAction::Pop),
-                    ("drop", "Drop…", StashAction::Drop),
+                    (
+                        "apply",
+                        tr_static!("repository-menu-render-repository-menu-apply"),
+                        StashAction::Apply,
+                    ),
+                    (
+                        "pop",
+                        tr_static!("repository-menu-render-repository-menu-pop"),
+                        StashAction::Pop,
+                    ),
+                    (
+                        "drop",
+                        tr_static!("repository-menu-render-repository-menu-drop"),
+                        StashAction::Drop,
+                    ),
                 ] {
                     controls = controls.child(action(
                         key,
@@ -352,10 +402,12 @@ impl DotDir {
         if page.features.contains(&Feature::Branches) {
             let branch = state.branch.clone();
             list = list
-                .child(heading("Branches"))
+                .child(heading(tr_static!(
+                    "repository-menu-render-repository-menu-branches"
+                )))
                 .child(row().my_1().child(field(&branch)).child(self.button(
                     "create-branch",
-                    "Create and switch",
+                    tr_static!("repository-menu-render-repository-menu-create-and-switch"),
                     move |this, w, cx| {
                         let name = branch.read(cx).value().trim().to_owned();
                         this.repository_action(id, Some(Operation::Create(name)), w, cx);
@@ -365,24 +417,26 @@ impl DotDir {
             for (i, name) in menu.local.iter().enumerate() {
                 let branch = row().my_1().child(name.clone());
                 list = list.child(if Some(name) == menu.current.as_ref() {
-                    branch.child("✓ Current")
+                    branch.child(tr_static!("repository-menu-render-repository-menu-current"))
                 } else {
                     branch.child(action(
                         "switch",
                         i,
-                        "Switch",
+                        tr_static!("repository-menu-render-repository-menu-switch"),
                         Operation::Switch(name.clone()),
                     ))
                 });
             }
             if !menu.tracking.is_empty() {
-                list = list.child(heading("Remote branches"));
+                list = list.child(heading(tr_static!(
+                    "repository-menu-render-repository-menu-remote-branches"
+                )));
             }
             for (i, name) in menu.tracking.iter().enumerate() {
                 list = list.child(row().my_1().child(name.clone()).child(action(
                     "track",
                     i,
-                    "Track and switch",
+                    tr_static!("repository-menu-render-repository-menu-track-and-switch"),
                     Operation::Track(name.clone()),
                 )));
             }

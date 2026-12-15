@@ -170,8 +170,8 @@ impl DotDir {
                 };
                 self.prompt(
                     PromptKind::Location,
-                    "Go to Folder",
-                    "Enter a folder, archive, or filesystem URI.".into(),
+                    tr_static!("run-run-go-to-folder"),
+                    tr_static!("run-run-enter-a-folder-archive-or-filesystem").into(),
                     path,
                     window,
                     cx,
@@ -179,7 +179,7 @@ impl DotDir {
             }
             "mkdir" => self.prompt(
                 PromptKind::Mkdir(self.pane_location(self.active)),
-                "New Folder",
+                tr_static!("run-run-new-folder"),
                 String::new(),
                 String::new(),
                 window,
@@ -187,7 +187,7 @@ impl DotDir {
             ),
             "new-file" => self.prompt(
                 PromptKind::NewFile(self.pane_location(self.active)),
-                "Open / Create File",
+                tr_static!("run-run-open-create-file"),
                 self.pane_location(self.active).input_path(),
                 String::new(),
                 window,
@@ -203,7 +203,7 @@ impl DotDir {
                 {
                     self.prompt(
                         PromptKind::Rename(e.0),
-                        "Rename",
+                        tr_static!("run-run-rename"),
                         e.1.clone(),
                         e.1,
                         window,
@@ -270,7 +270,7 @@ impl DotDir {
                     return;
                 }
                 self.status = if paths.len() == 1 {
-                    "Path copied".into()
+                    tr_static!("run-run-path-copied").into()
                 } else {
                     format!("{} paths copied", paths.len())
                 };

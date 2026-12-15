@@ -6,8 +6,18 @@
 use dotdir_i18n::tr;
 dotdir_i18n::catalog!("ru", "zh-CN");
 
+// Static labels are used by native menus and controls that borrow their
+// titles. The display locale stays fixed until the application restarts.
+macro_rules! tr_static {
+    ($key:literal) => {{
+        static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        TEXT.get_or_init(|| crate::MESSAGES.format($key, &dotdir_i18n::FluentArgs::new()))
+            .as_str()
+    }};
+}
 mod activation;
 mod app;
+mod translated_actions;
 mod archive {
     pub(crate) use dotdir_storage::archive::*;
 }

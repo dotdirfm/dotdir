@@ -82,9 +82,9 @@ impl Form {
             .title
             .as_deref()
             .unwrap_or(if self.state.kind == "pick" {
-                "Select an option"
+                tr_static!("prompt-ui-heading-select-an-option")
             } else {
-                "Enter a value"
+                tr_static!("prompt-ui-heading-enter-a-value")
             });
         match (self.state.step, self.state.total_steps) {
             (Some(n), Some(total)) => format!("{title} ({n}/{total})"),
@@ -582,7 +582,7 @@ impl DotDir {
     ) -> impl IntoElement + use<> {
         let id = button.id;
         let label = if button.back {
-            "← Back".into()
+            tr_static!("prompt-ui-prompt-button-back").into()
         } else if button.toggled == Some(true) {
             format!("✓ {}", button.label)
         } else {
@@ -741,7 +741,7 @@ impl DotDir {
             .placeholder
             .clone()
             .or(f.state.title.clone())
-            .unwrap_or_else(|| "Value".into());
+            .unwrap_or_else(|| tr_static!("prompt-ui-prompt-content-value").into());
         let input = Input::new(&f.input)
             .disabled(!f.state.enabled)
             .aria_label(label)
@@ -776,7 +776,10 @@ impl DotDir {
         }
         if f.state.kind == "pick" {
             if f.filtered.is_empty() && !f.state.busy {
-                content = content.child(text("No matching options").text_color(self.palette.muted));
+                content = content.child(
+                    text(tr_static!("prompt-ui-prompt-content-no-matching-options"))
+                        .text_color(self.palette.muted),
+                );
             } else if !f.filtered.is_empty() {
                 let count = f.filtered.len();
                 let height = if f.rows().iter().any(|r| r.detail.is_some()) {
@@ -805,13 +808,13 @@ impl DotDir {
                 .gap_2()
                 .child(self.button(
                     "prompt-cancel",
-                    "Cancel",
+                    tr_static!("prompt-ui-prompt-content-cancel"),
                     |this, w, cx| this.close_modal(w, cx),
                     cx,
                 ))
                 .child(self.primary_button(
                     "prompt-ok",
-                    "OK",
+                    tr_static!("prompt-ui-prompt-content-ok"),
                     |this, _, cx| {
                         if let Some(Modal::ExtensionPrompt(f)) = &mut this.modal {
                             f.accept(cx)

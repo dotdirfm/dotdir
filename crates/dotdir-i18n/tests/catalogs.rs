@@ -95,7 +95,7 @@ fn calls(tokens: TokenStream, keys: &Keys, path: &Path) {
             calls(group.stream(), keys, path);
         }
         bang = tr && matches!(&token,TokenTree::Punct(p) if p.as_char()=='!');
-        tr = matches!(&token,TokenTree::Ident(i) if i=="tr");
+        tr = matches!(&token,TokenTree::Ident(i) if i=="tr" || i=="tr_static");
     }
 }
 
@@ -139,7 +139,7 @@ fn catalogs_and_call_sites() {
                 let path = file.path();
                 if path.extension().is_some_and(|x| x == "rs") {
                     let text = fs::read_to_string(path).unwrap();
-                    if text.contains("tr!") {
+                    if text.contains("tr!") || text.contains("tr_static!") {
                         calls(text.parse().unwrap(), &english, path);
                     }
                 }

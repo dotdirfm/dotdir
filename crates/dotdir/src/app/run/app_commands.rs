@@ -50,7 +50,11 @@ impl DotDir {
                 if let Err(error) =
                     self.update_shared_settings(|settings| settings.vim_mode = enabled, cx)
                 {
-                    self.report_error("Change Vim Mode", &error, cx);
+                    self.report_error(
+                        tr_static!("app-commands-run-app-command-change-vim-mode"),
+                        &error,
+                        cx,
+                    );
                 }
             }
             "configure-file-icons" => self.configure_icons(window, cx),
@@ -74,9 +78,9 @@ impl DotDir {
                 }
                 let dismissed = window.prompt(
                     PromptLevel::Info,
-                    "Organization Policies",
+                    tr_static!("app-commands-run-app-command-organization-policies"),
                     Some(&details),
-                    &["OK"],
+                    &[tr_static!("app-commands-run-app-command-ok")],
                     cx,
                 );
                 cx.spawn(async move |_, _| {
@@ -86,9 +90,9 @@ impl DotDir {
             }
             "about" => {
                 let build = if cfg!(debug_assertions) {
-                    "Debug build"
+                    tr_static!("app-commands-run-app-command-debug-build")
                 } else {
-                    "Release build"
+                    tr_static!("app-commands-run-app-command-release-build")
                 };
                 let details = format!(
                     "{build} · {} · {}",
@@ -99,7 +103,7 @@ impl DotDir {
                     PromptLevel::Info,
                     concat!("DotDir ", env!("CARGO_PKG_VERSION")),
                     Some(&details),
-                    &["OK"],
+                    &[tr_static!("app-commands-run-app-command-ok")],
                     cx,
                 );
                 cx.spawn(async move |_, _| {

@@ -74,7 +74,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let Some(root) = self.task_root(&reply, guest).map(Path::to_owned) else {
-            return reply.error("Tasks require a trusted workspace");
+            return reply.error(tr_static!(
+                "task-picker-pick-guest-task-tasks-require-a-trusted-workspace"
+            ));
         };
         let tasks = match parse(tasks) {
             Ok(t) => t,
@@ -100,8 +102,10 @@ impl DotDir {
         self.show_modal(
             Modal::QuickPick {
                 request: extension_adapter::QuickPick {
-                    title: Some("Run Task".into()),
-                    place_holder: Some("Choose a task to run".into()),
+                    title: Some(tr_static!("task-picker-pick-guest-task-run-task").into()),
+                    place_holder: Some(
+                        tr_static!("task-picker-pick-guest-task-choose-a-task-to-run").into(),
+                    ),
                     items,
                     match_on_description: true,
                     match_on_detail: true,

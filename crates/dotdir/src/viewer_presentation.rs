@@ -49,14 +49,14 @@ impl Presentation {
 
     fn label(self, video: bool) -> &'static str {
         match self {
-            Self::Extension => "Viewer",
-            Self::Archive => "Archive",
-            Self::Auto => "Automatic",
-            Self::Text => "Text",
-            Self::Hex => "Hex",
-            Self::Dump => "Dump",
-            Self::Media if video => "Video",
-            Self::Media => "Image",
+            Self::Extension => tr_static!("viewer-presentation-label-viewer"),
+            Self::Archive => tr_static!("viewer-presentation-label-archive"),
+            Self::Auto => tr_static!("viewer-presentation-label-automatic"),
+            Self::Text => tr_static!("viewer-presentation-label-text"),
+            Self::Hex => tr_static!("viewer-presentation-label-hex"),
+            Self::Dump => tr_static!("viewer-presentation-label-dump"),
+            Self::Media if video => tr_static!("viewer-presentation-label-video"),
+            Self::Media => tr_static!("viewer-presentation-label-image"),
         }
     }
 }

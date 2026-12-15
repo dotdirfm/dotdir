@@ -113,15 +113,21 @@ impl DotDir {
     ) -> Vec<Item> {
         let mut items = vec![
             Item::new(
-                "Same Path as Opposite Panel",
+                tr_static!("panel-menu-location-actions-same-path-as-opposite-panel"),
                 Some(Action::Location(opposite)),
             ),
             Item::new(
-                "Home Folder",
+                tr_static!("panel-menu-location-actions-home-folder"),
                 dirs::home_dir().map(|path| Action::Location(path.into())),
             ),
-            Item::new("Enter Path…", Some(Action::EnterPath)),
-            Item::new("Save Current Folder As…", Some(Action::SaveAlias)),
+            Item::new(
+                tr_static!("panel-menu-location-actions-enter-path"),
+                Some(Action::EnterPath),
+            ),
+            Item::new(
+                tr_static!("panel-menu-location-actions-save-current-folder-as"),
+                Some(Action::SaveAlias),
+            ),
         ];
         let panel_item = |(owner, title): (&str, &str)| {
             Item::new(title.to_owned(), Some(Action::Virtual(owner.to_owned())))
@@ -141,7 +147,8 @@ impl DotDir {
             .enumerate()
         {
             let mut item = Item::new(alias.clone(), Some(Action::Bookmark(path.clone())));
-            item.section = (index == 0).then_some("Bookmarks");
+            item.section =
+                (index == 0).then_some(tr_static!("panel-menu-panel-menu-items-bookmarks"));
             items.push(item);
         }
         for (index, root) in self.mounted_roots.iter().enumerate() {
@@ -150,7 +157,8 @@ impl DotDir {
                 Some(Action::Location(root.path.clone().into())),
             );
             item.drive = root.removable().then(|| root.clone());
-            item.section = (index == 0).then_some("Mounted Drives");
+            item.section =
+                (index == 0).then_some(tr_static!("panel-menu-panel-menu-items-mounted-drives"));
             items.push(item);
         }
         items
@@ -169,9 +177,12 @@ impl DotDir {
         );
         let answer = window.prompt(
             PromptLevel::Warning,
-            "Unmount drive?",
+            tr_static!("panel-menu-confirm-unmount-unmount-drive"),
             Some(&details),
-            &["Cancel", "Unmount"],
+            &[
+                gpui_kit::PromptButton::cancel(tr_static!("panel-menu-confirm-unmount-cancel")),
+                gpui_kit::PromptButton::new(tr_static!("panel-menu-confirm-unmount-unmount")),
+            ],
             cx,
         );
         let worker = cx.background_executor().clone();
@@ -222,7 +233,7 @@ impl DotDir {
                 let path = self.pane_location(pane);
                 self.prompt(
                     crate::app::PromptKind::SaveAlias(path.clone()),
-                    "Save Current Folder As",
+                    tr_static!("panel-menu-select-panel-menu-item-save-current-folder-as"),
                     path.display(),
                     String::new(),
                     window,
@@ -427,8 +438,8 @@ impl DotDir {
                 Role::Menu
             })
             .aria_label(match menu.page {
-                Page::Locations => "Go To",
-                Page::Jump { .. } => "Jump To",
+                Page::Locations => tr_static!("panel-menu-render-panel-menu-go-to"),
+                Page::Jump { .. } => tr_static!("panel-menu-render-panel-menu-jump-to"),
             })
             .occlude()
             .bg(p.dropdown_bg)
@@ -450,10 +461,16 @@ impl DotDir {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(self.input_label("Jump to", &self.jump_input, cx))
+                            .child(self.input_label(
+                                tr_static!("panel-menu-render-panel-menu-jump-to-453"),
+                                &self.jump_input,
+                                cx,
+                            ))
                             .child(
                                 Input::new(&self.jump_input)
-                                    .aria_label("Jump to")
+                                    .aria_label(tr_static!(
+                                        "panel-menu-render-panel-menu-jump-to-456"
+                                    ))
                                     .h(px(26.)),
                             ),
                     )
@@ -466,7 +483,7 @@ impl DotDir {
                             },
                             cx,
                         )
-                        .aria_label("Previous match"),
+                        .aria_label(tr_static!("panel-menu-render-panel-menu-previous-match")),
                     )
                     .child(
                         self.button(
@@ -475,7 +492,7 @@ impl DotDir {
                             |this, window, cx| this.select_jump_match(JumpStep::Next, window, cx),
                             cx,
                         )
-                        .aria_label("Next match"),
+                        .aria_label(tr_static!("panel-menu-render-panel-menu-next-match")),
                     )
                     .child(
                         self.button(
@@ -495,7 +512,9 @@ impl DotDir {
                             },
                             cx,
                         )
-                        .aria_label("Use regular expression")
+                        .aria_label(tr_static!(
+                            "panel-menu-render-panel-menu-use-regular-expression"
+                        ))
                         .when(regexp, |button| button.bg(p.selected)),
                     ),
             );
@@ -527,7 +546,9 @@ impl DotDir {
                     .role(Role::MenuItem)
                     .aria_label(item.label.clone())
                     .when(!enabled, |row| {
-                        row.aria_description("Unavailable for this tab")
+                        row.aria_description(tr_static!(
+                            "panel-menu-render-panel-menu-unavailable-for-this-tab"
+                        ))
                     })
                     .flex()
                     .items_center()

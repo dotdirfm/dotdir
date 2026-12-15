@@ -101,7 +101,7 @@ impl History {
         }
         rows.sort_by_key(|(item, _, _)| std::cmp::Reverse(item.timestamp));
         if rows.is_empty() {
-            body = body.child("No history entries to show.")
+            body = body.child(tr_static!("timeline-render-no-history-entries-to-show"))
         }
         for (index, (item, page, peer)) in rows.into_iter().enumerate() {
             context.insert("timelineItem".into(), json!(item.context));

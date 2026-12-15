@@ -109,7 +109,7 @@ impl DotDir {
     ) {
         let Some(path) = location.local() else {
             self.error(
-                "Open with System Default requires a local file or folder.",
+                tr_static!("opening-open-system-location-open-with-system-default-requires-a"),
                 cx,
             );
             return;
@@ -133,7 +133,10 @@ impl DotDir {
         let app = metadata.is_dir() && !current_folder && crate::system_open::is_application(path);
         let folder = metadata.is_dir() && !app;
         let risk = if app {
-            Some("This is a macOS application bundle.".into())
+            Some(
+                tr_static!("opening-open-system-location-this-is-a-macos-application-bundle")
+                    .into(),
+            )
         } else if folder {
             None
         } else {
@@ -155,9 +158,9 @@ impl DotDir {
         if warning.is_some() || risk.is_some() {
             // Never let a disguised name or a program open on a single keypress.
             let title = if risk.is_some() {
-                "Run Program?"
+                tr_static!("opening-request-system-open-run-program")
             } else {
-                "Open Suspicious File?"
+                tr_static!("opening-request-system-open-open-suspicious-file")
             };
             let shown = crate::display_name::display_name(&name);
             let mut description = format!("Open “{shown}” with the system?");
@@ -534,7 +537,10 @@ impl DotDir {
                 return;
             }
         }
-        self.error("The requested viewer is no longer available.", cx);
+        self.error(
+            tr_static!("opening-install-presentation-the-requested-viewer-is-no-longer"),
+            cx,
+        );
     }
     pub(super) fn open_file_into(
         &mut self,

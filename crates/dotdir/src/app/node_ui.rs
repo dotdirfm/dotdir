@@ -112,7 +112,7 @@ impl DotDir {
             return;
         }
         self.node_ui.busy = true;
-        self.node_ui.message = "Checking Node.js…".into();
+        self.node_ui.message = tr_static!("node-ui-run-node-job-checking-node-js").into();
         let task = cx.background_executor().spawn(async move { job() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -155,7 +155,9 @@ impl DotDir {
             },
             cx,
         );
-        self.node_ui.message = "Downloading Node.js and verifying the release signature…".into();
+        self.node_ui.message =
+            tr_static!("node-ui-download-node-downloading-node-js-and-verifying-the-release")
+                .into();
     }
     fn pick_node(&mut self, archive: bool, cx: &mut Context<Self>) {
         let ranges = self.node_ui.ranges.clone();
@@ -163,9 +165,9 @@ impl DotDir {
         cx.spawn(async move |this, cx| {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .set_title(if archive {
-                    "Select official Node archive"
+                    tr_static!("node-ui-pick-node-select-official-node-archive")
                 } else {
-                    "Select Node executable"
+                    tr_static!("node-ui-pick-node-select-node-executable")
                 })
                 .pick_file()
                 .await
@@ -203,7 +205,8 @@ impl DotDir {
         let base = self.dialog_input.read(cx).value().to_string();
         let ranges = self.node_ui.ranges.clone();
         self.node_ui.busy = true;
-        self.node_ui.message = "Loading compatible versions…".into();
+        self.node_ui.message =
+            tr_static!("node-ui-list-node-versions-loading-compatible-versions").into();
         self.node_ui.versions.clear();
         let requested = ranges.clone();
         let source = base.clone();
@@ -243,11 +246,13 @@ impl DotDir {
                 && url.fragment().is_none()
         });
         self.node_ui.message = if !valid {
-            "Enter an HTTPS distribution URL without credentials, query or fragment.".into()
+            tr_static!("node-ui-save-mirror-enter-an-https-distribution-url-without").into()
         } else {
             let mirror = (base != node::OFFICIAL).then(|| base.to_string());
             match self.update_shared_settings(|s| s.vscode.node_mirror = mirror, cx) {
-                Ok(()) => "Saved the default distribution source.".into(),
+                Ok(()) => {
+                    tr_static!("node-ui-save-mirror-saved-the-default-distribution-source").into()
+                }
                 Err(e) => format!("{e:#}"),
             }
         };
@@ -255,7 +260,7 @@ impl DotDir {
     }
     fn prefer_node(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.node_ui.message = match self.update_shared_settings(|s| s.vscode.node = path, cx) {
-            Ok(()) => "Updated runtime preference.".into(),
+            Ok(()) => tr_static!("node-ui-prefer-node-updated-runtime-preference").into(),
             Err(e) => format!("{e:#}"),
         };
         cx.notify();
@@ -304,7 +309,10 @@ impl DotDir {
             ranges.join(" and ")
         };
         let (status, missing) = if self.node_ui.scanning {
-            ("Checking installed versions…".into(), false)
+            (
+                tr_static!("node-ui-node-detail-checking-installed-versions").into(),
+                false,
+            )
         } else {
             match node::choose(
                 &self.node_ui.inventory,
@@ -319,7 +327,10 @@ impl DotDir {
                     ),
                     false,
                 ),
-                Ok(None) => ("No compatible runtime installed".into(), true),
+                Ok(None) => (
+                    tr_static!("node-ui-node-detail-no-compatible-runtime-installed").into(),
+                    true,
+                ),
                 Err(e) => (format!("{e:#}"), true),
             }
         };
@@ -342,7 +353,7 @@ impl DotDir {
                 )
                 .child(self.button(
                     "node-details",
-                    "Manage Node.js…",
+                    tr_static!("node-ui-node-detail-manage-node-js"),
                     move |s, w, cx| s.open_node_dialog(title.clone(), ranges.clone(), w, cx),
                     cx,
                 )),
@@ -370,9 +381,9 @@ impl DotDir {
                 row = row.child(self.button(
                     ("node-prefer", index),
                     if preferred {
-                        "Use automatic selection"
+                        tr_static!("node-ui-runtime-row-use-automatic-selection")
                     } else {
-                        "Prefer"
+                        tr_static!("node-ui-runtime-row-prefer")
                     },
                     move |s, _, cx| s.prefer_node(path.clone(), cx),
                     cx,
@@ -383,9 +394,9 @@ impl DotDir {
                 row = row.child(self.button(
                     ("node-remove", index),
                     if self.node_ui.confirm.as_ref() == Some(&r.path) {
-                        "Confirm removal"
+                        tr_static!("node-ui-runtime-row-confirm-removal")
                     } else {
-                        "Remove"
+                        tr_static!("node-ui-runtime-row-remove")
                     },
                     move |s, _, cx| s.remove_node(&r, cx),
                     cx,
@@ -406,7 +417,7 @@ impl DotDir {
                     .text_size(px(12.))
                     .text_color(self.palette.muted)
                     .child(if users.is_empty() {
-                        "No assigned extensions".into()
+                        tr_static!("node-ui-runtime-row-no-assigned-extensions").into()
                     } else {
                         format!("{} assigned  ·  {}", users.len(), users.join(", "))
                     }),
@@ -423,18 +434,34 @@ impl DotDir {
                 state.title,
                 requirements.join(" and ")
             ));
-            match node::choose(&state.inventory,self.settings.vscode.node.as_deref(),&state.ranges){
-                Ok(Some(r))=>body=body.child(format!("Selected Node.js {}",r.version)),
-                Ok(None)=>body=body.child("No compatible runtime is installed. You can skip setup and keep the extension installed."),
-                Err(e)=>body=body.child(div().text_color(self.palette.error).child(format!("{e:#}")))
+            match node::choose(
+                &state.inventory,
+                self.settings.vscode.node.as_deref(),
+                &state.ranges,
+            ) {
+                Ok(Some(r)) => body = body.child(format!("Selected Node.js {}", r.version)),
+                Ok(None) => {
+                    body = body.child(tr_static!(
+                        "node-ui-render-node-dialog-no-compatible-runtime-is-installed-you"
+                    ))
+                }
+                Err(e) => {
+                    body = body.child(div().text_color(self.palette.error).child(format!("{e:#}")))
+                }
             }
         } else {
-            body=body.child("DotDir prefers the newest compatible installed version. A preferred executable takes precedence when it matches.");
+            body = body.child(tr_static!(
+                "node-ui-render-node-dialog-dotdir-prefers-the-newest-compatible-installed"
+            ));
         }
         if state.scanning {
-            body = body.child("Checking installed versions…");
+            body = body.child(tr_static!(
+                "node-ui-render-node-dialog-checking-installed-versions"
+            ));
         } else if state.inventory.is_empty() {
-            body = body.child("No Node.js executables found.")
+            body = body.child(tr_static!(
+                "node-ui-render-node-dialog-no-node-js-executables-found"
+            ))
         }
         for (i, r) in state.inventory.iter().enumerate() {
             body = body.child(self.runtime_row(i, r, cx));
@@ -447,7 +474,7 @@ impl DotDir {
         {
             body = body.child(self.button(
                 "node-clear",
-                "Clear unavailable preferred executable",
+                tr_static!("node-ui-render-node-dialog-clear-unavailable-preferred-executable"),
                 |s, _, cx| s.prefer_node(None, cx),
                 cx,
             ));
@@ -456,9 +483,11 @@ impl DotDir {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Install into DotDir"),
+                    .child(tr_static!("node-ui-render-node-dialog-install-into-dotdir")),
             )
-            .child("Distribution URL (official source or HTTPS mirror)")
+            .child(tr_static!(
+                "node-ui-render-node-dialog-distribution-url-official-source-or-https"
+            ))
             .child(Input::new(&self.dialog_input))
             .child(
                 div()
@@ -466,7 +495,7 @@ impl DotDir {
                     .gap(px(8.))
                     .child(self.button(
                         "node-official",
-                        "Use official source",
+                        tr_static!("node-ui-render-node-dialog-use-official-source"),
                         |s, w, cx| {
                             s.dialog_input
                                 .update(cx, |input, cx| input.set_value(node::OFFICIAL, w, cx));
@@ -478,7 +507,7 @@ impl DotDir {
                     ))
                     .child(self.button(
                         "node-save",
-                        "Save as default",
+                        tr_static!("node-ui-render-node-dialog-save-as-default"),
                         |s, _, cx| s.save_mirror(cx),
                         cx,
                     )),
@@ -489,7 +518,12 @@ impl DotDir {
                 .selected
                 .as_ref()
                 .map(ToString::to_string)
-                .unwrap_or_else(|| "Automatic (latest compatible LTS preferred)".into());
+                .unwrap_or_else(|| {
+                    tr_static!(
+                        "node-ui-render-node-dialog-automatic-latest-compatible-lts-preferred"
+                    )
+                    .into()
+                });
             body = body.child(self.button(
                 "node-version",
                 format!("Version   {version}   ▾"),
@@ -510,7 +544,7 @@ impl DotDir {
                     .overflow_y_scroll()
                     .child(self.button(
                         "node-auto",
-                        "Automatic",
+                        tr_static!("node-ui-render-node-dialog-automatic"),
                         |s, _, cx| {
                             s.node_ui.selected = None;
                             s.node_ui.versions.clear();
@@ -536,19 +570,19 @@ impl DotDir {
             actions = actions
                 .child(self.primary_button(
                     "node-download",
-                    "Download",
+                    tr_static!("node-ui-render-node-dialog-download"),
                     |s, _, cx| s.download_node(cx),
                     cx,
                 ))
                 .child(self.button(
                     "node-archive",
-                    "Offline archive…",
+                    tr_static!("node-ui-render-node-dialog-offline-archive"),
                     |s, _, cx| s.pick_node(true, cx),
                     cx,
                 ))
                 .child(self.button(
                     "node-local",
-                    "Select executable…",
+                    tr_static!("node-ui-render-node-dialog-select-executable"),
                     |s, _, cx| s.pick_node(false, cx),
                     cx,
                 ));
@@ -565,15 +599,22 @@ impl DotDir {
                     Ok(None)
                 )
             {
-                "Skip"
+                tr_static!("node-ui-render-node-dialog-skip")
             } else {
-                "Close"
+                tr_static!("node-ui-render-node-dialog-close")
             },
             |s, w, cx| s.close_modal(w, cx),
             cx,
         ));
         *footer = Some(actions);
-        body.child(div().text_size(px(12.)).text_color(self.palette.muted).child("For offline installation, place SHASUMS256.txt and SHASUMS256.txt.sig beside the official archive."))
-            .child(state.message.clone())
+        body.child(
+            div()
+                .text_size(px(12.))
+                .text_color(self.palette.muted)
+                .child(tr_static!(
+                    "node-ui-render-node-dialog-for-offline-installation-place-shasums256-txt-and"
+                )),
+        )
+        .child(state.message.clone())
     }
 }

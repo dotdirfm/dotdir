@@ -15,15 +15,15 @@ pub(crate) enum LaunchTarget {
 impl LaunchTarget {
     pub(crate) fn button(self) -> &'static str {
         match self {
-            Self::System { .. } => "Open Anyway",
+            Self::System { .. } => tr_static!("file-launch-button-open-anyway"),
             Self::Shell {
                 busy: true,
                 source: true,
                 ..
-            } => "Source in New Terminal",
-            Self::Shell { busy: true, .. } => "Run in New Terminal",
-            Self::Shell { source: true, .. } => "Source",
-            Self::Shell { .. } => "Run",
+            } => tr_static!("file-launch-button-source-in-new-terminal"),
+            Self::Shell { busy: true, .. } => tr_static!("file-launch-button-run-in-new-terminal"),
+            Self::Shell { source: true, .. } => tr_static!("file-launch-button-source"),
+            Self::Shell { .. } => tr_static!("file-launch-button-run"),
         }
     }
 }
@@ -65,18 +65,19 @@ impl DotDir {
         let warning = crate::display_name::name_warning(&name);
         if source || busy || warning.is_some() || self.settings.confirm_run_programs {
             let shown = crate::display_name::display_name(&name);
-            let action = if source { "Source" } else { "Run" };
-            let where_ = if session.is_some() {
-                "the current terminal"
-            } else {
-                "a new terminal"
+            let mut description = match (source, session.is_some()) {
+                (true, true) => crate::tr!("shell-source", name = shown.as_ref()),
+                (true, false) => crate::tr!("shell-source-new", name = shown.as_ref()),
+                (false, true) => crate::tr!("shell-run", name = shown.as_ref()),
+                (false, false) => crate::tr!("shell-run-new", name = shown.as_ref()),
             };
-            let mut description = format!("{action} “{shown}” in {where_}?");
             if busy {
-                description.push_str("\nThe current terminal is busy or has no confirmed shell prompt. Its input will be left untouched.")
+                description.push('\n');
+                description.push_str(tr_static!("shell-busy"));
             }
             if source {
-                description.push_str("\nThis executes the file inside the shell. It can change variables, functions and shell settings, or exit the session.")
+                description.push('\n');
+                description.push_str(tr_static!("shell-warning"));
             }
             if let Some(reason) = warning {
                 description.push_str(&format!("\n{reason}."))
@@ -89,9 +90,9 @@ impl DotDir {
                     can_skip: !source && !busy && warning.is_none(),
                 },
                 if source {
-                    "Source Script?"
+                    tr_static!("file-launch-request-shell-file-source-script")
                 } else {
-                    "Run Program?"
+                    tr_static!("file-launch-request-shell-file-run-program")
                 },
                 description,
                 String::new(),

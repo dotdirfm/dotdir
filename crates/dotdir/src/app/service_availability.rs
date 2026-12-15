@@ -13,11 +13,14 @@ fn state(
     if matches!(service, GuestService::Unknown | GuestService::Browser) {
         return (
             Support::Unsupported,
-            "No compatible host for this declaration.".into(),
+            tr_static!("service-availability-state-no-compatible-host-for-this-declaration").into(),
         );
     }
     if !installed {
-        return (Support::Declared, "This version is not installed.".into());
+        return (
+            Support::Declared,
+            tr_static!("service-availability-state-this-version-is-not-installed").into(),
+        );
     }
     if let Some(reason) = block {
         return (Support::Blocked, reason.into());
@@ -46,11 +49,17 @@ impl DotDir {
             .map(String::as_str);
         if let Some(p) = package {
             if p.verification_failed {
-                block = Some("Package verification failed.")
+                block = Some(tr_static!(
+                    "service-availability-service-availability-package-verification-failed"
+                ))
             } else if p.incompatible {
-                block = Some("Update this extension to use its services.")
+                block = Some(tr_static!(
+                    "service-availability-service-availability-update-this-extension-to-use-its"
+                ))
             } else if p.requires_enablement && !p.projected && !self.settings.vscode.enabled(&id) {
-                block = Some("Enable this extension to use its services.")
+                block = Some(tr_static!(
+                    "service-availability-service-availability-enable-this-extension-to-use-its"
+                ))
             }
         }
         let guest = self.extensions.iter().find(|e| e.manifest.id == id);
@@ -78,7 +87,7 @@ impl DotDir {
                         Adapter => adapter,
                         VsCode => {
                             if !adapter {
-                                return Err("Install and enable VS Code Compatibility.".into());
+                                return Err(tr_static!("service-availability-service-availability-install-and-enable-vs-code-compatibility").into());
                             }
                             let ext = self
                                 .vscode_extensions
@@ -86,7 +95,7 @@ impl DotDir {
                                 .find(|e| e.id == id)
                                 .ok_or("Extension has no active registration.")?;
                             if !ext.available(self.extension_workspace_trusted()) {
-                                return Err("Disabled in Restricted Mode.".into());
+                                return Err(tr_static!("service-availability-service-availability-disabled-in-restricted-mode").into());
                             }
                             true
                         }
@@ -95,7 +104,7 @@ impl DotDir {
                     if available {
                         Ok(())
                     } else {
-                        Err("No active registration for this service.".into())
+                        Err(tr_static!("service-availability-service-availability-no-active-registration-for-this-service").into())
                     }
                 });
                 Feature {
@@ -105,9 +114,9 @@ impl DotDir {
                     setting_id: None,
                     markdown: false,
                     section: if matches!(service, Access(_)) {
-                        "Host permissions"
+                        tr_static!("service-availability-service-availability-host-permissions")
                     } else {
-                        "Runtime"
+                        tr_static!("service-availability-service-availability-runtime")
                     }
                     .into(),
                 }

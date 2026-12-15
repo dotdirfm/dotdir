@@ -305,9 +305,10 @@ impl DotDir {
                     .clone(),
             };
             let target = editor.clone();
-            let log = self
-                .extension_logs
-                .source(buffer.extension_id(), "Semantic highlighting");
+            let log = self.extension_logs.source(
+                buffer.extension_id(),
+                tr_static!("semantic-highlights-update-semantic-highlights-semantic-highlighting"),
+            );
             let task = cx.spawn(async move |_, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))

@@ -48,12 +48,22 @@ impl DotDir {
             return;
         }
         if self.update_mode() == "none" {
-            self.error("Application updates are disabled in Settings.", cx);
+            self.error(
+                tr_static!(
+                    "desktop-update-ui-desktop-action-application-updates-are-disabled-in-settings"
+                ),
+                cx,
+            );
             return;
         }
         if id == "desktop-restart" {
             if !ready() {
-                self.error("No downloaded update. Use Download Update first.", cx);
+                self.error(
+                    tr_static!(
+                        "desktop-update-ui-desktop-action-no-downloaded-update-use-download-update"
+                    ),
+                    cx,
+                );
                 return;
             }
             self.exit_application(false, ExitAction::InstallUpdate, w, cx);
@@ -66,7 +76,12 @@ impl DotDir {
         if s.busy || s.result.is_some() {
             drop(s);
             if manual {
-                self.error("An update check is already running.", cx)
+                self.error(
+                    tr_static!(
+                        "desktop-update-ui-start-desktop-check-an-update-check-is-already-running"
+                    ),
+                    cx,
+                )
             }
             return;
         }
@@ -147,14 +162,17 @@ impl DotDir {
         let (message, action) = match result {
             Err(e) => {
                 if manual {
-                    self.report_error("Could not check for DotDir updates", &e, cx)
+                    self.report_error(tr_static!("desktop-update-ui-poll-desktop-update-could-not-check-for-dotdir-updates"), &e, cx)
                 } else {
                     eprintln!("DotDir update: {e:#}")
                 }
                 return;
             }
             Ok(None) if !manual => return,
-            Ok(None) => ("DotDir is up to date.".to_owned(), None),
+            Ok(None) => (
+                tr_static!("desktop-update-ui-poll-desktop-update-dotdir-is-up-to-date").to_owned(),
+                None,
+            ),
             Ok(Some(u)) => {
                 if !manual && old.as_ref() == Some(&u.version) {
                     return;
@@ -165,12 +183,18 @@ impl DotDir {
                             "DotDir {} is ready. Restart to install the update.",
                             u.version
                         ),
-                        Some(("Restart and Update", "desktop-restart")),
+                        Some((
+                            tr_static!("desktop-update-ui-poll-desktop-update-restart-and-update"),
+                            "desktop-restart",
+                        )),
                     )
                 } else if update::official() {
                     (
                         format!("DotDir {} is available.", u.version),
-                        Some(("Download", "desktop-download")),
+                        Some((
+                            tr_static!("desktop-update-ui-poll-desktop-update-download"),
+                            "desktop-download",
+                        )),
                     )
                 } else {
                     (
@@ -178,7 +202,10 @@ impl DotDir {
                             "DotDir {} is available. Local builds require manual installation.",
                             u.version
                         ),
-                        Some(("Downloads", "website")),
+                        Some((
+                            tr_static!("desktop-update-ui-poll-desktop-update-downloads"),
+                            "website",
+                        )),
                     )
                 }
             }
@@ -190,15 +217,15 @@ impl DotDir {
             actions.push(label.into());
             ids.push(id)
         }
-        actions.push("Release Notes".into());
+        actions.push(tr_static!("desktop-update-ui-poll-desktop-update-release-notes").into());
         ids.push("desktop-notes");
-        actions.push("Later".into());
+        actions.push(tr_static!("desktop-update-ui-poll-desktop-update-later").into());
         let request = MessageRequest {
             id: 0,
             command: None,
             activating: false,
             severity: Severity::Info,
-            extension: "DotDir Updates".into(),
+            extension: tr_static!("desktop-update-ui-poll-desktop-update-dotdir-updates").into(),
             message,
             detail: None,
             actions,

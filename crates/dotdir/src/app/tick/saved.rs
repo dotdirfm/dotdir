@@ -46,7 +46,10 @@ impl DotDir {
                 }
                 Err(error) if error.is::<UnlockCancelled>() => {
                     d.cancel_save();
-                    self.status = "Save cancelled. Your edits are still open.".into();
+                    self.status = tr_static!(
+                        "saved-handle-saved-message-save-cancelled-your-edits-are-still"
+                    )
+                    .into();
                 }
                 Err(error) if error.is::<ExternalChange>() => {
                     d.fail_save();
@@ -64,7 +67,11 @@ impl DotDir {
                 }
                 Err(error) => {
                     d.fail_save();
-                    self.report_error("Could Not Save File", &error, cx)
+                    self.report_error(
+                        tr_static!("saved-handle-saved-message-could-not-save-file"),
+                        &error,
+                        cx,
+                    )
                 }
             }
         }
@@ -80,7 +87,11 @@ impl DotDir {
                 Ok(()) => {
                     self.sync_workspace(cx);
                 }
-                Err(e) => self.report_error("Could Not Reload Settings", &e, cx),
+                Err(e) => self.report_error(
+                    tr_static!("saved-handle-saved-message-could-not-reload-settings"),
+                    &e,
+                    cx,
+                ),
             }
         }
         if retargeted {
@@ -105,7 +116,11 @@ impl DotDir {
         if let Some(path) = self.saving_file.take() {
             match result {
                 Ok(()) => self.status = format!("Saved {path}"),
-                Err(error) => self.report_error("Could Not Save File", &error, cx),
+                Err(error) => self.report_error(
+                    tr_static!("saved-handle-hex-saved-message-could-not-save-file"),
+                    &error,
+                    cx,
+                ),
             }
         }
         self.focus_pane(self.active, window, cx);

@@ -65,9 +65,14 @@ impl Form {
         options.encoding = options.encoding.min(ENCODINGS.len() - 1);
         Self {
             replace: false,
-            replacement: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Leave empty to delete matches")),
-            mask: cx.new(|cx| InputState::new(window, cx).placeholder("*  or  *.rs;src/**/*.toml")),
+            replacement: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(tr_static!("text-search-new-leave-empty-to-delete-matches"))
+            }),
+            mask: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(tr_static!("text-search-new-or-rs-src-toml"))
+            }),
             exclude: cx
                 .new(|cx| InputState::new(window, cx).default_value(options.exclude.clone())),
             options,
@@ -213,7 +218,7 @@ impl DotDir {
         let owner = cx.weak_entity();
         let scope = self
             .dropdown_button("find-scope", cx)
-            .label(current.unwrap_or("Custom path"))
+            .label(current.unwrap_or(tr_static!("text-search-find-form-custom-path")))
             .dropdown_menu(move |mut m, _, _| {
                 for (label, path) in scopes.clone() {
                     let owner = owner.clone();
@@ -312,7 +317,7 @@ impl DotDir {
                     }))
             };
         macro_rules! check {
-            ($field:ident,$label:literal) => {
+            ($field:ident,$label:expr) => {
                 self.dialog_checkbox(
                     stringify!($field),
                     $label,
@@ -329,55 +334,81 @@ impl DotDir {
         // Leave four pixels between the last toggle and the input edge.
         let toggles = || div().flex().items_center().gap(px(2.)).mr(px(-6.));
         let names = col()
-            .child(hint("mask-help", "File masks", MASK_HELP))
+            .child(hint(
+                "mask-help",
+                tr_static!("text-search-find-form-file-masks"),
+                MASK_HELP,
+            ))
             .child(
                 Input::new(&self.find.mask).suffix(
                     toggles()
                         .child(toggle(
                             "case-sensitive",
-                            "Match case in names",
+                            tr_static!("text-search-find-form-match-case-in-names"),
                             o.names_case,
                             |f| f.options.names_case ^= true,
                         ))
                         .child(toggle(
                             "quote",
-                            "Treat file names literally",
+                            tr_static!("text-search-find-form-treat-file-names-literally"),
                             o.literal_names,
                             |f| f.options.literal_names ^= true,
                         )),
                 ),
             )
-            .child(hint("exclude-help", "Exclude paths", EXCLUDE_HELP))
+            .child(hint(
+                "exclude-help",
+                tr_static!("text-search-find-form-exclude-paths"),
+                EXCLUDE_HELP,
+            ))
             .child(Input::new(&self.find.exclude))
-            .child(check!(recursive, "Include subfolders"))
-            .child(check!(archives, "Search in archives"))
-            .child(check!(links, "Follow symbolic links"))
-            .child(check!(hidden, "Skip hidden entries"))
-            .child(check!(ignores, "Respect ignore files"));
+            .child(check!(
+                recursive,
+                tr_static!("text-search-find-form-include-subfolders")
+            ))
+            .child(check!(
+                archives,
+                tr_static!("text-search-find-form-search-in-archives")
+            ))
+            .child(check!(
+                links,
+                tr_static!("text-search-find-form-follow-symbolic-links")
+            ))
+            .child(check!(
+                hidden,
+                tr_static!("text-search-find-form-skip-hidden-entries")
+            ))
+            .child(check!(
+                ignores,
+                tr_static!("text-search-find-form-respect-ignore-files")
+            ));
         let empty = self.search_content.read(cx).value().is_empty();
         let mut actions = toggles();
         if o.mode != 2 {
             actions = actions
                 .child(toggle(
                     "case-sensitive",
-                    "Match case in text",
+                    tr_static!("text-search-find-form-match-case-in-text"),
                     o.text_case,
                     |f| f.options.text_case ^= true,
                 ))
-                .child(toggle("whole-word", "Whole words", o.words, |f| {
-                    f.options.words ^= true
-                }));
+                .child(toggle(
+                    "whole-word",
+                    tr_static!("text-search-find-form-whole-words"),
+                    o.words,
+                    |f| f.options.words ^= true,
+                ));
         }
         actions = actions
             .child(toggle(
                 "regex",
-                r"Regular expression. Use \r?\n for line breaks or (?s) for dot across lines.",
+                tr_static!("text-search-find-form-regular-expression-use-r-n-for-line"),
                 o.mode == 1,
                 |f| f.options.mode = if f.options.mode == 1 { 0 } else { 1 },
             ))
             .child(toggle(
                 "file-binary",
-                "Search for hex bytes, e.g. 00 FF",
+                tr_static!("text-search-find-form-search-for-hex-bytes-e-g-00"),
                 o.mode == 2,
                 |f| {
                     f.options.mode = if f.options.mode == 2 { 0 } else { 2 };
@@ -385,7 +416,11 @@ impl DotDir {
                 },
             ));
         let mut body = col()
-            .child(hint("content-help", "Containing (optional)", CONTENT_HELP))
+            .child(hint(
+                "content-help",
+                tr_static!("text-search-find-form-containing-optional"),
+                CONTENT_HELP,
+            ))
             .child(
                 div()
                     .flex()
@@ -400,7 +435,7 @@ impl DotDir {
                     .when(o.mode != 2, |v| {
                         v.child(toggle(
                             "replace",
-                            "Show replacement field",
+                            tr_static!("text-search-find-form-show-replacement-field"),
                             self.find.replace,
                             |f| f.replace ^= true,
                         ))
@@ -408,23 +443,35 @@ impl DotDir {
             );
         if self.find.replace {
             body = body
-                .child(hint("replacement-help", "Replace with", REPLACEMENT_HELP))
+                .child(hint(
+                    "replacement-help",
+                    tr_static!("text-search-find-form-replace-with"),
+                    REPLACEMENT_HELP,
+                ))
                 .child(
                     Input::new(&self.find.replacement).suffix(toggles().child(toggle(
                         "preserve-case",
-                        "Preserve case",
+                        tr_static!("text-search-find-form-preserve-case"),
                         o.preserve_case,
                         |f| f.options.preserve_case ^= true,
                     ))),
                 );
         }
         if empty {
-            body = body.child(check!(folders, "Include matching folders"))
+            body = body.child(check!(
+                folders,
+                tr_static!("text-search-find-form-include-matching-folders")
+            ))
         } else {
             if o.mode != 2 {
-                body = body.child("Encoding").child(encoding)
+                body = body
+                    .child(tr_static!("text-search-find-form-encoding"))
+                    .child(encoding)
             }
-            body = body.child(check!(first, "First match per file"));
+            body = body.child(check!(
+                first,
+                tr_static!("text-search-find-form-first-match-per-file")
+            ));
         }
         let root = if self.find.selected {
             div().flex_1().child(
@@ -455,13 +502,16 @@ impl DotDir {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child("Start in")
+                    .child(tr_static!("text-search-find-form-start-in"))
                     .child(scope)
                     .child(root),
             )
             .child(fields)
             .when(!self.find.replace, |v| {
-                v.child(check!(count_only, "Count only"))
+                v.child(check!(
+                    count_only,
+                    tr_static!("text-search-find-form-count-only")
+                ))
             })
             .when(!self.find.error.is_empty(), |v| {
                 v.child(div().text_color(p.error).child(self.find.error.clone()))
@@ -590,7 +640,7 @@ impl DotDir {
             done: Cell::new(false),
             total: Default::default(),
             paths: Default::default(),
-            summary: RefCell::new("Searching…".into()),
+            summary: RefCell::new(tr_static!("text-search-search-status-searching").into()),
             errors: Default::default(),
             expanded: Cell::new(false),
         })
@@ -666,7 +716,7 @@ impl DotDir {
             bar = bar.child(self.compact_action(
                 "find-details",
                 "warning",
-                "Skipped…",
+                tr_static!("text-search-search-controls-skipped"),
                 move |this, _, cx| {
                     if let Some(page) = this.reference_page(id)
                         && let Some(s) = &page.text_search
@@ -685,7 +735,11 @@ impl DotDir {
             } else {
                 "search-stop"
             },
-            if s.done.get() { "Refresh" } else { "Stop" },
+            if s.done.get() {
+                tr_static!("text-search-search-controls-refresh")
+            } else {
+                tr_static!("text-search-search-controls-stop")
+            },
             move |this, _, cx| {
                 let Some(page) = this.reference_page(id) else {
                     return;
@@ -802,10 +856,14 @@ impl DotDir {
                         ),
                 );
             if !editable(g, h) {
-                box_ = box_.child("Read-only match")
+                box_ = box_.child(tr_static!(
+                    "text-search-replacement-preview-read-only-match"
+                ))
             }
         } else {
-            box_ = box_.child("Select a match to preview the replacement.")
+            box_ = box_.child(tr_static!(
+                "text-search-replacement-preview-select-a-match-to-preview-the"
+            ))
         }
         if !s.done.get() {
             return Some(box_);
@@ -819,13 +877,13 @@ impl DotDir {
                 ))
                 .child(self.primary_button(
                     "apply-replacements",
-                    "Apply",
+                    tr_static!("text-search-replacement-preview-apply"),
                     move |this, w, cx| this.apply_replacements(id, w, cx),
                     cx,
                 ))
                 .child(self.button(
                     "cancel-replacements",
-                    "Cancel",
+                    tr_static!("text-search-replacement-preview-cancel"),
                     move |this, _, cx| {
                         if let Some(page) = this.reference_page(id) {
                             page.pending.clear();
@@ -856,17 +914,26 @@ impl DotDir {
                 }
             }
             for (key, icon, label, targets) in [
-                ("replace-one", "replace", "Replace this match", one),
+                (
+                    "replace-one",
+                    "replace",
+                    tr_static!("text-search-replacement-preview-replace-this-match"),
+                    one,
+                ),
                 (
                     "replace-file",
                     "file",
-                    "Replace listed matches in this file…",
+                    tr_static!(
+                        "text-search-replacement-preview-replace-listed-matches-in-this-file"
+                    ),
                     file,
                 ),
                 (
                     "replace-all",
                     "replace-all",
-                    "Replace all listed editable matches…",
+                    tr_static!(
+                        "text-search-replacement-preview-replace-all-listed-editable-matches"
+                    ),
                     all,
                 ),
             ] {
@@ -947,11 +1014,20 @@ fn search_scopes(
     opposite: Option<Location>,
     selected: bool,
 ) -> Vec<(&'static str, Option<Location>)> {
-    let mut scopes = vec![("Current folder", Some(root.clone()))];
+    let mut scopes = vec![(
+        tr_static!("text-search-search-scopes-current-folder"),
+        Some(root.clone()),
+    )];
     for (label, path) in [
-        ("Panel root", panel),
-        ("Parent folder", root.parent()),
-        ("Opposite panel", opposite),
+        (tr_static!("text-search-search-scopes-panel-root"), panel),
+        (
+            tr_static!("text-search-search-scopes-parent-folder"),
+            root.parent(),
+        ),
+        (
+            tr_static!("text-search-search-scopes-opposite-panel"),
+            opposite,
+        ),
     ] {
         if let Some(path) = path
             && !matches!(path, Location::Provider(_))
@@ -961,7 +1037,10 @@ fn search_scopes(
         }
     }
     if selected {
-        scopes.push(("Selected folders", None))
+        scopes.push((
+            tr_static!("text-search-search-scopes-selected-folders"),
+            None,
+        ))
     }
 
     scopes
@@ -974,12 +1053,27 @@ fn scopes_offer_distinct_destinations_and_keep_selection() {
     assert_eq!(
         scopes,
         vec![
-            ("Current folder", Some(root.clone())),
-            ("Parent folder", root.parent()),
-            ("Selected folders", None)
+            (
+                tr_static!("text-search-search-scopes-current-folder"),
+                Some(root.clone())
+            ),
+            (
+                tr_static!("text-search-search-scopes-parent-folder"),
+                root.parent()
+            ),
+            (
+                tr_static!("text-search-search-scopes-selected-folders"),
+                None
+            )
         ]
     );
     let other = Location::Local(PathBuf::from("other"));
     let scopes = search_scopes(root, None, Some(other.clone()), false);
-    assert_eq!(scopes.last(), Some(&("Opposite panel", Some(other))));
+    assert_eq!(
+        scopes.last(),
+        Some(&(
+            tr_static!("text-search-search-scopes-opposite-panel"),
+            Some(other)
+        ))
+    );
 }

@@ -24,7 +24,12 @@ impl DotDir {
             .as_ref()
             .err()
             .filter(|error| interactive && active && !error.is::<UnlockCancelled>())
-            .map(|error| ErrorMessage::from_error("Could Not List Folder", error));
+            .map(|error| {
+                ErrorMessage::from_error(
+                    tr_static!("directory-handle-directory-message-could-not-list-folder"),
+                    error,
+                )
+            });
         let reveal = directory.restore_name.is_some() && directory.restore_top.is_none();
         let canonical = canonical_folder.clone();
         directory.is_workspace_root = canonical_folder.as_ref().is_some_and(|path| {

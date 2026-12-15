@@ -131,7 +131,7 @@ impl Render for ProgressView {
                 body.child(
                     Button::new("cancel-extension-task")
                         .small()
-                        .label("Cancel")
+                        .label(tr_static!("extension-progress-render-cancel"))
                         .on_click(cx.listener(|view, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(cancel) = view.cancel.take() {

@@ -15,7 +15,10 @@ impl DotDir {
         if matches("node node.js runtime vscode.node vscode.node_mirror mirror extensions download")
         {
             content = content
-                .child(text("Node.js runtimes").font_weight(FontWeight::SEMIBOLD))
+                .child(
+                    text(tr_static!("settings-native-settings-node-js-runtimes"))
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
                 .child(format!(
                     "Distribution source  {}",
                     self.settings
@@ -26,7 +29,7 @@ impl DotDir {
                 ))
                 .child(self.button(
                     "settings-node",
-                    "Manage runtimes and mirror…",
+                    tr_static!("settings-native-settings-manage-runtimes-and-mirror"),
                     |s, w, cx| s.manage_node(w, cx),
                     cx,
                 ));
@@ -68,7 +71,7 @@ impl DotDir {
             }
             content = content.child(self.button(
                 "load-vscode-color-theme",
-                "Load VS Code Color Theme…",
+                tr_static!("settings-native-settings-load-vs-code-color-theme"),
                 |this, window, cx| this.prompt_color_theme(window, cx),
                 cx,
             ));
@@ -76,7 +79,7 @@ impl DotDir {
         if matches("files show hidden files") {
             content = content.child(self.dialog_checkbox(
                 "hidden",
-                "Show hidden files",
+                tr_static!("settings-native-settings-show-hidden-files"),
                 self.settings.show_hidden,
                 |this, checked, _, cx| {
                     this.settings.show_hidden = checked;
@@ -90,7 +93,7 @@ impl DotDir {
         if matches("security ask before running programs and scripts") {
             content = content.child(self.dialog_checkbox(
                 "confirm-run-programs",
-                "Ask before running programs and scripts",
+                tr_static!("settings-native-settings-ask-before-running-programs-and-scripts"),
                 self.settings.confirm_run_programs,
                 |this, checked, _, cx| {
                     if let Err(error) =
@@ -105,7 +108,9 @@ impl DotDir {
         }
         if matches("files active pane presentation") {
             content = content
-                .child(text("Active pane presentation"))
+                .child(text(tr_static!(
+                    "settings-native-settings-active-pane-presentation"
+                )))
                 .child(self.panel_view_selector(self.active, cx));
         }
         if matches("appearance interface font family typeface monospace") {
@@ -113,10 +118,10 @@ impl DotDir {
                 .settings
                 .ui_font_family
                 .as_deref()
-                .unwrap_or("System Default");
+                .unwrap_or(tr_static!("settings-native-settings-system-default"));
             content = content.child(self.button(
                 "interface-font",
-                format!("Interface Font · {name}…"),
+                crate::tr!("settings-font", name = name.to_string()),
                 |this, window, cx| this.choose_interface_font(window, cx),
                 cx,
             ));
@@ -126,7 +131,13 @@ impl DotDir {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(text(format!("Font size: {} px", self.settings.font_size)).flex_1())
+                    .child(
+                        text(crate::tr!(
+                            "settings-font-size",
+                            size = self.settings.font_size
+                        ))
+                        .flex_1(),
+                    )
                     .child(self.button(
                         "font-minus",
                         "−",
@@ -152,26 +163,33 @@ impl DotDir {
         if matches("archive password cache") {
             let minutes = self.settings.archive_password_cache_minutes;
             let label = if minutes == 0 {
-                "Archive password cache · Off".into()
+                tr_static!("settings-native-settings-archive-password-cache-off").into()
             } else {
-                format!("Archive password cache · {minutes} min")
+                crate::tr!("settings-archive", minutes = minutes)
             };
-            content = content.child(self.button("archive-cache", label, |this, window, cx| {
+            content = content.child(self.button(
+                "archive-cache",
+                label,
+                |this, window, cx| {
                     this.prompt(
                         PromptKind::ArchiveCache,
-                        "Archive Password Cache",
-                        "Enter how many minutes to remember a password, or 0 to ask on the next operation.".into(),
+                        tr_static!("settings-native-settings-archive-password-cache"),
+                        tr_static!("settings-native-settings-enter-how-many-minutes-to-remember")
+                            .into(),
                         this.settings.archive_password_cache_minutes.to_string(),
-                        window, cx,
+                        window,
+                        cx,
                     );
-                }, cx));
+                },
+                cx,
+            ));
         }
         if matches("remote archive cache") {
             let megabytes = self.settings.remote_archive_cache_mb;
             let label = if megabytes == 0 {
-                "Remote archive cache · Off".into()
+                tr_static!("settings-native-settings-remote-archive-cache-off").into()
             } else {
-                format!("Remote archive cache · {megabytes} MB")
+                crate::tr!("settings-remote", size = megabytes)
             };
             content = content.child(self.button(
                 "remote-archive-cache",
@@ -179,8 +197,9 @@ impl DotDir {
                 |this, window, cx| {
                     this.prompt(
                         PromptKind::RemoteArchiveCache,
-                        "Remote Archive Cache",
-                        "Enter the largest remote archive to keep locally in megabytes, or 0 to disable the cache.".into(),
+                        tr_static!("settings-native-settings-remote-archive-cache"),
+                        tr_static!("settings-native-settings-enter-the-largest-remote-archive-to")
+                            .into(),
                         this.settings.remote_archive_cache_mb.to_string(),
                         window,
                         cx,
@@ -193,7 +212,7 @@ impl DotDir {
             let percent = self.settings.panel_wheel_sensitivity();
             content = content.child(self.button(
                 "panel-wheel-sensitivity",
-                format!("File Panel Wheel Sensitivity · {percent}%…"),
+                crate::tr!("settings-wheel", percent = percent),
                 |this, window, cx| this.choose_wheel_sensitivity(window, cx),
                 cx,
             ));
@@ -201,7 +220,7 @@ impl DotDir {
         if matches("keyboard shortcut profile keymap ide") {
             content = content.child(self.button(
                 "keyboard-profile",
-                "Keyboard Shortcut Profile…",
+                tr_static!("settings-native-settings-keyboard-shortcut-profile"),
                 |this, window, cx| this.choose_keymap(window, cx),
                 cx,
             ));
@@ -209,7 +228,7 @@ impl DotDir {
         if matches("keyboard editor vim mode") {
             content = content.child(self.dialog_checkbox(
                 "vim-mode",
-                "Vim mode in text editors",
+                tr_static!("settings-native-settings-vim-mode-in-text-editors"),
                 self.settings.vim_mode,
                 |this, _, window, cx| this.run("toggle-vim-mode", window, cx),
                 cx,
@@ -217,7 +236,7 @@ impl DotDir {
         }
         if matches("keyboard edit keybindings.json") {
             content = content.child(self.button(
-                "keybindings", "Edit keybindings.json",
+                "keybindings", tr_static!("settings-native-settings-edit-keybindings-json"),
                 |this, window, cx| {
                     let path = this.settings_path.with_file_name("keybindings.json");
                     if !path.exists() {
@@ -251,13 +270,13 @@ impl DotDir {
                     .gap(px(8.))
                     .child(self.button(
                         (prefix, 0usize),
-                        "Load icon theme…",
+                        tr_static!("settings-icon-theme-controls-load-icon-theme"),
                         |this, window, cx| this.prompt_icon_theme(window, cx),
                         cx,
                     ))
                     .child(self.button(
                         (prefix, 1usize),
-                        "Use built-in icons",
+                        tr_static!("settings-icon-theme-controls-use-built-in-icons"),
                         |this, _, cx| this.clear_icon_theme(cx),
                         cx,
                     )),

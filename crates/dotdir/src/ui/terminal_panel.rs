@@ -13,7 +13,17 @@ impl DotDir {
             || t.pid()
                 .is_some_and(|pid| crate::process_client::process_parents().contains(&pid))
         {
-            self.prompt(PromptKind::CloseTerminal(t.id),"Close Terminal","This terminal has running or pending work. Closing it may interrupt the command and removes its saved history.".into(),String::new(),window,cx);
+            self.prompt(
+                PromptKind::CloseTerminal(t.id),
+                tr_static!("terminal-panel-close-terminal-tab-close-terminal"),
+                tr_static!(
+                    "terminal-panel-close-terminal-tab-this-terminal-has-running-or-pending"
+                )
+                .into(),
+                String::new(),
+                window,
+                cx,
+            );
             return;
         }
         self.terminal_focus.focus(window, cx);
@@ -690,14 +700,19 @@ impl DotDir {
                 });
                 let clear = view.clone();
                 let view = view.clone();
-                menu.item(PopupMenuItem::new("Copy").disabled(!enabled).on_click(
-                    move |_, _, cx| {
-                        let _ = view.update(cx, |this, cx| this.copy_terminal_selection(cx));
-                    },
-                ))
-                .item(PopupMenuItem::new("Clear").on_click(move |_, _, cx| {
-                    let _ = clear.update(cx, |this, cx| this.clear_terminal(cx));
-                }))
+                menu.item(
+                    PopupMenuItem::new(tr_static!("terminal-panel-render-terminal-copy"))
+                        .disabled(!enabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.copy_terminal_selection(cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr_static!("terminal-panel-render-terminal-clear"))
+                        .on_click(move |_, _, cx| {
+                            let _ = clear.update(cx, |this, cx| this.clear_terminal(cx));
+                        }),
+                )
             })
             .into_any_element()
         };
@@ -713,7 +728,7 @@ impl DotDir {
                     .ghost()
                     .compact()
                     .label("+")
-                    .accessibility_label("New Terminal")
+                    .accessibility_label(tr_static!("terminal-panel-render-terminal-new-terminal"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.pick_terminal(window, cx);
                         cx.notify();

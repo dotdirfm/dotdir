@@ -194,10 +194,14 @@ impl DotDir {
                     (page.title(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
                 TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
-                TabContent::Marketplace(_) => {
-                    ("Extensions".into(), TabIcon::Codicon("extensions".into()))
-                }
-                TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
+                TabContent::Marketplace(_) => (
+                    tr_static!("panels-render-pane-extensions").into(),
+                    TabIcon::Codicon("extensions".into()),
+                ),
+                TabContent::Settings(_) => (
+                    tr_static!("panels-render-pane-settings").into(),
+                    TabIcon::Glyph(IconName::Settings),
+                ),
                 TabContent::Directory(browser) => {
                     let path = &browser.current().path;
                     let archive_root = matches!(path, Location::Archive { member, .. } if member.as_os_str().is_empty());
@@ -254,7 +258,12 @@ impl DotDir {
                     .as_ref()
                     .and_then(Location::file_name)
                     .map(|name| self.file_tab_label(name, IconKind::File))
-                    .unwrap_or_else(|| ("Preview".into(), TabIcon::Glyph(IconName::Eye))),
+                    .unwrap_or_else(|| {
+                        (
+                            tr_static!("panels-render-pane-preview").into(),
+                            TabIcon::Glyph(IconName::Eye),
+                        )
+                    }),
             };
             if let Some(icon) = tab.content.webview().and_then(|panel| panel.icon.as_ref()) {
                 if let Some(name) = &icon.name {
@@ -270,11 +279,11 @@ impl DotDir {
             tabs = tabs.child(
                 strip.header(("tab", id as usize), index, label.clone())
                     .aria_description(if dirty {
-                        "Unsaved changes"
+                        tr_static!("panels-render-pane-unsaved-changes")
                     } else if preview {
-                        "Preview tab; double-click to keep"
+                        tr_static!("panels-render-pane-preview-tab-double-click-to-keep")
                     } else {
-                        "Permanent tab"
+                        tr_static!("panels-render-pane-permanent-tab")
                     })
                     .when(matches!(tab.content, TabContent::Directory(_))||matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.accepts_references()), |header| {
                         header
@@ -404,9 +413,9 @@ impl DotDir {
                     .id(("pane-menu", pane))
                     .role(Role::Button)
                     .aria_label(if pane == 0 {
-                        "Left panel actions"
+                        tr_static!("panels-render-pane-left-panel-actions")
                     } else {
-                        "Right panel actions"
+                        tr_static!("panels-render-pane-right-panel-actions")
                     })
                     .aria_expanded(
                         matches!(&self.modal, Some(Modal::PanelMenu(menu)) if menu.pane == pane),
@@ -423,7 +432,8 @@ impl DotDir {
                             }
                             .into(),
                         };
-                        let mut tip = String::from("Choose location");
+                        let mut tip =
+                            String::from(tr_static!("panels-render-pane-choose-location"));
                         if let Some(b) = w.highest_precedence_binding_for_action(&action) {
                             for k in b.keystrokes() {
                                 tip.push(' ');
@@ -471,9 +481,9 @@ impl DotDir {
                 .text_color(p.muted)
                 .child(error.clone().unwrap_or_else(|| {
                     if path.is_some() {
-                        "Loading preview…".into()
+                        tr_static!("panels-render-pane-loading-preview").into()
                     } else {
-                        "Select a file to preview".into()
+                        tr_static!("panels-render-pane-select-a-file-to-preview").into()
                     }
                 }))
                 .into_any_element(),
@@ -494,17 +504,17 @@ impl DotDir {
                 let code_action_gutter = !readonly && doc.path.local().is_some();
                 let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, cx);
                 let status = if doc.saving() {
-                    "Saving…"
+                    tr_static!("panels-render-pane-saving")
                 } else if doc.readonly {
-                    "Read only"
+                    tr_static!("panels-render-pane-read-only")
                 } else if doc.dirty() {
                     if cfg!(target_os = "macos") {
-                        "Modified · F2 / ⌘S to save"
+                        tr_static!("panels-render-pane-modified-f2-s-to")
                     } else {
-                        "Modified · F2 / Ctrl+S to save"
+                        tr_static!("panels-render-pane-modified-f2-ctrl-s-to")
                     }
                 } else {
-                    "Saved"
+                    tr_static!("panels-render-pane-saved")
                 };
                 let status = if self.settings.vim_mode {
                     format!("{} · {status}", doc.vim_label())
@@ -512,7 +522,7 @@ impl DotDir {
                     status.to_owned()
                 };
                 let status = if let Some(error) = &doc.reload_error {
-                    format!("{status} · Could not reload: {error}")
+                    crate::tr!("tab-reload-error", status = status, error = error.as_str())
                 } else {
                     status
                 };
@@ -656,11 +666,13 @@ impl DotDir {
                                         div()
                                             .id(("restricted-mode", pane))
                                             .role(Role::Button)
-                                            .aria_label("Manage Workspace Trust")
+                                            .aria_label(tr_static!(
+                                                "panels-render-pane-manage-workspace-trust"
+                                            ))
                                             .cursor_pointer()
                                             .text_color(p.accent)
                                             .hover(|s| s.underline())
-                                            .child("Restricted Mode")
+                                            .child(tr_static!("panels-render-pane-restricted-mode"))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_workspace_trust(
                                                     folder.canonicalize().ok(),
@@ -696,7 +708,9 @@ impl DotDir {
                                     div()
                                         .id(("file-language", viewer_tab))
                                         .role(Role::Button)
-                                        .aria_label("Select file language")
+                                        .aria_label(tr_static!(
+                                            "panels-render-pane-select-file-language"
+                                        ))
                                         .cursor_pointer()
                                         .px_1()
                                         .flex_shrink_0()
@@ -735,7 +749,7 @@ impl DotDir {
                     .child(view.panel.restore_message())
                     .child(self.button(
                         ("retry-webview", id),
-                        "Retry",
+                        tr_static!("panels-render-pane-retry"),
                         move |this, _, cx| this.retry_webview(id, cx),
                         cx,
                     ))
@@ -745,24 +759,24 @@ impl DotDir {
             TabContent::Custom(v) => {
                 let mut actions = Vec::new();
                 if v.webview.is_none() {
-                    actions.push(("Show Editor", "show"));
+                    actions.push((tr_static!("panels-render-pane-show-editor"), "show"));
                 }
                 if v.multiple {
-                    actions.push(("New View", "another"))
+                    actions.push((tr_static!("panels-render-pane-new-view"), "another"))
                 }
                 if v.editable {
-                    actions.push(("Save", "save"));
+                    actions.push((tr_static!("panels-render-pane-save"), "save"));
                     if !v.text {
                         actions.extend([
-                            ("Save a Copy…", "saveAs"),
-                            ("Undo", "undo"),
-                            ("Redo", "redo"),
-                            ("Revert", "revert"),
+                            (tr_static!("panels-render-pane-save-a-copy"), "saveAs"),
+                            (tr_static!("panels-render-pane-undo"), "undo"),
+                            (tr_static!("panels-render-pane-redo"), "redo"),
+                            (tr_static!("panels-render-pane-revert"), "revert"),
                         ]);
                     }
                 }
                 if v.backup {
-                    actions.push(("Back Up", "backup"))
+                    actions.push((tr_static!("panels-render-pane-back-up"), "backup"))
                 }
                 let id = v.id;
                 let buttons = actions.into_iter().map(|(label, action)| {
@@ -846,7 +860,7 @@ impl DotDir {
                         ),
                 )
                 .child(
-                    text("Read only")
+                    text(tr_static!("panels-render-pane-read-only"))
                         .px(px(12.))
                         .py(px(4.))
                         .text_size(px(12.))
@@ -1073,25 +1087,33 @@ impl DotDir {
             tab.content,
             TabContent::Settings(_) | TabContent::Marketplace(_)
         ) {
-            menu.item(item("Open as Floating Panel", false, Self::undock))
-                .separator()
+            menu.item(item(
+                tr_static!("panels-tab-context-menu-open-as-floating-panel"),
+                false,
+                Self::undock,
+            ))
+            .separator()
         } else {
             menu
         };
-        menu.item(item("Copy Path", !has_path, |this, pane, id, _, cx| {
-            if let Some(path) = this.panes[pane]
-                .tabs
-                .iter()
-                .find(|tab| tab.id() == id)
-                .and_then(|tab| tab.content.location(&this.documents))
-            {
-                cx.write_to_clipboard(ClipboardItem::new_string(path.display()));
-                this.status = "Path copied".into();
-                cx.notify();
-            }
-        }))
+        menu.item(item(
+            tr_static!("panels-tab-context-menu-copy-path"),
+            !has_path,
+            |this, pane, id, _, cx| {
+                if let Some(path) = this.panes[pane]
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id() == id)
+                    .and_then(|tab| tab.content.location(&this.documents))
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.display()));
+                    this.status = tr_static!("panels-tab-context-menu-path-copied").into();
+                    cx.notify();
+                }
+            },
+        ))
         .item(item(
-            "Open in New Window",
+            tr_static!("panels-tab-context-menu-open-in-new-window"),
             matches!(
                 tab.content,
                 TabContent::Marketplace(_)
@@ -1104,9 +1126,13 @@ impl DotDir {
             },
         ))
         .separator()
-        .item(item("Close", false, Self::request_close_tab))
         .item(item(
-            "Close Other Tabs",
+            tr_static!("panels-tab-context-menu-close"),
+            false,
+            Self::request_close_tab,
+        ))
+        .item(item(
+            tr_static!("panels-tab-context-menu-close-other-tabs"),
             tabs.len() < 2,
             Self::request_close_other_tabs,
         ))

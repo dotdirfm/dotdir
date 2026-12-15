@@ -38,7 +38,7 @@ impl DotDir {
             return;
         }
         state.checking = true;
-        state.status = "Checking registries…".into();
+        state.status = tr_static!("update-ui-check-updates-checking-registries").into();
         let dir = self.extensions_directory();
         let prefs = self.settings.vscode.updates.clone();
         let tx = state.tx.clone();
@@ -83,7 +83,10 @@ impl DotDir {
                 let revision = s.revision + 1;
                 *s = u::State::new(Default::default());
                 s.revision = revision;
-                s.status = "Extension updates disabled by organization policy".into();
+                s.status = tr_static!(
+                    "update-ui-poll-updates-extension-updates-disabled-by-organization-policy"
+                )
+                .into();
                 cx.notify();
             }
             return;
@@ -264,7 +267,7 @@ impl DotDir {
                     .any(|w| w.read(cx).language_servers.has_language_documents()))
         {
             let msg =
-                "Update ready. Waiting for language documents and extension commands to close.";
+                tr_static!("update-ui-poll-updates-update-ready-waiting-for-language-documents");
             if s.status != msg {
                 s.status = msg.into();
                 s.revision += 1;
@@ -408,7 +411,9 @@ impl DotDir {
             .flex()
             .items_center()
             .justify_between()
-            .child("A Node.js download is needed")
+            .child(tr_static!(
+                "update-ui-update-prompt-a-node-js-download-is-needed"
+            ))
             .child(self.button("later-update", "×", answer(None, false), cx));
         let requirement = if range.is_empty() {
             String::new()
@@ -425,27 +430,27 @@ impl DotDir {
             .gap_2()
             .child(self.primary_button(
                 "allow-update",
-                "Download and Update",
+                tr_static!("update-ui-update-prompt-download-and-update"),
                 answer(Some(Decision::Allow), false),
                 cx,
             ))
             .child(self.button(
                 "keep-update",
-                "Keep Current Version",
+                tr_static!("update-ui-update-prompt-keep-current-version"),
                 answer(Some(Decision::Keep), false),
                 cx,
             ))
             .when(self.settings.vscode.enabled(&key.0), |d| {
                 d.child(self.button(
                     "disable-update",
-                    "Disable Extension",
+                    tr_static!("update-ui-update-prompt-disable-extension"),
                     answer(Some(Decision::Keep), true),
                     cx,
                 ))
             });
         let remember = self.dialog_checkbox(
             "remember-runtime",
-            "Remember my choice for this extension",
+            tr_static!("update-ui-update-prompt-remember-my-choice-for-this-extension"),
             s.remember,
             move |a, v, _, cx| {
                 let shared = a.workspace.updates();
@@ -487,17 +492,19 @@ impl DotDir {
             .flex()
             .flex_col()
             .gap_2()
-            .child("Extension updates")
+            .child(tr_static!(
+                "update-ui-update-settings-controls-extension-updates"
+            ))
             .child(self.dialog_checkbox(
                 "check-updates",
-                "Check for extension updates",
+                tr_static!("update-ui-update-settings-controls-check-for-extension-updates"),
                 p.check,
                 |a, v, _, cx| a.change_updates(|p| p.check = v, cx),
                 cx,
             ))
             .child(self.dialog_checkbox(
                 "auto-updates",
-                "Automatically install updates",
+                tr_static!("update-ui-update-settings-controls-automatically-install-updates"),
                 p.automatic,
                 |a, v, _, cx| a.change_updates(|p| p.automatic = v, cx),
                 cx,

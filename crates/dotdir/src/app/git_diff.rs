@@ -31,12 +31,12 @@ impl Page {
             query,
             base: cx.new(|cx| {
                 InputState::new(w, cx)
-                    .placeholder("First parent")
+                    .placeholder(tr_static!("git-diff-new-first-parent"))
                     .default_value(base)
             }),
             target: cx.new(|cx| {
                 InputState::new(w, cx)
-                    .placeholder("Commit, branch or tag")
+                    .placeholder(tr_static!("git-diff-new-commit-branch-or-tag"))
                     .default_value(target)
             }),
             result: None,
@@ -75,7 +75,10 @@ impl Page {
                 Ok(value) => value,
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Err(_) => (
-                    Some(Err("Git comparison worker stopped".into())),
+                    Some(Err(tr_static!(
+                        "git-diff-poll-git-comparison-worker-stopped"
+                    )
+                    .into())),
                     Duration::ZERO,
                 ),
             };
@@ -238,13 +241,13 @@ impl DotDir {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child("From")
+                    .child(tr_static!("git-diff-render-git-diff-from"))
                     .child(field(&d.base))
-                    .child("To")
+                    .child(tr_static!("git-diff-render-git-diff-to"))
                     .child(field(&d.target))
                     .child(self.button(
                         "compare",
-                        "Compare",
+                        tr_static!("git-diff-render-git-diff-compare"),
                         move |this, _, cx| {
                             if let Some(d) = this.diff_page(id) {
                                 let base = d.base.read(cx).value().trim().to_owned();
@@ -259,7 +262,7 @@ impl DotDir {
         }
         let mut bar = div().flex().gap_2().items_center().child(self.button(
             "reload-diff",
-            "Refresh",
+            tr_static!("git-diff-render-git-diff-refresh"),
             move |this, _, cx| {
                 if let Some(d) = this.diff_page(id) {
                     d.refresh();
@@ -271,7 +274,7 @@ impl DotDir {
         if !d.history.is_empty() {
             bar = bar.child(self.button(
                 "back-revision",
-                "Back",
+                tr_static!("git-diff-render-git-diff-back"),
                 move |this, w, cx| {
                     if let Some(d) = this.diff_page(id)
                         && let Some((base, target)) = d.history.pop()
@@ -287,14 +290,18 @@ impl DotDir {
             ));
         }
         let report = match &d.result {
-            None => return body.child("Loading comparison…").into_any_element(),
+            None => {
+                return body
+                    .child(tr_static!("git-diff-render-git-diff-loading-comparison"))
+                    .into_any_element();
+            }
             Some(Err(e)) => return body.child(bar).child(e.clone()).into_any_element(),
             Some(Ok(r)) => r.clone(),
         };
         if let Some(parent) = report.parent.clone() {
             bar = bar.child(self.button(
                 "parent",
-                "Parent commit",
+                tr_static!("git-diff-render-git-diff-parent-commit"),
                 move |this, w, cx| {
                     if let Some(d) = this.diff_page(id) {
                         d.base.update(cx, |s, cx| s.set_value("", w, cx));
@@ -310,8 +317,16 @@ impl DotDir {
         let count = report.stops.len();
         if count > 1 {
             for (key, title, forward) in [
-                ("prev-change", "Previous", false),
-                ("next-change", "Next", true),
+                (
+                    "prev-change",
+                    tr_static!("git-diff-render-git-diff-previous"),
+                    false,
+                ),
+                (
+                    "next-change",
+                    tr_static!("git-diff-render-git-diff-next"),
+                    true,
+                ),
             ] {
                 bar = bar.child(self.button(
                     key,
@@ -340,7 +355,9 @@ impl DotDir {
             .child(bar)
             .child(div().text_color(p.muted).child(report.title.clone()));
         if report.lines.is_empty() {
-            return body.child("No differences.").into_any_element();
+            return body
+                .child(tr_static!("git-diff-render-git-diff-no-differences"))
+                .into_any_element();
         }
         let selected = report.stops.get(d.stop).copied();
         let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();

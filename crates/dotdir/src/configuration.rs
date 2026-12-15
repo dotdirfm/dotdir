@@ -125,63 +125,63 @@ impl Catalog {
         let mut catalog = Self::default();
         catalog.declare("files","Files",&json!({"properties":{
             "files.hotExit":{
-                "title":"Hot Exit","scope":"application","type":"string",
+                "title":tr_static!("configuration-builtin-hot-exit"),"scope":"application","type":"string",
                 "enum":["off","onExit","onExitAndWindowClose"],"default":"onExit",
                 "enumDescriptions":["Prompt before discarding edits. Do not keep recovery drafts.","Restore drafts after quitting, updating or closing the last window.","Also restore drafts from individually closed windows at the next launch."],
-                "description":"Keep unsaved local text and untitled tabs in the profile database. Drafts contain the full text and are not encrypted by DotDir."
+                "description":tr_static!("configuration-builtin-keep-unsaved-local-text-and-untitled")
             },
-            "files.associations":{"type":"object","scope":"resource","default":{},"additionalProperties":{"type":"string"},"description":"Map filename or path patterns to language IDs. For example, map *.configdata to json."},
-            "files.encoding":{"type":"string","default":"utf8","scope":"language-overridable","description":"Default text encoding for local files. A byte order mark takes precedence."}}}));
+            "files.associations":{"title":tr_static!("setting-file-associations"),"type":"object","scope":"resource","default":{},"additionalProperties":{"type":"string"},"description":tr_static!("configuration-builtin-map-filename-or-path-patterns-to")},
+            "files.encoding":{"title":tr_static!("setting-encoding"),"type":"string","default":"utf8","scope":"language-overridable","description":tr_static!("configuration-builtin-default-text-encoding-for-local-files")}}}));
         catalog.declare("extensions","Extensions",&json!({"properties":{
-            "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}
+            "extensions.allowed":{"title":tr_static!("configuration-builtin-allowed-extensions"),"scope":"application","type":"object","default":{"*":true},"description":tr_static!("configuration-builtin-allow-extensions-by-id-publisher-or")}
         }}));
         catalog.declare("dotdir.terminal","Terminal",&json!({"properties":{
-          "terminal.integrated.cursorStyle":{"title":"Cursor Style","type":"string","scope":"application","default":"block","enum":["block","line","underline"],"enumItemLabels":["Block","Line","Underline"],"description":"Choose the cursor shape for the command line and terminal."},
-          "terminal.integrated.cursorBlinking":{"title":"Cursor Blinking","type":"boolean","scope":"application","default":false,"description":"Blink the cursor in the command line and terminal."},
-          "dotdir.restoreTerminals":{"title":"Restore Terminals","type":"boolean","scope":"application","default":true,"description":"Reopen shell tabs after a normal exit. Scrollback, command history and drafts are saved locally and may contain sensitive text. Running processes cannot be resumed."},
-          "dotdir.integratedPrompt":{"title":"Integrated Shell Prompt","type":"boolean","scope":"application","default":true,"description":"Use the command line as the prompt in new supported interactive shells."},
-          "dotdir.shellIntegration":{"title":"Shell Integration","type":"boolean","scope":"application","default":true,"description":"Load shell integration hooks in new terminals."},
-          "dotdir.shellPrompts":{"title":"Shell Prompt Templates","type":"object","scope":"application","default":{},
+          "terminal.integrated.cursorStyle":{"title":tr_static!("configuration-builtin-cursor-style"),"type":"string","scope":"application","default":"block","enum":["block","line","underline"],"enumItemLabels":["Block","Line","Underline"],"description":tr_static!("configuration-builtin-choose-the-cursor-shape-for-the")},
+          "terminal.integrated.cursorBlinking":{"title":tr_static!("configuration-builtin-cursor-blinking"),"type":"boolean","scope":"application","default":false,"description":tr_static!("configuration-builtin-blink-the-cursor-in-the-command")},
+          "dotdir.restoreTerminals":{"title":tr_static!("configuration-builtin-restore-terminals"),"type":"boolean","scope":"application","default":true,"description":tr_static!("configuration-builtin-reopen-shell-tabs-after-a-normal")},
+          "dotdir.integratedPrompt":{"title":tr_static!("configuration-builtin-integrated-shell-prompt"),"type":"boolean","scope":"application","default":true,"description":tr_static!("configuration-builtin-use-the-command-line-as-the")},
+          "dotdir.shellIntegration":{"title":tr_static!("configuration-builtin-shell-integration"),"type":"boolean","scope":"application","default":true,"description":tr_static!("configuration-builtin-load-shell-integration-hooks-in-new")},
+          "dotdir.shellPrompts":{"title":tr_static!("configuration-builtin-shell-prompt-templates"),"type":"object","scope":"application","default":{},
             "markdownDescription":"Customize the command line and terminal transcript. Leave blank for the shell extension default. `*` applies to all shells unless overridden. Try `{time:%H:%M}`, `{date}`, `{vcs}`, `{if:error}exit {exit}{end}` or `{duration}`. Use `{user}`, `{host}`, `{shell}`, `{path}`, `{shortPath}` (home as ~), or `{folder}`. Set colors with `{fg:cyan}`, `{bg:#234567}` and `{reset}`. A space follows automatically. Example: `{fg:green}{user}@{host}{reset} {fg:cyan}{folder}>`",
             "properties":{"*":{"type":"string"},"bash":{"type":"string"},"zsh":{"type":"string"},"fish":{"type":"string"},"powershell":{"type":"string"}},
             "additionalProperties":{"type":"string"}},
-          "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Use Terminal: Select Default Shell in F1 to choose an installed shell, or leave empty for the system default."},
+          "dotdir.shell":{"title":tr_static!("configuration-builtin-default-shell"),"type":"string","scope":"application","default":"","description":tr_static!("configuration-builtin-executable-for-new-terminals-use-terminal")},
         }}));
         catalog.declare("dotdir.environment","Environment",&json!({"properties":{
-          "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}
+          "dotdir.extensionLogLevel":{"title":tr_static!("configuration-builtin-extension-log-level"),"scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}
         }}));
         catalog.declare("dotdir.updates","Application Updates",&json!({"properties":{
- "update.mode":{"title":"Update Mode","scope":"application","type":"string","enum":["default","start","manual","none"],"default":"default","description":"Official releases download stable updates periodically, at startup only, manually, or never. Restart to install."},
- "dotdir.updateIntervalHours":{"title":"Check Interval (hours)","scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
- "dotdir.updateNotifications":{"title":"Show Update Notifications","scope":"application","type":"boolean","default":true}
+ "update.mode":{"title":tr_static!("configuration-builtin-update-mode"),"scope":"application","type":"string","enum":["default","start","manual","none"],"default":"default","description":tr_static!("configuration-builtin-official-releases-download-stable-updates-periodic")},
+ "dotdir.updateIntervalHours":{"title":tr_static!("configuration-builtin-check-interval-hours"),"scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
+ "dotdir.updateNotifications":{"title":tr_static!("configuration-builtin-show-update-notifications"),"scope":"application","type":"boolean","default":true}
  }}));
         catalog.declare("scm", "Source Control", &json!({"properties":{
-            "scm.diffDecorations":{"title":"Change Indicators","type":"string","scope":"resource","default":"all",
+            "scm.diffDecorations":{"title":tr_static!("configuration-builtin-change-indicators"),"type":"string","scope":"resource","default":"all",
                 "enum":["all","gutter","overview","none"],
                 "enumItemLabels":["Gutter and scrollbar","Gutter only","Scrollbar only","Off"],
-                "description":"Show source control changes in the left gutter, on the right scrollbar, or both in the text editor and viewer."}
+                "description":tr_static!("configuration-builtin-show-source-control-changes-in-the")}
         }}));
         catalog.declare("editor", "Text Editor", &json!({"properties":{
-            SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
-            "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
-            "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or a native language provider ID. Leave unset to use the first available formatter."},
-            "workbench.editorAssociations":{"type":"object","default":{},"additionalProperties":{"type":"string"},"description":"Map file patterns to custom editor view types. Use default for the built-in editor."},
-            "editor.tabSize":{"type":"integer","minimum":1,"maximum":32,"scope":"language-overridable","default":2,"description":"Number of spaces displayed for a tab."},
-            "editor.insertSpaces":{"type":"boolean","scope":"language-overridable","default":true,"description":"Insert spaces when indenting."},
-            "editor.lineNumbers":{"type":"string","enum":["off","on"],"scope":"language-overridable","default":"off","description":"Show line numbers in the editor."},
-            "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
-            "dotdir.files.numericSort":{"type":"boolean","default":true,"description":"Compare numbers in file names by value (file2 before file11)."},
-            "dotdir.files.sortGroups":{"type":"array","default":[],"description":"Ordered file groups and selection presets. First matching top or bottom group wins. Use preset for selection only. Example: [{\"name\":\"Sources\",\"masks\":\"*.rs;*.ts\",\"position\":\"top\"}]","items":(crate::sorting::schema())},
-            "editor.codeLens":{"type":"boolean","default":true,"description":"Show CodeLens actions beside lines of code."},
-            "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
-            "js/ts.inlayHints.variableTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred variable types."},
-            "js/ts.inlayHints.parameterTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred parameter types."},
-            "js/ts.inlayHints.functionLikeReturnTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred return types."},
-            "js/ts.inlayHints.propertyDeclarationTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred property types."},
-            "js/ts.inlayHints.enumMemberValues.enabled":{"type":"boolean","default":false,"description":"Show inferred enum member values."},
-            "js/ts.inlayHints.variableTypes.suppressWhenTypeMatchesName":{"type":"boolean","default":true,"description":"Hide redundant variable type hints."},
-            "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName":{"type":"boolean","default":true,"description":"Hide redundant parameter names."},
-            "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}
+            SEMANTIC:{"title":tr_static!("setting-semantic-token-colors"),"type":"object","default":{},"description":tr_static!("configuration-builtin-customize-semantic-highlighting-colors-and-styles")},
+            "editor.semanticHighlighting.enabled":{"title":tr_static!("setting-semantic-highlighting"),"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":tr_static!("configuration-builtin-enable-semantic-highlighting-or-follow-the")},
+            "editor.defaultFormatter":{"title":tr_static!("setting-default-formatter"),"type":["string","null"],"default":null,"scope":"language-overridable","description":tr_static!("configuration-builtin-extension-id-to-use-for-formatting")},
+            "workbench.editorAssociations":{"title":tr_static!("setting-editor-associations"),"type":"object","default":{},"additionalProperties":{"type":"string"},"description":tr_static!("configuration-builtin-map-file-patterns-to-custom-editor")},
+            "editor.tabSize":{"title":tr_static!("setting-tab-size"),"type":"integer","minimum":1,"maximum":32,"scope":"language-overridable","default":2,"description":tr_static!("configuration-builtin-number-of-spaces-displayed-for-a")},
+            "editor.insertSpaces":{"title":tr_static!("setting-insert-spaces"),"type":"boolean","scope":"language-overridable","default":true,"description":tr_static!("configuration-builtin-insert-spaces-when-indenting")},
+            "editor.lineNumbers":{"title":tr_static!("setting-line-numbers"),"type":"string","enum":["off","on"],"scope":"language-overridable","default":"off","description":tr_static!("configuration-builtin-show-line-numbers-in-the-editor")},
+            "editor.formatOnSave":{"title":tr_static!("setting-format-on-save"),"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":tr_static!("configuration-builtin-format-the-document-using-its-active")},
+            "dotdir.files.numericSort":{"title":tr_static!("setting-numeric-sort"),"type":"boolean","default":true,"description":tr_static!("configuration-builtin-compare-numbers-in-file-names-by")},
+            "dotdir.files.sortGroups":{"title":tr_static!("setting-sort-groups"),"type":"array","default":[],"description":"Ordered file groups and selection presets. First matching top or bottom group wins. Use preset for selection only. Example: [{\"name\":\"Sources\",\"masks\":\"*.rs;*.ts\",\"position\":\"top\"}]","items":(crate::sorting::schema())},
+            "editor.codeLens":{"title":tr_static!("setting-codelens"),"type":"boolean","default":true,"description":tr_static!("configuration-builtin-show-codelens-actions-beside-lines-of")},
+            "editor.inlayHints.enabled":{"title":tr_static!("setting-inlay-hints"),"enum":["on","off"],"default":"on","description":tr_static!("configuration-builtin-show-inline-hints-from-the-language")},
+            "js/ts.inlayHints.variableTypes.enabled":{"title":tr_static!("setting-variable-types"),"type":"boolean","default":false,"description":tr_static!("configuration-builtin-show-inferred-variable-types")},
+            "js/ts.inlayHints.parameterTypes.enabled":{"title":tr_static!("setting-parameter-types"),"type":"boolean","default":false,"description":tr_static!("configuration-builtin-show-inferred-parameter-types")},
+            "js/ts.inlayHints.functionLikeReturnTypes.enabled":{"title":tr_static!("setting-return-types"),"type":"boolean","default":false,"description":tr_static!("configuration-builtin-show-inferred-return-types")},
+            "js/ts.inlayHints.propertyDeclarationTypes.enabled":{"title":tr_static!("setting-property-types"),"type":"boolean","default":false,"description":tr_static!("configuration-builtin-show-inferred-property-types")},
+            "js/ts.inlayHints.enumMemberValues.enabled":{"title":tr_static!("setting-enum-values"),"type":"boolean","default":false,"description":tr_static!("configuration-builtin-show-inferred-enum-member-values")},
+            "js/ts.inlayHints.variableTypes.suppressWhenTypeMatchesName":{"title":tr_static!("setting-hide-redundant-variable-types"),"type":"boolean","default":true,"description":tr_static!("configuration-builtin-hide-redundant-variable-type-hints")},
+            "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName":{"title":tr_static!("setting-hide-redundant-parameter-names"),"type":"boolean","default":true,"description":tr_static!("configuration-builtin-hide-redundant-parameter-names")},
+            "js/ts.inlayHints.parameterNames.enabled":{"title":tr_static!("setting-parameter-names"),"enum":["none","literals","all"],"default":"literals","description":tr_static!("configuration-builtin-show-parameter-name-hints-for-javascript")}
         }}));
         catalog.prompts = crate::terminal::presets::Presets::bundled();
         catalog.refresh_prompt_choices();

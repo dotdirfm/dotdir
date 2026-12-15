@@ -77,7 +77,11 @@ impl Linked {
         &self.id
     }
     pub fn name(&self) -> &str {
-        &self.name
+        match self.id() {
+            "dotdir.image-viewer" => tr_static!("media-title"),
+            "dotdir.temporary-panel" => tr_static!("dialogs-render-modal-temporary-panel"),
+            _ => &self.name,
+        }
     }
     pub fn require(&self, range: &node_semver::Range) -> Result<()> {
         ensure!(self.available, "{} is unavailable in this build", self.id);
@@ -114,7 +118,11 @@ pub(crate) fn reference_panels() -> impl Iterator<Item = (&'static str, &'static
         .map(|m| {
             (
                 m.id(),
-                m.contributions["virtualPanel"]["title"].as_str().unwrap(),
+                if m.id() == "dotdir.temporary-panel" {
+                    tr_static!("temporary-create")
+                } else {
+                    m.contributions["virtualPanel"]["title"].as_str().unwrap()
+                },
             )
         })
 }

@@ -244,10 +244,10 @@ impl Presentation {
     pub const ALL: [Self; 4] = [Self::Brief, Self::Icons, Self::Details, Self::Columns];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Brief => "Brief",
-            Self::Icons => "Large icons",
-            Self::Details => "Details",
-            Self::Columns => "Columns",
+            Self::Brief => tr_static!("model-label-brief"),
+            Self::Icons => tr_static!("model-label-large-icons"),
+            Self::Details => tr_static!("model-label-details"),
+            Self::Columns => tr_static!("model-label-columns"),
         }
     }
 }

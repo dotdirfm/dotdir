@@ -28,9 +28,9 @@ enum ChangeSection {
 impl ChangeSection {
     fn title(self) -> &'static str {
         match self {
-            Self::Conflicts => "Conflicts",
-            Self::Staged => "Staged changes",
-            Self::Working => "Changes",
+            Self::Conflicts => tr_static!("source-control-title-conflicts"),
+            Self::Staged => tr_static!("source-control-title-staged-changes"),
+            Self::Working => tr_static!("source-control-title-changes"),
         }
     }
 
@@ -226,9 +226,10 @@ impl Page {
             history.result = match history.pending.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("History worker stopped.".into()))
-                }
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(tr_static!(
+                    "source-control-poll-history-history-worker-stopped"
+                )
+                .into())),
             };
             return history.result.is_some();
         }
@@ -382,7 +383,7 @@ impl DotDir {
                     })
             }) {
                 self.error(
-                    "Save or close the unsaved editor before discarding this file.",
+                    tr_static!("source-control-run-git-save-or-close-the-unsaved-editor"),
                     cx,
                 );
                 return;
@@ -421,7 +422,9 @@ impl DotDir {
                             if message.read(cx).value().as_str() == text {
                                 message.update(cx, |s, cx| s.set_value("", window, cx));
                             }
-                            this.status = "Committed staged changes".into();
+                            this.status =
+                                tr_static!("source-control-run-git-committed-staged-changes")
+                                    .into();
                             this.refresh_all();
                         }
                         Job::File(file, GitAction::Hunks) => {
@@ -481,12 +484,9 @@ impl DotDir {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Source Control"),
-                        )
+                        .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(
+                            tr_static!("source-control-render-source-control-source-control"),
+                        ))
                         .child(
                             div()
                                 .id(("scm-branch", id))
@@ -506,7 +506,7 @@ impl DotDir {
                 .child(self.scm_icon(
                     ("scm-refresh", id),
                     "refresh",
-                    "Refresh Git status",
+                    tr_static!("source-control-render-source-control-refresh-git-status"),
                     move |this, _, cx| {
                         this.native_git.invalidate();
                         if let Some(page) = this.scm_page(id) {
@@ -520,7 +520,7 @@ impl DotDir {
                     row.child(self.scm_icon(
                         ("scm-repository", id),
                         "ellipsis",
-                        "Repository actions",
+                        tr_static!("source-control-render-source-control-repository-actions"),
                         move |this, w, cx| {
                             this.repository_action(id, None, w, cx);
                         },
@@ -549,15 +549,15 @@ impl DotDir {
                         div()
                             .text_size(px(11.))
                             .text_color(p.muted)
-                            .child("Incoming counts use the last fetched upstream."),
+                            .child(tr_static!("source-control-render-source-control-incoming-counts-use-the-last-fetched")),
                     ),
             );
         }
         if let Some((file, hunks)) = &page.hunks {
             let verb = if file.group == Group::Staged {
-                "Unstage"
+                tr_static!("source-control-render-source-control-unstage")
             } else {
-                "Stage"
+                tr_static!("source-control-render-source-control-stage")
             };
             body = body.child(
                 div()
@@ -566,7 +566,7 @@ impl DotDir {
                     .gap_2()
                     .child(self.button(
                         "back-git",
-                        "Back",
+                        tr_static!("source-control-render-source-control-back"),
                         move |this, _, cx| {
                             if let Some(page) = this.scm_page(id) {
                                 page.hunks = None;
@@ -740,7 +740,7 @@ impl DotDir {
                             .gap_2()
                             .child(self.button(
                                 "cancel-discard",
-                                "Cancel",
+                                tr_static!("source-control-render-source-control-cancel"),
                                 move |this, _, cx| {
                                     if let Some(page) = this.scm_page(id) {
                                         page.confirm = None;
@@ -752,9 +752,11 @@ impl DotDir {
                             .child(self.button(
                                 "confirm-discard",
                                 if trash {
-                                    "Move to Trash"
+                                    tr_static!("source-control-render-source-control-move-to-trash")
                                 } else {
-                                    "Discard changes"
+                                    tr_static!(
+                                        "source-control-render-source-control-discard-changes"
+                                    )
                                 },
                                 move |this, w, cx| {
                                     this.run_git(
@@ -816,7 +818,7 @@ impl DotDir {
                                     heading = heading.child(this.scm_icon(
                                         ("scm-stage-all", id),
                                         "add",
-                                        "Stage all saved changes",
+                                        tr_static!("source-control-render-source-control-stage-all-saved-changes"),
                                         move |this, w, cx| {
                                             let Some(root) =
                                                 this.scm_page(id).map(|p| p.root.clone())
@@ -875,9 +877,20 @@ impl DotDir {
             .ghost()
             .xsmall()
             .icon(IconName::EllipsisVertical)
-            .tooltip("View and sort changes")
+            .tooltip(tr_static!(
+                "source-control-scm-list-options-view-and-sort-changes"
+            ))
             .dropdown_menu(move |mut menu, _, _| {
-                for (value, label) in [(false, "View as list"), (true, "View as tree")] {
+                for (value, label) in [
+                    (
+                        false,
+                        tr_static!("source-control-scm-list-options-view-as-list"),
+                    ),
+                    (
+                        true,
+                        tr_static!("source-control-scm-list-options-view-as-tree"),
+                    ),
+                ] {
                     let owner = owner.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(tree == value).on_click(
                         move |_, _, cx| {
@@ -892,9 +905,18 @@ impl DotDir {
                 }
                 menu = menu.separator();
                 for (value, label) in [
-                    (ChangeSort::Name, "Sort by name"),
-                    (ChangeSort::Path, "Sort by path"),
-                    (ChangeSort::Status, "Sort by status"),
+                    (
+                        ChangeSort::Name,
+                        tr_static!("source-control-scm-list-options-sort-by-name"),
+                    ),
+                    (
+                        ChangeSort::Path,
+                        tr_static!("source-control-scm-list-options-sort-by-path"),
+                    ),
+                    (
+                        ChangeSort::Status,
+                        tr_static!("source-control-scm-list-options-sort-by-status"),
+                    ),
                 ] {
                     let owner = owner.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(sort == value).on_click(
@@ -1111,7 +1133,7 @@ impl DotDir {
                     .bg(p.secondary)
                     .child(self.scm_section(
                         usize::MAX,
-                        "Recent commits",
+                        tr_static!("source-control-render-source-history-recent-commits"),
                         page.history_open,
                         None,
                         move |this, _, cx| {
@@ -1125,7 +1147,7 @@ impl DotDir {
                     .child(self.scm_icon(
                         ("scm-history-compare", id),
                         "history",
-                        "Compare revisions",
+                        tr_static!("source-control-render-source-history-compare-revisions"),
                         move |this, w, cx| {
                             this.open_git_diff(
                                 id,
@@ -1148,7 +1170,7 @@ impl DotDir {
             .as_ref()
             .filter(|history| Some(history.head.as_str()) == head);
         let note = if head.is_none() {
-            "No commits yet.".into()
+            tr_static!("source-control-render-source-history-no-commits-yet").into()
         } else {
             match current.and_then(|history| history.result.as_ref()) {
                 Some(Ok(commits)) if !commits.is_empty() => {
@@ -1253,9 +1275,11 @@ impl DotDir {
                         .max_h(relative(0.32))
                         .child(list);
                 }
-                Some(Ok(_)) => "No commits yet.".into(),
+                Some(Ok(_)) => {
+                    tr_static!("source-control-render-source-history-no-commits-yet").into()
+                }
                 Some(Err(error)) => format!("Could not load history. {error}"),
-                None => "Loading history…".into(),
+                None => tr_static!("source-control-render-source-history-loading-history").into(),
             }
         };
         history = history.child(
@@ -1300,13 +1324,13 @@ impl DotDir {
             Change::Conflict => p.git.conflict,
         };
         let description = match file.change {
-            Change::Untracked => "Untracked",
-            Change::Added => "Added",
-            Change::Modified => "Modified",
-            Change::Deleted => "Deleted",
-            Change::Renamed => "Renamed",
-            Change::Conflict => "Conflict",
-            Change::Mixed => "Multiple changes",
+            Change::Untracked => tr_static!("source-control-source-row-untracked"),
+            Change::Added => tr_static!("source-control-source-row-added"),
+            Change::Modified => tr_static!("source-control-source-row-modified"),
+            Change::Deleted => tr_static!("source-control-source-row-deleted"),
+            Change::Renamed => tr_static!("source-control-source-row-renamed"),
+            Change::Conflict => tr_static!("source-control-source-row-conflict"),
+            Change::Mixed => tr_static!("source-control-source-row-multiple-changes"),
         };
         let tooltip = file.previous.as_ref().map_or_else(
             || format!("{full_path} · {description}"),
@@ -1396,7 +1420,7 @@ impl DotDir {
                     div()
                         .text_size(px(11.))
                         .text_color(p.muted)
-                        .child("Unsaved"),
+                        .child(tr_static!("source-control-source-row-unsaved")),
                 )
             });
         if features.contains(&Feature::Staging) && !self.native_git.busy {
@@ -1417,7 +1441,7 @@ impl DotDir {
                 row = row.child(reveal_row_action(self.scm_icon(
                     ("git-edit", i),
                     "open-preview",
-                    "Open file",
+                    tr_static!("source-control-source-row-open-file"),
                     move |this, w, cx| {
                         if let Some((pane, _)) = this.tab_position(id) {
                             this.open_definition_preview(
@@ -1436,7 +1460,7 @@ impl DotDir {
                 row = row.child(action(
                     "hunks",
                     "diff",
-                    "Stage or unstage hunks",
+                    tr_static!("source-control-source-row-stage-or-unstage-hunks"),
                     GitAction::Hunks,
                 ));
             }
@@ -1444,7 +1468,7 @@ impl DotDir {
                 row = row.child(action(
                     "unstage",
                     "remove",
-                    "Unstage file",
+                    tr_static!("source-control-source-row-unstage-file"),
                     GitAction::Unstage,
                 ));
             } else {
@@ -1454,9 +1478,9 @@ impl DotDir {
                         ("discard", i),
                         "discard",
                         if file.group == Group::Untracked {
-                            "Move file to Trash…"
+                            tr_static!("source-control-source-row-move-file-to-trash")
                         } else {
-                            "Discard changes…"
+                            tr_static!("source-control-source-row-discard-changes")
                         },
                         move |this, _, cx| {
                             if let Some(page) = this.scm_page(id) {
@@ -1467,7 +1491,12 @@ impl DotDir {
                         cx,
                     )));
                 }
-                row = row.child(action("stage", "add", "Stage file", GitAction::Stage));
+                row = row.child(action(
+                    "stage",
+                    "add",
+                    tr_static!("source-control-source-row-stage-file"),
+                    GitAction::Stage,
+                ));
             }
         }
         row = row.child(

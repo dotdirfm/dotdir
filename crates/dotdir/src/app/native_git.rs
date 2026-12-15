@@ -376,15 +376,12 @@ fn should_offer_fetch(settings: &Settings, root: &Path) -> bool {
 impl DotDir {
     pub(super) fn auto_fetch_label(&self, root: &Path) -> String {
         if self.settings.trust_source(root).is_none() {
-            return "Auto Fetch · Restricted".into();
+            return tr_static!("native-git-auto-fetch-label-auto-fetch-restricted").into();
         }
         match fetch_policy(&self.settings, &self.config_catalog, root) {
-            Some((all, period)) => format!(
-                "Auto Fetch · {}every {}s",
-                if all { "all, " } else { "" },
-                period.as_secs_f64()
-            ),
-            None => "Auto Fetch · Off".into(),
+            Some((true, period)) => crate::tr!("fetch-all", seconds = period.as_secs_f64()),
+            Some((false, period)) => crate::tr!("fetch-default", seconds = period.as_secs_f64()),
+            None => tr_static!("native-git-auto-fetch-label-auto-fetch-off").into(),
         }
     }
     pub(super) fn poll_auto_fetch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -465,9 +462,9 @@ impl DotDir {
                     this.native_git.invalidate();
                     if result.is_err() {
                         let reason = if auth {
-                            "Authentication failed. Auto-fetch paused until a successful manual remote operation or re-enabling auto-fetch."
+                            tr_static!("native-git-poll-auto-fetch-authentication-failed-auto-fetch-paused-until-a")
                         } else {
-                            "Auto-fetch failed. Will retry after the configured interval."
+                            tr_static!("native-git-poll-auto-fetch-auto-fetch-failed-will-retry-after-the")
                         };
                         this.extension_logs.append("dotdir.git", &format!("{} · {reason}", root.display()));
                     }
@@ -506,9 +503,21 @@ impl DotDir {
             activating: false,
             severity: Severity::Info,
             extension: "Git".into(),
-            message: "Would you like DotDir to periodically run `git fetch` in trusted repositories?".into(),
-            detail: Some("This updates incoming and outgoing commit counts without changing your working files. Change this anytime with F1 → Git: Configure Auto Fetch.".into()),
-            actions: ["Yes", "No", "Ask Me Later"].map(String::from).to_vec(),
+            message: tr_static!(
+                "native-git-offer-auto-fetch-would-you-like-dotdir-to-periodically"
+            )
+            .into(),
+            detail: Some(
+                tr_static!("native-git-offer-auto-fetch-this-updates-incoming-and-outgoing-commit")
+                    .into(),
+            ),
+            actions: [
+                tr_static!("native-git-offer-auto-fetch-yes"),
+                tr_static!("native-git-offer-auto-fetch-no"),
+                tr_static!("native-git-offer-auto-fetch-ask-me-later"),
+            ]
+            .map(String::from)
+            .to_vec(),
         };
         Toast { choice, request }.present(&self.notifications, w, cx);
         cx.spawn(async move |this, cx| {

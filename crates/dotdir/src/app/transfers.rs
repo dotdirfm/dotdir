@@ -281,15 +281,15 @@ impl DotDir {
             })
             .collect::<Vec<_>>();
         items.push(extension_adapter::QuickPickItem {
-            label: "Plain Text".into(),
+            label: tr_static!("transfers-transfer-offers-plain-text").into(),
             description: None,
             detail: None,
             separator: false,
         });
         let title = if t.drop_at.is_some() {
-            "Drop As"
+            tr_static!("transfers-transfer-offers-drop-as")
         } else {
-            "Paste As"
+            tr_static!("transfers-transfer-offers-paste-as")
         };
         self.show_modal(
             Modal::QuickPick {

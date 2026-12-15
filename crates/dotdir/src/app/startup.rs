@@ -56,13 +56,19 @@ impl DotDir {
                 .soft_wrap(false)
                 .submit_on_enter(true)
         });
-        let market_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search extensions"));
+        let market_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr_static!("startup-new-search-extensions"))
+        });
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
-        let copy_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. *.rs or src/**/*.rs"));
-        let jump_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type filename…"));
-        let search_content = cx.new(|cx| InputState::new(window, cx).placeholder("Search text"));
+        let copy_filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr_static!("startup-new-e-g-rs-or-src-rs"))
+        });
+        let jump_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr_static!("startup-new-type-filename"))
+        });
+        let search_content = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr_static!("startup-new-search-text"))
+        });
         let subscriptions = vec![
             Self::observe_presentation_keystrokes(window, cx),
             cx.subscribe_in(&market_input, window, |this, _, event, _, cx| {

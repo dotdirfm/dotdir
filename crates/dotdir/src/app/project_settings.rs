@@ -58,7 +58,10 @@ impl DotDir {
             );
         };
         let Some(project_info) = project_info else {
-            status(self, "Native project");
+            status(
+                self,
+                tr_static!("project-settings-native-language-command-native-project"),
+            );
             cx.notify();
             return;
         };
@@ -81,10 +84,18 @@ impl DotDir {
                         let config = value["configFilePath"]
                             .as_str()
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("Inferred project");
+                            .unwrap_or(tr_static!(
+                                "project-settings-native-language-command-inferred-project"
+                            ));
                         status(this, config);
                     }
-                    Err(error) => this.report_error("Native language project", &error, cx),
+                    Err(error) => this.report_error(
+                        tr_static!(
+                            "project-settings-native-language-command-native-language-project"
+                        ),
+                        &error,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });

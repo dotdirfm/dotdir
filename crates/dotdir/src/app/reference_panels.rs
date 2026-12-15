@@ -250,7 +250,9 @@ impl DotDir {
     fn pick_collection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let names = match self.workspace.panel_db(|db| db.collections()) {
             Ok(v) if v.is_empty() => {
-                self.status = "No saved collections. Use Save As in a temporary panel.".into();
+                self.status =
+                    tr_static!("reference-panels-pick-collection-no-saved-collections-use-save-as")
+                        .into();
                 cx.notify();
                 return;
             }
@@ -277,7 +279,9 @@ impl DotDir {
         self.show_modal(
             Modal::QuickPick {
                 request: extension_adapter::QuickPick {
-                    title: Some("Open Saved Collection".into()),
+                    title: Some(
+                        tr_static!("reference-panels-pick-collection-open-saved-collection").into(),
+                    ),
                     place_holder: None,
                     items,
                     match_on_description: false,
@@ -362,7 +366,7 @@ impl DotDir {
             );
             self.prompt(
                 PromptKind::ForgetCollection(id, name),
-                "Forget saved collection",
+                tr_static!("reference-panels-forget-collection-forget-saved-collection"),
                 message,
                 String::new(),
                 w,
@@ -510,8 +514,8 @@ impl DotDir {
         if id == "temp-save" {
             self.prompt(
                 PromptKind::SaveCollection,
-                "Save collection as",
-                "Only references are saved. Changes to this collection are saved automatically."
+                tr_static!("reference-panels-temp-command-save-collection-as"),
+                tr_static!("reference-panels-temp-command-only-references-are-saved-changes-to")
                     .into(),
                 String::new(),
                 w,
@@ -591,7 +595,11 @@ impl DotDir {
                     return true;
                 };
                 if let Err(e) = self.drop_files(&sources, &from, dest, id == "move", w, cx) {
-                    self.report_error("Could Not Transfer Files", &e, cx);
+                    self.report_error(
+                        tr_static!("reference-panels-temp-command-could-not-transfer-files"),
+                        &e,
+                        cx,
+                    );
                 }
             }
             "open-system" => self.open_system_location(&path, false, w, cx),

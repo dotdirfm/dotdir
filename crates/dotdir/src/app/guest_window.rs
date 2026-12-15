@@ -47,7 +47,9 @@ impl DotDir {
                     .filter(|_| self.guest_workspace_trusted())
                     .map(Path::to_owned)
                 else {
-                    return reply.error("A terminal needs a trusted workspace");
+                    return reply.error(tr_static!(
+                        "guest-window-guest-window-call-a-terminal-needs-a-trusted-workspace"
+                    ));
                 };
                 let id = self.id();
                 // Only the configured shell and trusted root, never guest-supplied arguments.

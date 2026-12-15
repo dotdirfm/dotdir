@@ -157,7 +157,11 @@ impl DotDir {
     }
     fn submit_field(&mut self, field: &Field, value: Option<Value>, cx: &mut Context<Self>) {
         if let Err(e) = self.save_field(field, value, cx) {
-            self.report_error("Could Not Save Setting", &e, cx);
+            self.report_error(
+                tr_static!("settings-controls-submit-field-could-not-save-setting"),
+                &e,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -193,8 +197,12 @@ impl DotDir {
                         .px(px(5.))
                         .py(px(3.))
                         .bg(p.command_bg)
-                        .child(div().w(relative(0.40)).child("Item"))
-                        .child("Value"),
+                        .child(
+                            div()
+                                .w(relative(0.40))
+                                .child(tr_static!("settings-controls-setting-control-item")),
+                        )
+                        .child(tr_static!("settings-controls-setting-control-value")),
                 );
             }
             let prefs = &self.settings.vscode;
@@ -227,7 +235,7 @@ impl DotDir {
                 if explicit.is_some_and(|v| v.get(key).is_some()) {
                     row = row.child(self.button(
                         SharedString::from(format!("reset-{}", member.id())),
-                        "Reset",
+                        tr_static!("settings-controls-setting-control-reset"),
                         move |this, _, cx| this.submit_field(&member, None, cx),
                         cx,
                     ));
@@ -266,7 +274,7 @@ impl DotDir {
                         )))
                         .child(self.button(
                             SharedString::from(format!("remove-{}", entry.id())),
-                            "Remove",
+                            tr_static!("settings-controls-setting-control-remove"),
                             move |this, _, cx| this.submit_field(&entry, None, cx),
                             cx,
                         )),
@@ -279,12 +287,19 @@ impl DotDir {
             let sub = &schema["items"];
             let edit = page.edit.as_ref().is_some_and(|d| d.field.same(&entry));
             if edit || sub["enum"].is_array() {
-                rows = rows.child(self.scalar_control(page, entry, sub, None, "Add item", cx));
+                rows = rows.child(self.scalar_control(
+                    page,
+                    entry,
+                    sub,
+                    None,
+                    tr_static!("settings-controls-setting-control-add-item"),
+                    cx,
+                ));
             } else {
                 let sub = sub.clone();
                 rows = rows.child(self.button(
                     SharedString::from(format!("add-{}", field.id())),
-                    "Add item",
+                    tr_static!("settings-controls-setting-control-add-item"),
                     {
                         let id = page.id;
                         move |this, w, cx| {
@@ -315,7 +330,7 @@ impl DotDir {
             .flex()
             .child(self.button(
                 field.id(),
-                "Edit in settings.json",
+                tr_static!("settings-controls-json-edit-button-edit-in-settings-json"),
                 move |this, w, cx| this.open_json_setting(field.target.clone(), w, cx),
                 cx,
             ))
@@ -348,13 +363,13 @@ impl DotDir {
                         .gap(px(4.))
                         .child(self.button(
                             ("save-setting", id as usize),
-                            "Save",
+                            tr_static!("settings-controls-scalar-control-save"),
                             move |this, _, cx| this.commit_inline_setting(id, cx),
                             cx,
                         ))
                         .child(self.button(
                             ("cancel-setting", id as usize),
-                            "Cancel",
+                            tr_static!("settings-controls-scalar-control-cancel"),
                             move |this, _, cx| {
                                 if let Some(page) = this.settings_page_mut(id) {
                                     page.edit = None;
@@ -400,9 +415,11 @@ impl DotDir {
                 .map(|i| choices[i].label.clone())
                 .unwrap_or_else(|| {
                     if value.is_none() && matches!(field.part, Part::Item { .. }) {
-                        "Add item…".into()
+                        tr_static!("settings-controls-scalar-control-add-item").into()
                     } else {
-                        value.map(display).unwrap_or_else(|| "Select…".into())
+                        value.map(display).unwrap_or_else(|| {
+                            tr_static!("settings-controls-scalar-control-select").into()
+                        })
                     }
                 });
             let weak = cx.weak_entity();
@@ -498,7 +515,7 @@ impl DotDir {
                 self.button(
                     element,
                     if draft.is_empty() {
-                        "Edit…".into()
+                        tr_static!("settings-controls-scalar-control-edit").into()
                     } else {
                         draft.clone()
                     },
@@ -548,7 +565,7 @@ impl Render for ChoiceMenu {
         let mut list = div()
             .id("options")
             .role(Role::ListBox)
-            .aria_label("Setting options")
+            .aria_label(tr_static!("settings-controls-render-setting-options"))
             .max_h(px(200.))
             .min_h_0()
             .overflow_y_scroll()

@@ -70,12 +70,16 @@ impl DotDir {
     ) {
         let workspace = if adapter {
             if self.trusted_peer_root(&reply.peer).is_none() {
-                return reply.error("Notebooks require a trusted workspace");
+                return reply.error(tr_static!(
+                    "notebooks-receive-notebook-notebooks-require-a-trusted-workspace"
+                ));
             }
             None
         } else {
             if !self.guest_workspace_trusted() {
-                return reply.error("Notebooks require a trusted workspace");
+                return reply.error(tr_static!(
+                    "notebooks-receive-notebook-notebooks-require-a-trusted-workspace"
+                ));
             }
             self.vscode_host.workspace().map(Path::to_owned)
         };
@@ -181,9 +185,9 @@ impl DotDir {
             }
             add(
                 if data.dirty {
-                    "Save changes"
+                    tr_static!("notebooks-book-modal-save-changes")
                 } else {
-                    "Save notebook"
+                    tr_static!("notebooks-book-modal-save-notebook")
                 }
                 .into(),
                 None,
@@ -191,17 +195,22 @@ impl DotDir {
                 "save",
             );
             if !data.dirty && !data.cells.iter().any(|c| c.running) {
-                add("Close notebook".into(), None, None, "close");
+                add(
+                    tr_static!("notebooks-book-modal-close-notebook").into(),
+                    None,
+                    None,
+                    "close",
+                );
             }
         }
         Modal::QuickPick {
             request: extension_adapter::QuickPick {
-                title: Some("Notebook Cells and Outputs".into()),
+                title: Some(tr_static!("notebooks-book-modal-notebook-cells-and-outputs").into()),
                 place_holder: Some(
                     if items.is_empty() {
-                        "No open notebooks"
+                        tr_static!("notebooks-book-modal-no-open-notebooks")
                     } else {
-                        "Filter cells and output"
+                        tr_static!("notebooks-book-modal-filter-cells-and-output")
                     }
                     .into(),
                 ),
@@ -238,7 +247,7 @@ impl DotDir {
             let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 14));
             self.prompt(
                 PromptKind::EditCell(choice, input.clone()),
-                "Edit Cell",
+                tr_static!("notebooks-notebook-action-edit-cell"),
                 book.data.label.clone(),
                 String::new(),
                 window,

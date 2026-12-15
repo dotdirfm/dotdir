@@ -44,21 +44,21 @@ pub enum OperationKind {
 impl OperationKind {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Copy => "Copy",
-            Self::Download => "Download",
-            Self::Upload => "Upload",
-            Self::Move => "Move",
-            Self::Trash => "Move to Trash",
+            Self::Copy => tr_static!("operations-title-copy"),
+            Self::Download => tr_static!("operations-title-download"),
+            Self::Upload => tr_static!("operations-title-upload"),
+            Self::Move => tr_static!("operations-title-move"),
+            Self::Trash => tr_static!("operations-title-move-to-trash"),
             #[cfg(target_os = "macos")]
-            Self::RemoveQuarantine => "Remove Quarantine",
-            Self::DeletePermanently => "Delete Permanently",
-            Self::Extract => "Extract Archive",
-            Self::DeleteEntries => "Delete Archive Entries",
-            Self::DeleteRemote => "Delete Remote Entries",
-            Self::Rename => "Rename",
-            Self::CreateFolder => "Create Folder",
-            Self::CreateFile => "Create File",
-            Self::CreateArchive => "Create Archive",
+            Self::RemoveQuarantine => tr_static!("operations-title-remove-quarantine"),
+            Self::DeletePermanently => tr_static!("operations-title-delete-permanently"),
+            Self::Extract => tr_static!("operations-title-extract-archive"),
+            Self::DeleteEntries => tr_static!("operations-title-delete-archive-entries"),
+            Self::DeleteRemote => tr_static!("operations-title-delete-remote-entries"),
+            Self::Rename => tr_static!("operations-title-rename"),
+            Self::CreateFolder => tr_static!("operations-title-create-folder"),
+            Self::CreateFile => tr_static!("operations-title-create-file"),
+            Self::CreateArchive => tr_static!("operations-title-create-archive"),
         }
     }
 }
@@ -839,7 +839,7 @@ impl Operation {
             events,
             outcome: Default::default(),
             update_imports: true,
-            progress: "Working…".into(),
+            progress: tr_static!("operations-spawn-located-working").into(),
             fraction: None,
         }
     }

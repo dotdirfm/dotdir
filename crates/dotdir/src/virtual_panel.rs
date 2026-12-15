@@ -127,7 +127,7 @@ pub(crate) struct Guest {
 impl Listing {
     pub(crate) fn pending(owner: String, title: String) -> Self {
         let mut l = Self::empty();
-        l.path = "Waiting for provider".into();
+        l.path = tr_static!("virtual-panel-pending-waiting-for-provider").into();
         l.title = title;
         l.native_owner = Some(owner);
         l
@@ -344,7 +344,7 @@ impl Listing {
             layout: Default::default(),
             provider: None,
             title: String::new(),
-            columns: vec![("Name".into(), 1.)],
+            columns: vec![(tr_static!("virtual-panel-empty-name").into(), 1.)],
             guest: None,
             path: String::new(),
             rows: Vec::new(),
@@ -728,7 +728,10 @@ impl DotDir {
             return;
         };
         let (field, _) = list.filter.field.get_or_insert_with(|| {
-            let input = cx.new(|cx| InputState::new(w, cx).placeholder("Filter all columns"));
+            let input = cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(tr_static!("virtual-panel-open-filter-filter-all-columns"))
+            });
             let sub = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some((p, t)) = this.tab_position(id)
@@ -1159,7 +1162,11 @@ impl DotDir {
                     .when(
                         details && list.guest.as_ref().is_some_and(|g| !g.parents.is_empty()),
                         |s| {
-                            let label = if list.tree { "Flat list" } else { "Tree" };
+                            let label = if list.tree {
+                                tr_static!("virtual-panel-render-listing-flat-list")
+                            } else {
+                                tr_static!("virtual-panel-render-listing-tree")
+                            };
                             s.child(self.button(
                                 ("tree", id),
                                 label,
@@ -1178,14 +1185,14 @@ impl DotDir {
                     .when(list.collection_id.is_some(), |s| {
                         s.child(self.button(
                             ("forget", id),
-                            "Forget…",
+                            tr_static!("virtual-panel-render-listing-forget"),
                             move |this, w, cx| this.forget_collection(pane, w, cx),
                             cx,
                         ))
                     })
                     .child(self.button(
                         ("filter", id),
-                        "Filter",
+                        tr_static!("virtual-panel-render-listing-filter"),
                         move |this, w, cx| this.open_filter(pane, id, w, cx),
                         cx,
                     ))
@@ -1193,7 +1200,7 @@ impl DotDir {
                     .when(details, |s| {
                         s.child(self.button(
                             ("columns", id),
-                            "Columns",
+                            tr_static!("virtual-panel-render-listing-columns"),
                             move |this, w, cx| {
                                 this.focus_pane(pane, w, cx);
                                 if let Some(l) = this.listing_mut(pane) {
@@ -1208,7 +1215,11 @@ impl DotDir {
                         list.guest
                             .iter()
                             .flat_map(|g| {
-                                std::iter::once(("Refresh".to_owned(), None)).chain(
+                                std::iter::once((
+                                    tr_static!("virtual-panel-render-listing-refresh").to_owned(),
+                                    None,
+                                ))
+                                .chain(
                                     g.actions
                                         .iter()
                                         .map(|a| (a.label.clone(), Some(a.id.clone()))),
@@ -1303,11 +1314,18 @@ impl DotDir {
                                         cx.notify()
                                     },
                                 ))
-                                .child(Input::new(field).aria_label("Filter all columns")),
+                                .child(Input::new(field).aria_label(tr_static!(
+                                    "virtual-panel-render-listing-filter-all-columns"
+                                ))),
                         )
                         .child(format!("{} / {}", list.rows.len(), list.all_rows().len()))
-                        .children([("Previous", true), ("Next", false)].into_iter().map(
-                            |(label, back)| {
+                        .children(
+                            [
+                                (tr_static!("virtual-panel-render-listing-previous"), true),
+                                (tr_static!("virtual-panel-render-listing-next"), false),
+                            ]
+                            .into_iter()
+                            .map(|(label, back)| {
                                 self.button(
                                     (label, id),
                                     label,
@@ -1319,11 +1337,11 @@ impl DotDir {
                                     },
                                     cx,
                                 )
-                            },
-                        ))
+                            }),
+                        )
                         .child(self.button(
                             ("clear-filter", id),
-                            "Close",
+                            tr_static!("virtual-panel-render-listing-close"),
                             move |this, w, cx| this.close_filter(pane, w, cx),
                             cx,
                         )),
@@ -1447,7 +1465,7 @@ impl DotDir {
                 {
                     format!("{} marked · {}", list.visible_marks(), path.display())
                 } else {
-                    "No items".into()
+                    tr_static!("virtual-panel-render-listing-no-items").into()
                 })
                 .truncate()
                 .text_color(p.muted),

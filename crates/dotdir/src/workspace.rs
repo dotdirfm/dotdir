@@ -418,6 +418,7 @@ impl Workspace {
         });
         let locale = crate::vscode_nls::Locale::detect(settings.vscode.locale.as_deref());
         dotdir_i18n::initialize(locale.as_str());
+        gpui_kit::component::set_locale(dotdir_i18n::locale());
         crate::policy::set_user(&settings.vscode);
         // Resolve installed session IDs before restoring any saved locations.
         if let Err(error) = crate::archive_registry::refresh(

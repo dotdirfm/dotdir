@@ -62,12 +62,20 @@ impl DotDir {
                         tab.previous_preview = None;
                         self.release_unused_documents(cx);
                     } else if !e.is::<UnlockCancelled>() {
-                        self.report_error("Could Not Open File", &e, cx);
+                        self.report_error(
+                            tr_static!("opened-handle-opened-message-could-not-open-file"),
+                            &e,
+                            cx,
+                        );
                     }
                 } else if e.is::<UnlockCancelled>() {
                     self.status = e.to_string();
                 } else {
-                    self.report_error("Could Not Open File", &e, cx);
+                    self.report_error(
+                        tr_static!("opened-handle-opened-message-could-not-open-file"),
+                        &e,
+                        cx,
+                    );
                 }
             }
             Ok(OpenedFile::Presentation(mode)) => {

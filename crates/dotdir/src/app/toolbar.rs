@@ -27,16 +27,19 @@ fn display_menu(mut menu: PopupMenu, current: Display, owner: &WeakEntity<DotDir
     menu = menu.separator();
     for (mode, label) in MODES {
         let owner = owner.clone();
-        menu = menu.item(PopupMenuItem::new(label).checked(mode == current).on_click(
-            move |_, _, cx| {
-                let _ = owner.update(cx, |app, cx| {
-                    if let Err(e) = app.update_shared_settings(|s| s.toolbar.display = mode, cx) {
-                        app.error(e, cx);
-                    }
-                    cx.notify();
-                });
-            },
-        ));
+        menu = menu.item(
+            PopupMenuItem::new(crate::translated_actions::title(label))
+                .checked(mode == current)
+                .on_click(move |_, _, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        if let Err(e) = app.update_shared_settings(|s| s.toolbar.display = mode, cx)
+                        {
+                            app.error(e, cx);
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
     }
     menu
 }
@@ -107,7 +110,11 @@ impl DotDir {
             .w(px(view_width(display)))
             .items_center();
         for is_view in [true, false] {
-            let label = if is_view { "View" } else { "Sort" };
+            let label = if is_view {
+                tr_static!("toolbar-view-switcher-view")
+            } else {
+                tr_static!("toolbar-view-switcher-sort")
+            };
             let owner = cx.weak_entity();
             let content = div()
                 .flex()
@@ -181,7 +188,7 @@ impl DotDir {
                     for (label, id, order) in crate::commands::panel::SORTS {
                         let owner = owner.clone();
                         m = m.item(
-                            PopupMenuItem::new(label)
+                            PopupMenuItem::new(crate::translated_actions::title(label))
                                 .checked(sort == Some(order))
                                 .on_click(move |_, w, cx| {
                                     let _ = owner.update(cx, |this, cx| this.run(id, w, cx));
@@ -553,7 +560,7 @@ impl DotDir {
                 .id("desktop-update")
                 .occlude()
                 .role(Role::Button)
-                .aria_label("Restart to update DotDir")
+                .aria_label(tr_static!("toolbar-update-button-restart-to-update-dotdir"))
                 .w(px(Self::UPDATE_WIDTH))
                 .h_full()
                 .flex_shrink_0()
@@ -573,7 +580,10 @@ impl DotDir {
                         .justify_center()
                         .child(glyph("desktop-restart")),
                 )
-                .tooltip(|w, cx| Tooltip::new("Restart to update DotDir").build(w, cx))
+                .tooltip(|w, cx| {
+                    Tooltip::new(tr_static!("toolbar-update-button-restart-to-update-dotdir"))
+                        .build(w, cx)
+                })
                 .on_mouse_down(MouseButton::Left, |_, w, cx| {
                     w.prevent_default();
                     cx.stop_propagation();
@@ -641,6 +651,7 @@ impl DotDir {
         };
         let item = |id: &str| {
             self.toolbar_title(id, &state).map(|mut label| {
+                label = crate::translated_actions::title(&label).to_owned();
                 let key = shortcut(id);
                 if !key.is_empty() {
                     label.push_str("    ");
@@ -806,13 +817,15 @@ impl DotDir {
                                     div()
                                         .text_size(px(11.))
                                         .line_height(px(14.))
-                                        .child("Presentation"),
+                                        .child(tr_static!("toolbar-render-toolbar-presentation")),
                                 ),
                         )
                     })
                     .when(!stacked && show_icon, |b| b.icon(IconName::LayoutDashboard))
-                    .when(!stacked && show_text, |b| b.label("Presentation"))
-                    .tooltip("Switch presentation");
+                    .when(!stacked && show_text, |b| {
+                        b.label(tr_static!("toolbar-render-toolbar-presentation"))
+                    })
+                    .tooltip(tr_static!("toolbar-render-toolbar-switch-presentation"));
                 bar = bar.child(action_menu(trigger, main.enabled, alt, owner));
                 continue;
             }
@@ -882,7 +895,7 @@ impl DotDir {
                     .w(px(17.))
                     .h(px(25.))
                     .icon(IconName::ChevronDown)
-                    .accessibility_label("More actions");
+                    .accessibility_label(tr_static!("toolbar-render-toolbar-more-actions"));
                 bar = bar.child(action_menu(trigger, enabled, alt, owner));
             }
         }
@@ -900,8 +913,8 @@ impl DotDir {
                     Button::new("toolbar-overflow")
                         .ghost()
                         .icon(IconName::ChevronRight)
-                        .accessibility_label("More actions")
-                        .tooltip("More actions")
+                        .accessibility_label(tr_static!("toolbar-render-toolbar-more-actions"))
+                        .tooltip(tr_static!("toolbar-render-toolbar-more-actions"))
                         .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, _| {
                             menu(m, &overflow, &owner)
                         }),
@@ -975,12 +988,22 @@ impl DotDir {
         let query = self.dialog_input.read(cx).value().to_lowercase();
         let mut choices: Vec<_> = COMMANDS
             .iter()
-            .map(|c| (c.id.to_owned(), c.title(&state).to_owned()))
+            .map(|c| {
+                (
+                    c.id.to_owned(),
+                    crate::translated_actions::title(c.title(&state)).to_owned(),
+                )
+            })
             .chain(
                 EXTRA
                     .iter()
                     .filter(|(k, _, _)| *k != "@panel")
-                    .map(|(k, v, _)| (k.to_string(), v.to_string())),
+                    .map(|(k, v, _)| {
+                        (
+                            k.to_string(),
+                            crate::translated_actions::title(v).to_string(),
+                        )
+                    }),
             )
             .chain(
                 self.vscode_commands()
@@ -1002,6 +1025,7 @@ impl DotDir {
             .sort_by_key(|(id, label)| (!matches!(id.as_str(), "|" | "*"), label.to_lowercase()));
         let mut modes = div().flex().gap_1();
         for (i, (mode, label)) in MODES.into_iter().enumerate() {
+            let label = crate::translated_actions::title(label);
             modes = modes.child(
                 self.button(
                     ("toolbar-mode", i),
@@ -1036,7 +1060,7 @@ impl DotDir {
             .child(div().flex_1())
             .child(self.button(
                 "reset-tools",
-                "Restore Defaults",
+                tr_static!("toolbar-toolbar-editor-restore-defaults"),
                 |s, _, cx| {
                     s.draft(cx, |d| {
                         d.settings.layouts.remove(d.target());
@@ -1096,7 +1120,7 @@ impl DotDir {
                     .id("tools-end")
                     .p_1()
                     .text_color(p.muted)
-                    .child("Drop here")
+                    .child(tr_static!("toolbar-toolbar-editor-drop-here"))
                     .on_drop(cx.listener(|s, drag: &Drag, _, cx| {
                         s.draft(cx, |d| d.insert(drag, usize::MAX))
                     })),
@@ -1148,10 +1172,15 @@ impl DotDir {
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(self.button("cancel-toolbar", "Cancel", |s, w, cx| s.dismiss(w, cx), cx))
+                .child(self.button(
+                    "cancel-toolbar",
+                    tr_static!("toolbar-toolbar-editor-cancel"),
+                    |s, w, cx| s.dismiss(w, cx),
+                    cx,
+                ))
                 .child(self.primary_button(
                     "save-toolbar",
-                    "Done",
+                    tr_static!("toolbar-toolbar-editor-done"),
                     |s, w, cx| s.apply_toolbar(w, cx),
                     cx,
                 )),
@@ -1165,7 +1194,9 @@ impl DotDir {
             .flex_1()
             .child(modes.items_center().gap_2())
             .child(tabs)
-            .child("Click to add or remove an action. Drag to reorder.")
+            .child(tr_static!(
+                "toolbar-toolbar-editor-click-to-add-or-remove-an"
+            ))
             .child(strip)
             .child(Input::new(&self.dialog_input))
             .child(list)

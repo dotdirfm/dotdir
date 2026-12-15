@@ -137,7 +137,7 @@ impl Page {
             return format!("Search · {}", self.symbol);
         }
         if self.symbol.is_empty() {
-            "References".into()
+            tr_static!("references-title-references").into()
         } else {
             format!("References · {}", self.symbol)
         }
@@ -160,7 +160,7 @@ impl Page {
     ) -> Entity<InputState> {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Filter results by path")
+                .placeholder(tr_static!("references-filter-filter-results-by-path"))
                 .default_value(query)
         });
         cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
@@ -271,12 +271,12 @@ pub(crate) fn editor_menu(
         });
         let menu = menu
             .menu_with_disabled(
-                "Go to Definition",
+                tr_static!("references-editor-menu-go-to-definition"),
                 !caps.has_definition(),
                 Box::new(edit::GoToDefinition),
             )
             .menu_with_disabled(
-                "Go to Declaration",
+                tr_static!("references-editor-menu-go-to-declaration"),
                 !has_declarations,
                 Box::new(FindAt {
                     offset,
@@ -284,7 +284,7 @@ pub(crate) fn editor_menu(
                 }),
             )
             .menu_with_disabled(
-                "Find All References",
+                tr_static!("references-editor-menu-find-all-references"),
                 !has_refs,
                 Box::new(FindAt {
                     offset,
@@ -292,28 +292,46 @@ pub(crate) fn editor_menu(
                 }),
             )
             .menu_with_disabled(
-                "Show Code Actions",
+                tr_static!("references-editor-menu-show-code-actions"),
                 readonly || !caps.has_code_actions(),
                 Box::new(edit::ToggleCodeActions),
             );
         let menu = if let Some(doc) = format {
             menu.separator()
                 .menu_with_disabled(
-                    "Format Code",
+                    tr_static!("references-editor-menu-format-code"),
                     owner.formatter(doc, false).is_none(),
                     Box::new(FormatCode { choose: false }),
                 )
-                .menu("Format Code With…", Box::new(FormatCode { choose: true }))
+                .menu(
+                    tr_static!("references-editor-menu-format-code-with"),
+                    Box::new(FormatCode { choose: true }),
+                )
         } else {
             menu
         };
         let menu = menu
             .separator()
-            .menu_with_disabled("Cut", readonly || !caps.is_copyable(), Box::new(edit::Cut))
-            .menu_with_disabled("Copy", !caps.is_copyable(), Box::new(edit::Copy))
-            .menu_with_disabled("Paste", readonly, Box::new(edit::Paste))
+            .menu_with_disabled(
+                tr_static!("references-editor-menu-cut"),
+                readonly || !caps.is_copyable(),
+                Box::new(edit::Cut),
+            )
+            .menu_with_disabled(
+                tr_static!("references-editor-menu-copy"),
+                !caps.is_copyable(),
+                Box::new(edit::Copy),
+            )
+            .menu_with_disabled(
+                tr_static!("references-editor-menu-paste"),
+                readonly,
+                Box::new(edit::Paste),
+            )
             .separator()
-            .menu("Select All", Box::new(edit::SelectAll));
+            .menu(
+                tr_static!("references-editor-menu-select-all"),
+                Box::new(edit::SelectAll),
+            );
         owner.editor_resources(menu, pane, id, window, cx)
     })
 }
@@ -456,7 +474,7 @@ impl DotDir {
         self.compact_action(
             "send-results",
             "files",
-            "Send all results to Temporary Panel",
+            tr_static!("references-export-all-button-send-all-results-to-temporary-panel"),
             move |this, w, cx| {
                 if let Some((pane, _)) = this.tab_position(id) {
                     this.send_results_to_temp(pane, true, w, cx);
@@ -507,9 +525,9 @@ impl DotDir {
             return body
                 .p_3()
                 .child(if page.text_search.is_some() {
-                    "Searching…"
+                    tr_static!("references-render-references-searching")
                 } else {
-                    "Loading references…"
+                    tr_static!("references-render-references-loading-references")
                 })
                 .into_any_element();
         };
@@ -619,7 +637,7 @@ impl DotDir {
                     bar.child(self.compact_action(
                         "send-visible",
                         "filter",
-                        "Send visible results to Temporary Panel",
+                        tr_static!("references-render-references-send-visible-results-to-temporary-panel"),
                         move |this, w, cx| {
                             if let Some((pane, _)) = this.tab_position(id) {
                                 this.send_results_to_temp(pane, false, w, cx);
@@ -638,9 +656,9 @@ impl DotDir {
                                 "expand-all"
                             },
                             if collapse {
-                                "Collapse all"
+                                tr_static!("references-render-references-collapse-all")
                             } else {
-                                "Expand all"
+                                tr_static!("references-render-references-expand-all")
                             },
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -758,7 +776,7 @@ impl DotDir {
                                             this.compact_icon(
                                                 ("reveal-match", i),
                                                 "folder-opened",
-                                                "Reveal in opposite panel",
+                                                tr_static!("references-render-references-reveal-in-opposite-panel"),
                                             )
                                             .on_mouse_down(MouseButton::Left, preserve_result_focus)
                                             .on_click(
@@ -824,7 +842,7 @@ impl DotDir {
                 != Some(revision)
         {
             self.error(
-                "The archive changed or disappeared. Refresh the search results.",
+                tr_static!("references-visit-reference-the-archive-changed-or-disappeared-refresh"),
                 cx,
             );
             return;

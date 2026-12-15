@@ -225,7 +225,9 @@ impl HexView {
     ) -> Self {
         let len = buffer.read(cx).source.len();
         let focus = cx.focus_handle();
-        let offset = cx.new(|cx| InputState::new(window, cx).placeholder("Hex offset"));
+        let offset = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr_static!("hex-view-new-hex-offset"))
+        });
         let scrollbar = cx.new(|_| {
             SliderState::new()
                 .max(SCROLL_RANGE)
@@ -254,8 +256,9 @@ impl HexView {
                                 this.focus.focus(window, cx);
                             }
                             _ => {
-                                this.offset_error =
-                                    Some("Enter a hexadecimal offset within the file")
+                                this.offset_error = Some(tr_static!(
+                                    "hex-view-new-enter-a-hexadecimal-offset-within-the"
+                                ))
                             }
                         }
                         cx.notify();
@@ -512,10 +515,11 @@ impl HexView {
         label: &'static str,
         title: &'static str,
         selected: T,
-        choices: &'static [(&'static str, T)],
+        choices: &[(&'static str, T)],
         set: fn(&mut Self, T),
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let choices = choices.to_vec();
         let view = cx.weak_entity();
         Button::new(id)
             .small()
@@ -523,7 +527,7 @@ impl HexView {
             .accessibility_label(format!("{label}, {title}"))
             .icon(IconName::ChevronDown)
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, _| {
-                for &(name, value) in choices {
+                for &(name, value) in &choices {
                     let view = view.clone();
                     menu = menu.item(
                         PopupMenuItem::new(name)
@@ -549,14 +553,14 @@ impl HexView {
     ) -> Div {
         let read = |width| page?.unsigned_at(self.cursor, width, self.byte_order, edits);
         let byte = read(1).map_or_else(
-            || "Byte —".into(),
+            || tr_static!("hex-view-render-byte-inspector-byte").into(),
             |value| format!("Byte 0x{value:02X} · {value} dec"),
         );
         let width = self.integer_width;
         let width_label = INTEGER_WIDTHS
             .iter()
             .find_map(|&(label, value)| (value == width).then_some(label))
-            .unwrap_or("1 byte");
+            .unwrap_or(tr_static!("hex-view-render-byte-inspector-1-byte"));
         div()
             .flex()
             .flex_wrap()
@@ -573,7 +577,7 @@ impl HexView {
             )
             .child(Self::inspector_dropdown(
                 "byte-inspector-width",
-                "Integer width",
+                tr_static!("hex-view-render-byte-inspector-integer-width"),
                 width_label,
                 width,
                 &INTEGER_WIDTHS,
@@ -582,18 +586,24 @@ impl HexView {
             ))
             .when(width > 1, |inspector| {
                 let order_label = match self.byte_order {
-                    ByteOrder::Little => "Little endian",
-                    ByteOrder::Big => "Big endian",
+                    ByteOrder::Little => tr_static!("hex-view-render-byte-inspector-little-endian"),
+                    ByteOrder::Big => tr_static!("hex-view-render-byte-inspector-big-endian"),
                 };
                 inspector
                     .child(Self::inspector_dropdown(
                         "byte-inspector-order",
-                        "Byte order",
+                        tr_static!("hex-view-render-byte-inspector-byte-order"),
                         order_label,
                         self.byte_order,
                         &[
-                            ("Little endian", ByteOrder::Little),
-                            ("Big endian", ByteOrder::Big),
+                            (
+                                tr_static!("hex-view-render-byte-inspector-little-endian"),
+                                ByteOrder::Little,
+                            ),
+                            (
+                                tr_static!("hex-view-render-byte-inspector-big-endian"),
+                                ByteOrder::Big,
+                            ),
                         ],
                         |this, value| this.byte_order = value,
                         cx,
@@ -614,8 +624,12 @@ impl HexView {
                             div()
                                 .id("byte-inspector-end-of-file")
                                 .role(Role::Label)
-                                .aria_label("Not enough bytes")
-                                .child("Not enough bytes"),
+                                .aria_label(tr_static!(
+                                    "hex-view-render-byte-inspector-not-enough-bytes"
+                                ))
+                                .child(tr_static!(
+                                    "hex-view-render-byte-inspector-not-enough-bytes"
+                                )),
                         )
                     })
             })
@@ -754,17 +768,17 @@ impl Render for HexView {
             .map(|(_, _, text)| text.as_str());
         let error = self.offset_error.or(page_error);
         let status = if self.len == 0 {
-            "Empty file".into()
+            tr_static!("hex-view-render-empty-file").into()
         } else if buffer.saving {
-            "Saving…".into()
+            tr_static!("hex-view-render-saving").into()
         } else if self.readonly {
-            "Read only".into()
+            tr_static!("hex-view-render-read-only").into()
         } else if buffer.edits.len() == 1 {
-            "1 modified byte · F2 to save".into()
+            tr_static!("hex-view-render-1-modified-byte-f2-to").into()
         } else if buffer.dirty() {
             format!("{} modified bytes · F2 to save", buffer.edits.len())
         } else {
-            "Type hex digits to overwrite bytes".into()
+            tr_static!("hex-view-render-type-hex-digits-to-overwrite-bytes").into()
         };
         let info = format!("0x{:X} / {} bytes · {status}", self.cursor, self.len);
         let weak = cx.weak_entity();
@@ -817,11 +831,11 @@ impl Render for HexView {
                     .gap(px(8.))
                     .px(px(12.))
                     .child(div().text_size(px(12.)).text_color(p.muted).child(if dump {
-                        "Dump viewer"
+                        tr_static!("hex-view-render-dump-viewer")
                     } else if self.readonly {
-                        "Hex viewer"
+                        tr_static!("hex-view-render-hex-viewer")
                     } else {
-                        "Hex editor"
+                        tr_static!("hex-view-render-hex-editor")
                     }))
                     .child(div().w(px(166.)).child(Input::new(&self.offset))),
             )
@@ -860,7 +874,11 @@ impl Render for HexView {
                                     && current_page.and_then(|page| page.byte(first)).is_none()
                                     && page_error.is_none(),
                                 |view| {
-                                    view.child(div().text_color(p.muted).child("Loading bytes…"))
+                                    view.child(
+                                        div()
+                                            .text_color(p.muted)
+                                            .child(tr_static!("hex-view-render-loading-bytes")),
+                                    )
                                 },
                             )
                             .child(rows),
@@ -879,7 +897,9 @@ impl Render for HexView {
                                         Slider::new(&self.scrollbar)
                                             .vertical()
                                             .h_full()
-                                            .accessibility_label("File position")
+                                            .accessibility_label(tr_static!(
+                                                "hex-view-render-file-position"
+                                            ))
                                             .tab_stop(false),
                                     )
                                 }),

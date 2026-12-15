@@ -84,8 +84,15 @@ impl DotDir {
         self.show_modal(
             Modal::QuickPick {
                 request: extension_adapter::QuickPick {
-                    title: Some("Format Code With".into()),
-                    place_holder: Some("Choose a formatter for this operation".into()),
+                    title: Some(
+                        tr_static!("document-format-format-from-menu-format-code-with").into(),
+                    ),
+                    place_holder: Some(
+                        tr_static!(
+                            "document-format-format-from-menu-choose-a-formatter-for-this-operation"
+                        )
+                        .into(),
+                    ),
                     items,
                     match_on_description: true,
                     match_on_detail: false,
@@ -158,19 +165,33 @@ impl DotDir {
                             .as_ref()
                             .is_some_and(|k| lsp::kind_matches(k.as_str(), &kind))
                     }) else {
-                        return Ok("No import changes".into());
+                        return Ok(tr_static!(
+                            "document-format-run-native-source-action-no-import-changes"
+                        )
+                        .into());
                     };
                     let files =
                         serde_json::from_value(action.data.context("Missing workspace edits")?)?;
                     this.edit_workspace(files, window, cx, move |view, result, cx| match result {
                         Ok(_) => view.status = action.title,
-                        Err(e) => view.report_error("Source Action", &e, cx),
+                        Err(e) => view.report_error(
+                            tr_static!("document-format-run-native-source-action-source-action"),
+                            &e,
+                            cx,
+                        ),
                     });
-                    Ok("Applying changes…".to_string())
+                    Ok(
+                        tr_static!("document-format-run-native-source-action-applying-changes")
+                            .to_string(),
+                    )
                 })();
                 match result {
                     Ok(status) => this.status = status,
-                    Err(error) => this.report_error("Source Action", &error, cx),
+                    Err(error) => this.report_error(
+                        tr_static!("document-format-run-native-source-action-source-action"),
+                        &error,
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -228,15 +249,15 @@ impl DotDir {
                             input.update(cx, |editor, cx| batch.apply(editor, window, cx))
                         });
                         this.status = if changed {
-                            "Formatting applied"
+                            tr_static!("document-format-format-active-document-formatting-applied")
                         } else {
-                            "Formatter returned no changes"
+                            tr_static!("document-format-format-active-document-formatter-returned-no-changes")
                         }
                         .into();
                         Ok(())
                     });
                     if let Err(error) = result {
-                        this.report_error("Formatting", &error, cx);
+                        this.report_error(tr_static!("document-format-format-active-document-formatting"), &error, cx);
                     }
                     cx.notify();
                 });

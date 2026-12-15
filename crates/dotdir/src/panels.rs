@@ -25,18 +25,18 @@ fn modified(entry: &Entry) -> String {
 }
 fn kind(entry: &Entry) -> String {
     if entry.parent {
-        "Parent".into()
+        tr_static!("panels-kind-parent").into()
     } else if entry.symlink {
-        "Link".into()
+        tr_static!("panels-kind-link").into()
     } else if entry.directory {
-        "Folder".into()
+        tr_static!("panels-kind-folder").into()
     } else {
         entry
             .path
             .extension()
             .map(|s| s.to_string_lossy().to_uppercase())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "File".into())
+            .unwrap_or_else(|| tr_static!("panels-kind-file").into())
     }
 }
 
@@ -289,7 +289,7 @@ impl DotDir {
                         directory.id
                     )))
                     .role(Role::Label)
-                    .aria_label("Loading")
+                    .aria_label(tr_static!("panels-panel-item-loading"))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -302,7 +302,11 @@ impl DotDir {
                     .gap(px(5.))
                     .px(px(4.))
                     .child(Spinner::new().small())
-                    .child(text("Loading…").text_size(px(12.)).text_color(p.muted))
+                    .child(
+                        text(tr_static!("panels-panel-item-loading-305"))
+                            .text_size(px(12.))
+                            .text_color(p.muted),
+                    )
             } else {
                 div()
                     .id(SharedString::from(format!(
@@ -310,7 +314,7 @@ impl DotDir {
                         directory.id
                     )))
                     .role(Role::Label)
-                    .aria_label("Loading")
+                    .aria_label(tr_static!("panels-panel-item-loading"))
                     .flex()
                     .items_center()
                     .h(px(26.))
@@ -319,7 +323,11 @@ impl DotDir {
                     .text_size(px(12.))
                     .text_color(p.muted)
                     .child(Spinner::new().small())
-                    .child(text("Loading…").flex_1().min_w_0())
+                    .child(
+                        text(tr_static!("panels-panel-item-loading-322"))
+                            .flex_1()
+                            .min_w_0(),
+                    )
             };
             return item.into_any_element();
         }
@@ -810,9 +818,9 @@ impl DotDir {
                         .role(Role::Button)
                         .flex_none()
                         .aria_label(if direction < 0 {
-                            "Scroll columns left"
+                            tr_static!("panels-render-directory-scroll-columns-left")
                         } else {
-                            "Scroll columns right"
+                            tr_static!("panels-render-directory-scroll-columns-right")
                         })
                         .px(px(8.))
                         .text_color(p.muted)
@@ -874,7 +882,7 @@ impl DotDir {
                             div()
                                 .id(("column-header", directory.id))
                                 .role(Role::Button)
-                                .aria_label(format!("Column: {title}"))
+                                .aria_label(crate::tr!("panel-column", title = title.clone()))
                                 .h(px(26.))
                                 .flex_shrink_0()
                                 .px(px(10.))
@@ -981,19 +989,27 @@ impl DotDir {
                     .text_color(p.muted)
                     .bg(p.secondary);
                 for (label, command, width) in [
-                    ("Name", "sort-name", 0.),
-                    ("Size", "sort-size", 64.),
-                    ("Kind", "sort-extension", 60.),
-                    ("Modified", "sort-date", 126.),
+                    (tr_static!("panels-render-directory-name"), "sort-name", 0.),
+                    (tr_static!("panels-render-directory-size"), "sort-size", 64.),
+                    (
+                        tr_static!("panels-render-directory-kind"),
+                        "sort-extension",
+                        60.,
+                    ),
+                    (
+                        tr_static!("panels-render-directory-modified"),
+                        "sort-date",
+                        126.,
+                    ),
                 ] {
                     header = header.child(
                         div()
                             .id(SharedString::from(format!("sort-{pane}-{command}")))
                             .role(Role::Button)
-                            .aria_label(format!("Sort by {label}"))
+                            .aria_label(crate::tr!("panel-sort", label = label))
                             .when(width == 0., |s| s.flex_1().min_w_0())
                             .when(width > 0., |s| s.w(px(width)))
-                            .when(label == "Size", |s| s.text_right())
+                            .when(command == "sort-size", |s| s.text_right())
                             .cursor_pointer()
                             .hover(move |s| s.text_color(p.accent))
                             .child(label)
@@ -1027,15 +1043,15 @@ impl DotDir {
             .map(|e| e.size)
             .sum();
         let summary = if d.loading {
-            "Loading…".into()
+            tr_static!("panels-render-directory-loading").into()
         } else if !d.marked.is_empty() {
-            format!(
-                "{} marked · {}",
-                d.marked.len(),
-                human_size(d.selected().iter().map(|e| e.size).sum())
+            crate::tr!(
+                "panel-marked",
+                count = d.marked.len(),
+                size = human_size(d.selected().iter().map(|e| e.size).sum())
             )
         } else {
-            format!("{count} files, {}", human_size(bytes))
+            crate::tr!("panel-files", count = count, size = human_size(bytes))
         };
         let focused = d.focused();
         let status = focused
@@ -1043,8 +1059,8 @@ impl DotDir {
                 if e.directory {
                     let size = self.folder_sizes.readout(e.path_or_current(&d.path));
                     if e.parent {
-                        size.map(|s| format!("Current folder · {s}"))
-                            .unwrap_or_else(|| "Up".into())
+                        size.map(|s| crate::tr!("panel-current", size = s))
+                            .unwrap_or_else(|| tr_static!("panels-render-directory-up").into())
                     } else {
                         size.unwrap_or_else(|| "<DIR>".into())
                     }
@@ -1117,7 +1133,7 @@ impl DotDir {
                             div()
                                 .id(("folder-restricted-mode", pane))
                                 .role(Role::Button)
-                                .aria_label("Restricted Mode. Manage Workspace Trust")
+                                .aria_label(tr_static!("panels-render-directory-restricted-mode-manage-workspace-trust"))
                                 .flex()
                                 .items_center()
                                 .flex_shrink_0()
@@ -1128,9 +1144,9 @@ impl DotDir {
                                 .text_color(p.accent)
                                 .hover(move |s| s.bg(p.secondary))
                                 .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Shield).size(px(13.)))
-                                .child("Restricted Mode")
+                                .child(tr_static!("panels-render-directory-restricted-mode"))
                                 .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(
-                                    "Review folder trust to enable restricted extensions and workspace settings."
+                                    tr_static!("panels-render-directory-review-folder-trust-to-enable-restricted")
                                 ).build(window, cx))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.focus_pane(pane, window, cx);

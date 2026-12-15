@@ -117,9 +117,9 @@ impl PendingCall {
     }
     fn timeout(&self) -> &'static str {
         if self.claimed {
-            "Guest service timed out after dispatch. The outcome is unknown."
+            tr_static!("native-commands-timeout-guest-service-timed-out-after-dispatch")
         } else {
-            "Guest service expired before dispatch"
+            tr_static!("native-commands-timeout-guest-service-expired-before-dispatch")
         }
     }
 }
@@ -478,11 +478,17 @@ fn queued_service_deadlines_and_claims_are_per_invocation() {
     let mut cancelled = pending();
     let mut next = pending();
     assert!(!late.claim(late.deadline));
-    assert!(late.timeout().contains("before dispatch"));
+    assert_eq!(
+        late.timeout(),
+        tr_static!("native-commands-timeout-guest-service-expired-before-dispatch")
+    );
     cancelled.invocation.cancel();
     assert!(!cancelled.claim(now));
     assert!(next.claim(now));
     assert!(!next.claim(now));
     next.invocation.cancel();
-    assert!(next.timeout().contains("outcome is unknown"));
+    assert_eq!(
+        next.timeout(),
+        tr_static!("native-commands-timeout-guest-service-timed-out-after-dispatch")
+    );
 }

@@ -281,9 +281,9 @@ impl MediaViewer {
         let epoch = self.preview.epoch();
         let video = request.video();
         self.status = if video {
-            "Loading video…"
+            tr_static!("media-load-current-loading-video")
         } else {
-            "Loading image…"
+            tr_static!("media-load-current-loading-image")
         }
         .into();
         self.backend = Backend::Loading;
@@ -332,12 +332,12 @@ impl MediaViewer {
 
     fn set_image(&mut self, source: ImageSource) {
         self.backend = Backend::Image(source);
-        self.status = "Image · ← / → to navigate".into();
+        self.status = tr_static!("media-set-image-image-to").into();
     }
 
     fn set_error(&mut self, message: String) {
         self.backend = Backend::Error(message);
-        self.status = "Media unavailable".into();
+        self.status = tr_static!("media-set-error-media-unavailable").into();
     }
 
     fn set_native(
@@ -352,7 +352,7 @@ impl MediaViewer {
                 native.set_visible(self.visible);
                 self.backend = Backend::Native(native);
                 if !video {
-                    self.status = "Image · ← / → to navigate".into();
+                    self.status = tr_static!("media-set-native-image-to").into();
                 }
             }
             Err(error) => self.set_error(format!("{error:#}")),
@@ -364,33 +364,42 @@ impl MediaViewer {
                     cx.background_executor()
                         .timer(Duration::from_millis(200))
                         .await;
-                    let keep = this.update_in(cx, |this, _, cx| {
-                        let result = match &this.backend {
-                            Backend::Native(n) => n.playback_status(),
-                            _ => return false,
-                        };
-                        match result {
-                            Some(Ok(())) => {
-                                this.status = "Video · Space to play/pause · ← / → to navigate".into();
-                                cx.emit(MediaEvent::AvailabilityChanged);
-                                cx.notify();
-                                false
+                    let keep = this
+                        .update_in(cx, |this, _, cx| {
+                            let result = match &this.backend {
+                                Backend::Native(n) => n.playback_status(),
+                                _ => return false,
+                            };
+                            match result {
+                                Some(Ok(())) => {
+                                    this.status =
+                                        tr_static!("media-set-native-video-space-to-play-pause")
+                                            .into();
+                                    cx.emit(MediaEvent::AvailabilityChanged);
+                                    cx.notify();
+                                    false
+                                }
+                                Some(Err(e)) => {
+                                    this.set_error(format!("Cannot play this video: {e}"));
+                                    cx.emit(MediaEvent::Changed);
+                                    cx.notify();
+                                    false
+                                }
+                                None if started.elapsed() > Duration::from_secs(20) => {
+                                    this.set_error(
+                                        tr_static!(
+                                            "media-set-native-the-video-could-not-be-loaded"
+                                        )
+                                        .into(),
+                                    );
+                                    cx.emit(MediaEvent::Changed);
+                                    cx.notify();
+                                    false
+                                }
+                                None => true,
                             }
-                            Some(Err(e)) => {
-                                this.set_error(format!("Cannot play this video: {e}"));
-                                cx.emit(MediaEvent::Changed);
-                                cx.notify();
-                                false
-                            }
-                            None if started.elapsed() > Duration::from_secs(20) => {
-                                this.set_error("The video could not be loaded. Its format or codec may not be supported.".into());
-                                cx.emit(MediaEvent::Changed);
-                                cx.notify();
-                                false
-                            }
-                            None => true,
-                        }
-                    }).unwrap_or(false);
+                        })
+                        .unwrap_or(false);
                     if !keep {
                         break;
                     }
@@ -472,9 +481,9 @@ impl MediaViewer {
     }
     fn arrow(&self, delta: isize, cx: &Context<Self>) -> AnyElement {
         let label = if delta < 0 {
-            "Previous media"
+            tr_static!("media-arrow-previous-media")
         } else {
-            "Next media"
+            tr_static!("media-arrow-next-media")
         };
         div()
             .id(if delta < 0 {
@@ -527,7 +536,7 @@ impl Render for MediaViewer {
                             div()
                                 .p(px(24.))
                                 .text_color(rgb(0xffffff))
-                                .child("This image could not be decoded.")
+                                .child(tr_static!("media-render-this-image-could-not-be-decoded"))
                                 .into_any_element()
                         }),
                 )
@@ -607,9 +616,9 @@ impl Render for MediaViewer {
                             div()
                                 .id("media-external")
                                 .role(Role::Button)
-                                .aria_label("Open externally")
+                                .aria_label(tr_static!("media-render-open-externally"))
                                 .cursor_pointer()
-                                .child("Open externally")
+                                .child(tr_static!("media-render-open-externally"))
                                 .on_click(cx.listener(move |_, _, _, _| {
                                     let path = path.clone();
                                     std::thread::spawn(move || {

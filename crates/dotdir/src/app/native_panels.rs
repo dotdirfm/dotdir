@@ -234,7 +234,8 @@ impl DotDir {
     }
     pub(super) fn enqueue_native(&mut self, id: u64, event: serde_json::Value) {
         let Some(s) = self.native_panels.get_mut(&id) else {
-            self.status = "Panel provider unavailable".into();
+            self.status =
+                tr_static!("native-panels-enqueue-native-panel-provider-unavailable").into();
             return;
         };
         if event["type"] == "refresh" {
@@ -243,11 +244,14 @@ impl DotDir {
         }
         if s.worker.is_none() && s.pending.is_none() {
             s.due = Some(Instant::now());
-            self.status = "Refreshing panel. Try the action again.".into();
+            self.status =
+                tr_static!("native-panels-enqueue-native-refreshing-panel-try-the-action-again")
+                    .into();
             return;
         }
         if s.queued.is_some() || matches!(s.pending, Some((true, _))) {
-            self.status = "Panel action already in progress".into();
+            self.status =
+                tr_static!("native-panels-enqueue-native-panel-action-already-in-progress").into();
             return;
         }
         if let Ok(request @ Request::Action { .. }) = serde_json::from_value(event) {
@@ -280,7 +284,8 @@ impl DotDir {
                     && (l.guest.is_some() || l.path != "Provider unavailable")
                 {
                     *l = Listing::pending(owner, l.title.clone());
-                    l.path = "Provider unavailable".into();
+                    l.path =
+                        tr_static!("native-panels-poll-native-panels-provider-unavailable").into();
                     cx.notify();
                 }
                 continue;

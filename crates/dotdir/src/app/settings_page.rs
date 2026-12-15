@@ -39,10 +39,10 @@ impl Category {
     fn label(&self) -> &str {
         match self {
             Self::DotDir => "DotDir",
-            Self::Editor => "Text Editor",
-            Self::Terminal => "Terminal",
-            Self::Updates => "Application Updates",
-            Self::Extensions => "Extensions",
+            Self::Editor => tr_static!("settings-page-label-text-editor"),
+            Self::Terminal => tr_static!("settings-page-label-terminal"),
+            Self::Updates => tr_static!("settings-page-label-application-updates"),
+            Self::Extensions => tr_static!("settings-page-label-extensions"),
             Self::Extension(name) => name,
             Self::Section(name, group) => group
                 .strip_prefix(name)
@@ -106,7 +106,9 @@ impl Page {
         cx: &mut Context<DotDir>,
     ) -> Self {
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search settings or filter by @lang:rust")
+            InputState::new(window, cx).placeholder(tr_static!(
+                "settings-page-new-search-settings-or-filter-by-lang-rust"
+            ))
         });
         let subscription = cx.subscribe(&search, move |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -303,7 +305,11 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         if let Err(e) = self.save_setting(target, value, cx) {
-            self.report_error("Could Not Save Setting", &e, cx);
+            self.report_error(
+                tr_static!("settings-page-change-setting-could-not-save-setting"),
+                &e,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -365,7 +371,9 @@ impl DotDir {
         let mut nav = div()
             .id(("settings-categories", id as usize))
             .role(Role::Tree)
-            .aria_label("Settings categories")
+            .aria_label(tr_static!(
+                "settings-page-settings-tree-settings-categories"
+            ))
             .track_focus(&page.tree_focus)
             .tab_index(0)
             .track_scroll(&page.tree_scroll)
@@ -502,14 +510,19 @@ impl DotDir {
             .filter(|s| !s.starts_with("@lang:"))
             .collect::<Vec<_>>()
             .join(" ");
-        let mut header = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .p(px(8.))
-            .child(Input::new(&page.search).aria_label("Search settings"));
+        let mut header = div().flex().flex_col().gap(px(6.)).p(px(8.)).child(
+            Input::new(&page.search).aria_label(tr_static!(
+                "settings-page-render-settings-page-search-settings"
+            )),
+        );
         let mut scopes = div().flex().items_center().gap(px(6.));
-        for (workspace, label) in [(false, "User"), (true, "Workspace")] {
+        for (workspace, label) in [
+            (false, tr_static!("settings-page-render-settings-page-user")),
+            (
+                true,
+                tr_static!("settings-page-render-settings-page-workspace"),
+            ),
+        ] {
             if workspace && page.root.is_none() {
                 continue;
             }
@@ -560,7 +573,7 @@ impl DotDir {
                 text(if query.is_empty() {
                     page.category.label().to_owned()
                 } else {
-                    "Search results".into()
+                    tr_static!("settings-page-render-settings-page-search-results").into()
                 })
                 .text_size(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -654,24 +667,29 @@ impl DotDir {
                     .iter()
                     .any(|id| id == key || key.starts_with(&format!("{id}.")))
             {
-                "Ignored in Restricted Mode".into()
+                tr_static!("settings-page-render-settings-page-ignored-in-restricted-mode").into()
             } else if explicit && page.workspace {
-                "Workspace override".into()
+                tr_static!("settings-page-render-settings-page-workspace-override").into()
             } else if explicit {
-                "User override".into()
+                tr_static!("settings-page-render-settings-page-user-override").into()
             } else if scope
                 .and_then(|p| prefs.workspaces.get(p))
                 .is_some_and(|m| m.contains_key(key))
             {
-                "Inherited from profile workspace settings".into()
+                tr_static!(
+                    "settings-page-render-settings-page-inherited-from-profile-workspace-settings"
+                )
+                .into()
             } else if prefs.configuration.contains_key(key) {
-                "User override".into()
+                tr_static!("settings-page-render-settings-page-user-override").into()
             } else {
                 self.config_catalog
                     .sources
                     .get(key)
                     .map(|source| format!("Default from {source}"))
-                    .unwrap_or_else(|| "No default".into())
+                    .unwrap_or_else(|| {
+                        tr_static!("settings-page-render-settings-page-no-default").into()
+                    })
             };
             let field = Field {
                 target: target.clone(),
@@ -712,8 +730,10 @@ impl DotDir {
                 && let Some(summary) = crate::policy::managed_approvals()
             {
                 body = body.child(
-                    row.child("Locked by organization policy")
-                        .children(summary.lines().map(|line| div().child(line.to_owned()))),
+                    row.child(tr_static!(
+                        "settings-page-render-settings-page-locked-by-organization-policy"
+                    ))
+                    .children(summary.lines().map(|line| div().child(line.to_owned()))),
                 );
                 continue;
             }
@@ -733,7 +753,7 @@ impl DotDir {
                 .when(explicit, |s| {
                     s.child(self.button(
                         SharedString::from(format!("reset-{id}-{key}")),
-                        "Reset",
+                        tr_static!("settings-page-render-settings-page-reset"),
                         move |this, _, cx| this.change_setting(target.clone(), None, cx),
                         cx,
                     ))
@@ -742,7 +762,12 @@ impl DotDir {
             body = body.child(row);
         }
         if count == 0 && !has_native {
-            body = body.child(text("No matching settings").text_color(p.muted));
+            body = body.child(
+                text(tr_static!(
+                    "settings-page-render-settings-page-no-matching-settings"
+                ))
+                .text_color(p.muted),
+            );
         }
         if count > page.limit {
             body = body.child(self.button(

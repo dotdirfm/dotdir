@@ -120,7 +120,9 @@ impl View {
             fs,
             path,
             provider,
-            input: cx.new(|cx| InputState::new(w, cx).placeholder("Sample text")),
+            input: cx.new(|cx| {
+                InputState::new(w, cx).placeholder(tr_static!("native-viewer-new-sample-text"))
+            }),
             data: Value::Null,
             image: None,
             page: 0,
@@ -151,7 +153,8 @@ impl View {
             .is_some_and(|a| a.read(cx).provider(&self.path).as_ref() == Some(&self.provider))
             || save && !self.writable(cx)
         {
-            self.error = "Viewer disabled or workspace access denied".into();
+            self.error =
+                tr_static!("native-viewer-load-viewer-disabled-or-workspace-access-denied").into();
             cx.notify();
             return;
         }
@@ -201,16 +204,20 @@ impl Render for View {
             .overflow_hidden();
         let mut bar = div().flex().items_center().gap_2();
         if self.busy {
-            bar = bar.child("Loading…")
+            bar = bar.child(tr_static!("native-viewer-render-loading"))
         } else if !self.edit.is_null() {
             bar = bar
                 .child(Input::new(&self.input))
-                .child(Button::new("save-cell").label("Save cell").on_click(
-                    cx.listener(|s, _, _, cx| s.load(s.page, s.data["table"].clone(), true, cx)),
-                ))
+                .child(
+                    Button::new("save-cell")
+                        .label(tr_static!("native-viewer-render-save-cell"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.load(s.page, s.data["table"].clone(), true, cx)
+                        })),
+                )
                 .child(
                     Button::new("cancel-cell")
-                        .label("Cancel")
+                        .label(tr_static!("native-viewer-render-cancel"))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.edit = Value::Null;
                             s.error.clear();
@@ -221,12 +228,22 @@ impl Render for View {
             for (id, label, page, visible) in [
                 (
                     "prev",
-                    "Previous",
+                    tr_static!("native-viewer-render-previous"),
                     self.page.saturating_sub(1),
                     self.page > 0,
                 ),
-                ("next", "Next", self.page + 1, self.data["more"] == true),
-                ("refresh", "Refresh", self.page, true),
+                (
+                    "next",
+                    tr_static!("native-viewer-render-next"),
+                    self.page + 1,
+                    self.data["more"] == true,
+                ),
+                (
+                    "refresh",
+                    tr_static!("native-viewer-render-refresh"),
+                    self.page,
+                    true,
+                ),
             ] {
                 if visible {
                     bar = bar.child(Button::new(id).label(label).on_click(cx.listener(
@@ -237,9 +254,11 @@ impl Render for View {
             bar = bar.child(self.data["title"].as_str().unwrap_or_default().to_owned());
             if self.provider.0 == "dotdirfm.font" {
                 bar = bar.child(Input::new(&self.input)).child(
-                    Button::new("sample").label("Apply").on_click(
-                        cx.listener(|s, _, _, cx| s.load(s.page, Value::Null, false, cx)),
-                    ),
+                    Button::new("sample")
+                        .label(tr_static!("native-viewer-render-apply"))
+                        .on_click(
+                            cx.listener(|s, _, _, cx| s.load(s.page, Value::Null, false, cx)),
+                        ),
                 )
             }
         }
@@ -349,9 +368,9 @@ impl Render for View {
             grid = grid.child(line)
         }
         body.child(if writable {
-            "Select a writable cell to edit it."
+            tr_static!("native-viewer-render-select-a-writable-cell-to-edit")
         } else {
-            "Read-only"
+            tr_static!("native-viewer-render-read-only")
         })
         .child(div().flex().flex_1().min_h_0().child(tables).child(grid))
     }

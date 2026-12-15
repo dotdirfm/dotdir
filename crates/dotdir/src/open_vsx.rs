@@ -138,7 +138,11 @@ impl Entry {
             namespace: namespace.into(),
             name: name.into(),
             display_name: Some(m.name().into()),
-            description: m.description.clone(),
+            description: match m.id() {
+                "dotdir.image-viewer" => Some(crate::tr!("media-description")),
+                "dotdir.temporary-panel" => Some(crate::tr!("temporary-description")),
+                _ => m.description.clone(),
+            },
             version: m.version.clone(),
             download_count: None,
             average_rating: None,

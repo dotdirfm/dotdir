@@ -52,7 +52,7 @@ impl DotDir {
                     |settings| settings.vscode.set_show_inlay_hints(enabled),
                     cx,
                 ) {
-                    self.report_error("Could Not Save Inlay Hint Preference", &error, cx);
+                    self.report_error(tr_static!("editor-commands-run-editor-command-could-not-save-inlay-hint-preference"), &error, cx);
                 }
                 self.update_inlay_hints(window, cx);
             }

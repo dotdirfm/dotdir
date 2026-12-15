@@ -344,8 +344,11 @@ impl DotDir {
                                     revision,
                                     offset,
                                 },
-                                "Rename Symbol",
-                                "Enter the new name for this symbol across the project.".into(),
+                                tr_static!("symbol-commands-request-symbol-rename-symbol"),
+                                tr_static!(
+                                    "symbol-commands-request-symbol-enter-the-new-name-for-this"
+                                )
+                                .into(),
                                 name.or(fallback).unwrap_or_default(),
                                 window,
                                 cx,
@@ -364,7 +367,11 @@ impl DotDir {
                                     Ok(count) => {
                                         view.status = format!("Renamed symbol in {count} file(s)")
                                     }
-                                    Err(error) => view.report_error("Rename Symbol", &error, cx),
+                                    Err(error) => view.report_error(
+                                        tr_static!("symbol-commands-request-symbol-rename-symbol"),
+                                        &error,
+                                        cx,
+                                    ),
                                 },
                             );
                         }
@@ -375,11 +382,19 @@ impl DotDir {
                 if let Err(error) = result {
                     this.report_error(
                         match method {
-                            "textDocument/references" => "Find References",
-                            "textDocument/implementation" => "Go to Implementation",
-                            "textDocument/declaration" => "Go to Declaration",
-                            "textDocument/typeDefinition" => "Go to Type Definition",
-                            _ => "Rename Symbol",
+                            "textDocument/references" => {
+                                tr_static!("symbol-commands-request-symbol-find-references")
+                            }
+                            "textDocument/implementation" => {
+                                tr_static!("symbol-commands-request-symbol-go-to-implementation")
+                            }
+                            "textDocument/declaration" => {
+                                tr_static!("symbol-commands-request-symbol-go-to-declaration")
+                            }
+                            "textDocument/typeDefinition" => {
+                                tr_static!("symbol-commands-request-symbol-go-to-type-definition")
+                            }
+                            _ => tr_static!("symbol-commands-request-symbol-rename-symbol"),
                         },
                         &error,
                         cx,
@@ -452,9 +467,15 @@ impl DotDir {
             .sort_by(|a, b| (a.uri.as_str(), a.range.start).cmp(&(b.uri.as_str(), b.range.start)));
         locations.dedup_by(|a, b| a.uri == b.uri && a.range.start == b.range.start);
         let title = match method {
-            "textDocument/implementation" => "Implementations",
-            "textDocument/declaration" => "Declarations",
-            "textDocument/typeDefinition" => "Type definitions",
+            "textDocument/implementation" => {
+                tr_static!("symbol-commands-show-symbol-locations-implementations")
+            }
+            "textDocument/declaration" => {
+                tr_static!("symbol-commands-show-symbol-locations-declarations")
+            }
+            "textDocument/typeDefinition" => {
+                tr_static!("symbol-commands-show-symbol-locations-type-definitions")
+            }
             _ => unreachable!(),
         };
         if locations.is_empty() {
@@ -698,7 +719,11 @@ impl DotDir {
         let finish = move |view: &mut Self, result: Result<usize>, cx: &mut Context<Self>| {
             let success = result.is_ok();
             if let Err(e) = result {
-                view.report_error("Could Not Apply File Edits", &e, cx);
+                view.report_error(
+                    tr_static!("symbol-commands-apply-prepared-imports-could-not-apply-file-edits"),
+                    &e,
+                    cx,
+                );
             }
             notify(view, success, cx);
         };

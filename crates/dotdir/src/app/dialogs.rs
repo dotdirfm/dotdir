@@ -13,11 +13,11 @@ impl DotDir {
     ) {
         let rename = single && moving;
         let verb = if rename {
-            "Rename or move"
+            tr_static!("dialogs-prompt-file-transfer-rename-or-move")
         } else if moving {
-            "Move"
+            tr_static!("dialogs-prompt-file-transfer-move")
         } else {
-            "Copy"
+            tr_static!("dialogs-prompt-file-transfer-copy")
         };
         let description = if sources.len() == 1 {
             format!("{verb} {}", sources[0].label())
@@ -119,7 +119,11 @@ impl DotDir {
         let source_watch = match Self::watch_prompt(&kind, window, cx) {
             Ok(watch) => watch,
             Err(error) => {
-                self.report_error("Cannot access selection", &error.into(), cx);
+                self.report_error(
+                    tr_static!("dialogs-prompt-cannot-access-selection"),
+                    &error.into(),
+                    cx,
+                );
                 return;
             }
         };
@@ -235,7 +239,7 @@ impl DotDir {
         let name = if valid_name(&name) {
             name
         } else {
-            "Archive".into()
+            tr_static!("dialogs-prompt-create-archive-archive").into()
         };
         let filename = format!("{name}.{}", format.creation().unwrap().suffix);
         let path = self.cwd(self.active).join(filename);
@@ -390,17 +394,25 @@ impl DotDir {
                         self.filesystems.clone(),
                     )
                 }) {
-                    self.report_error("File operation", &error, cx);
+                    self.report_error(
+                        tr_static!("dialogs-accept-create-archive-file-operation"),
+                        &error,
+                        cx,
+                    );
                 };
             }
-            Err(error) => self.report_error("Create Archive", &error, cx),
+            Err(error) => self.report_error(
+                tr_static!("dialogs-accept-create-archive-create-archive"),
+                &error,
+                cx,
+            ),
         }
         cx.notify();
     }
 
     pub fn show_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if matches!(&modal, Modal::Toolbar(_)) {
-            "Search commands to add"
+            tr_static!("dialogs-show-modal-search-commands-to-add")
         } else {
             ""
         };

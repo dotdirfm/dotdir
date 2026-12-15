@@ -174,7 +174,7 @@ impl DotDir {
                     doc.receive_text(window, cx);
                     this.finish_extension_save(id, false, cx);
                     this.release_unused_documents(cx);
-                    this.status = "Document or workspace changed during save. Save again to write your edits.".into();
+                    this.status = tr_static!("save-participants-run-save-participant-document-or-workspace-changed-during-save").into();
                     cx.notify();
                     return;
                 }
@@ -184,7 +184,7 @@ impl DotDir {
                             input.update(cx, |editor, cx| batch.apply(editor, window, cx));
                         }
                     }
-                    Err(error) => this.extension_logs.source("dotdir", "Save participants").error(&format!("{error:#}")),
+                    Err(error) => this.extension_logs.source("dotdir", tr_static!("save-participants-run-save-participant-save-participants")).error(&format!("{error:#}")),
                 }
                 this.run_save_participant(id, path, expected, next, window, cx);
             });

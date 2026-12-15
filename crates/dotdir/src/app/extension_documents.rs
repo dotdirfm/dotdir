@@ -328,8 +328,15 @@ impl DotDir {
         let answer = window.prompt(
             PromptLevel::Info,
             &format!("Open an external link in {id}?"),
-            Some("Continue only if you expected this request."),
-            &["Cancel", "Open"],
+            Some(tr_static!(
+                "extension-documents-poll-callback-continue-only-if-you-expected-this"
+            )),
+            &[
+                gpui_kit::PromptButton::cancel(tr_static!(
+                    "extension-documents-poll-callback-cancel"
+                )),
+                gpui_kit::PromptButton::new(tr_static!("extension-documents-poll-callback-open")),
+            ],
             cx,
         );
         self.extension_documents.prompting_callback = true;

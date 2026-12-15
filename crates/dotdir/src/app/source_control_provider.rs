@@ -108,7 +108,7 @@ impl DotDir {
         let provider = state.provider.clone();
         let message = page.message.clone();
         if !self.settings.vscode.enabled(&provider.id) {
-            self.error("Enable this Source Control extension in Extensions.", cx);
+            self.error(tr_static!("source-control-provider-run-external-source-control-enable-this-source-control-extension-in"), cx);
             return;
         }
         if !self.settings.trusts(&root) {
@@ -127,7 +127,7 @@ impl DotDir {
             })
         {
             self.error(
-                "Save or close unsaved editors in this working copy first.",
+                tr_static!("source-control-provider-run-external-source-control-save-or-close-unsaved-editors-in"),
                 cx,
             );
             return;
@@ -178,7 +178,7 @@ impl DotDir {
                             state.history = None;
                             if state.notice.is_empty() {
                                 state.notice = if text.trim().is_empty() {
-                                    "Operation completed.".into()
+                                    tr_static!("source-control-provider-run-external-source-control-operation-completed").into()
                                 } else {
                                     text.trim().to_owned()
                                 };
@@ -272,7 +272,7 @@ impl DotDir {
                             header.child(self.scm_icon(
                                 ("scm-provider-update", id),
                                 "cloud-download",
-                                "Update working copy",
+                                tr_static!("source-control-provider-render-external-source-control-update-working-copy"),
                                 move |this, w, cx| {
                                     this.run_external_source_control(id, Request::Update, w, cx);
                                 },
@@ -284,7 +284,7 @@ impl DotDir {
                         header.child(self.scm_icon(
                             ("scm-provider-refresh", id),
                             "refresh",
-                            "Refresh changes",
+                            tr_static!("source-control-provider-render-external-source-control-refresh-changes"),
                             move |this, w, cx| {
                                 this.run_external_source_control(id, Request::Status, w, cx);
                             },
@@ -294,7 +294,9 @@ impl DotDir {
                     .child(self.scm_list_options(page, cx)),
             );
         if state.busy {
-            body = body.child(div().text_color(p.muted).child("Working…"));
+            body = body.child(div().text_color(p.muted).child(tr_static!(
+                "source-control-provider-render-external-source-control-working"
+            )));
         }
         if !state.notice.is_empty() {
             let message = state.notice.lines().take(6).collect::<Vec<_>>().join("\n");
@@ -302,7 +304,7 @@ impl DotDir {
         }
         if !self.settings.vscode.enabled(&state.provider.id) {
             return body
-                .child("Enable this Source Control extension in Extensions.")
+                .child(tr_static!("source-control-provider-render-external-source-control-enable-this-source-control-extension-in"))
                 .into_any_element();
         }
         if !self.settings.trusts(&page.root) {
@@ -310,7 +312,7 @@ impl DotDir {
             return body
                 .child(self.button(
                     ("scm-provider-trust", id),
-                    "Review workspace trust…",
+                    tr_static!("source-control-provider-render-external-source-control-review-workspace-trust"),
                     move |this, w, cx| {
                         this.open_workspace_trust(Some(root.clone()), w, cx);
                     },
@@ -327,7 +329,7 @@ impl DotDir {
                         .gap_2()
                         .child(self.button(
                             ("scm-provider-back", id),
-                            "Back to changes",
+                            tr_static!("source-control-provider-render-external-source-control-back-to-changes"),
                             move |this, _, cx| {
                                 if let Some(state) =
                                     this.scm_page(id).and_then(|p| p.external.as_mut())
@@ -348,7 +350,7 @@ impl DotDir {
                         .overflow_scroll()
                         .font_family("Consolas")
                         .child(if diff.is_empty() {
-                            "No differences.".into()
+                            tr_static!("source-control-provider-render-external-source-control-no-differences").into()
                         } else {
                             diff.clone()
                         }),
@@ -371,7 +373,9 @@ impl DotDir {
                             .gap_2()
                             .child(self.button(
                                 ("scm-provider-cancel", id),
-                                "Cancel",
+                                tr_static!(
+                                    "source-control-provider-render-external-source-control-cancel"
+                                ),
                                 move |this, _, cx| {
                                     if let Some(state) =
                                         this.scm_page(id).and_then(|p| p.external.as_mut())
@@ -384,7 +388,9 @@ impl DotDir {
                             ))
                             .child(self.button(
                                 ("scm-provider-revert", id),
-                                "Revert",
+                                tr_static!(
+                                    "source-control-provider-render-external-source-control-revert"
+                                ),
                                 move |this, w, cx| {
                                     let Some(state) =
                                         this.scm_page(id).and_then(|p| p.external.as_mut())
@@ -443,7 +449,7 @@ impl DotDir {
                     }))
                     .child(
                         Textarea::new(&page.message)
-                            .aria_label("Commit message")
+                            .aria_label(tr_static!("source-control-provider-render-external-source-control-commit-message"))
                             .bg(p.input)
                             .rounded_md()
                             .p_2(),
@@ -451,7 +457,7 @@ impl DotDir {
                     .when(commit_ready, |compose| {
                         compose.child(self.primary_button(
                             ("scm-provider-commit", id),
-                            "Commit working copy",
+                            tr_static!("source-control-provider-render-external-source-control-commit-working-copy"),
                             move |this, w, cx| this.commit_external(id, w, cx),
                             cx,
                         ))
@@ -500,12 +506,9 @@ impl DotDir {
         let busy = state.busy;
         let root = page.root.clone();
         if rows.is_empty() {
-            body = body.child(
-                div()
-                    .flex_1()
-                    .text_color(p.muted)
-                    .child("Working copy is clean."),
-            );
+            body = body.child(div().flex_1().text_color(p.muted).child(tr_static!(
+                "source-control-provider-render-external-source-control-working-copy-is-clean"
+            )));
         } else {
             body = body.child(
                 uniform_list(
@@ -563,12 +566,12 @@ impl DotDir {
                             div()
                                 .flex_1()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Recent revisions"),
+                                .child(tr_static!("source-control-provider-render-external-source-control-recent-revisions")),
                         )
                         .when(!state.busy, |bar| {
                             bar.child(self.button(
                                 ("scm-provider-history", id),
-                                "Load history",
+                                tr_static!("source-control-provider-render-external-source-control-load-history"),
                                 move |this, w, cx| {
                                     this.run_external_source_control(id, Request::History, w, cx);
                                 },
@@ -730,7 +733,7 @@ impl DotDir {
             row = row.child(reveal_row_action(self.scm_icon(
                 ("scm-provider-add", i),
                 "add",
-                "Add to version control",
+                tr_static!("source-control-provider-external-file-row-add-to-version-control"),
                 move |this, w, cx| {
                     this.run_external_source_control(id, Request::Add { path: path.clone() }, w, cx)
                 },
@@ -742,7 +745,9 @@ impl DotDir {
             row = row.child(reveal_row_action(self.scm_icon(
                 ("scm-provider-delete-missing", i),
                 "remove",
-                "Schedule missing path for deletion",
+                tr_static!(
+                    "source-control-provider-external-file-row-schedule-missing-path-for-deletion"
+                ),
                 move |this, w, cx| {
                     this.run_external_source_control(
                         id,
@@ -759,7 +764,7 @@ impl DotDir {
             row = row.child(reveal_row_action(self.scm_icon(
                 ("scm-provider-undo", i),
                 "discard",
-                "Revert changes…",
+                tr_static!("source-control-provider-external-file-row-revert-changes"),
                 move |this, _, cx| {
                     if let Some(state) = this.scm_page(id).and_then(|p| p.external.as_mut()) {
                         state.confirm = Some(path.clone());

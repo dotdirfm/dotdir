@@ -120,7 +120,11 @@ impl DotDir {
                         .operation
                         .start(|| Operation::remove_quarantine(id, paths))
                     {
-                        self.report_error("File operation", &error, cx);
+                        self.report_error(
+                            tr_static!("view-commands-run-view-command-file-operation"),
+                            &error,
+                            cx,
+                        );
                     };
                 }
             }

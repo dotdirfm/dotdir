@@ -32,13 +32,16 @@ impl DotDir {
             });
         if let Some((path, saving, dirty)) = document {
             if saving {
-                self.error("Wait for the save to finish", cx);
+                self.error(
+                    tr_static!("window-lifecycle-request-close-tab-wait-for-the-save-to-finish"),
+                    cx,
+                );
                 return;
             }
             if dirty {
                 self.prompt(
                     PromptKind::CloseTab { pane, id },
-                    "Unsaved changes",
+                    tr_static!("window-lifecycle-request-close-tab-unsaved-changes"),
                     format!("Discard changes to {}?", path.display()),
                     String::new(),
                     window,
@@ -82,7 +85,7 @@ impl DotDir {
         for tab in others {
             if let Some((_, saving, modified)) = self.file_changes(&tab.content, cx) {
                 if saving && !survives(&tab.content) {
-                    self.error("Wait for pending saves before closing tabs", cx);
+                    self.error(tr_static!("window-lifecycle-request-close-other-tabs-wait-for-pending-saves-before-closing"), cx);
                     return;
                 }
                 dirty |= modified && !survives(&tab.content);
@@ -91,8 +94,11 @@ impl DotDir {
         if dirty {
             self.prompt(
                 PromptKind::CloseOtherTabs { pane, keep, ids },
-                "Unsaved changes",
-                "Discard unsaved changes in the other tabs?".into(),
+                tr_static!("window-lifecycle-request-close-other-tabs-unsaved-changes"),
+                tr_static!(
+                    "window-lifecycle-request-close-other-tabs-discard-unsaved-changes-in-the-other"
+                )
+                .into(),
                 String::new(),
                 window,
                 cx,
@@ -179,7 +185,9 @@ impl DotDir {
         #[cfg(windows)]
         if matches!(self.modal, Some(Modal::DeleteLocked { .. })) {
             self.error(
-                "Respond to or cancel the pending file prompt before closing this window.",
+                tr_static!(
+                    "window-lifecycle-request-close-window-respond-to-or-cancel-the-pending"
+                ),
                 cx,
             );
             return;
@@ -193,14 +201,18 @@ impl DotDir {
             )
         ) {
             self.error(
-                "Respond to or cancel the pending file prompt before closing this window.",
+                tr_static!(
+                    "window-lifecycle-request-close-window-respond-to-or-cancel-the-pending"
+                ),
                 cx,
             );
             return;
         }
         if self.market.operations.busy() {
             self.error(
-                "Wait for the extension installation to finish before closing this window.",
+                tr_static!(
+                    "window-lifecycle-request-close-window-wait-for-the-extension-installation-to"
+                ),
                 cx,
             );
             return;
@@ -211,7 +223,12 @@ impl DotDir {
             .flat_map(|pane| &pane.tabs)
             .filter_map(|tab| self.file_changes(&tab.content, cx));
         if documents.any(|(_, saving, _)| saving) {
-            self.error("Wait for pending saves before closing", cx);
+            self.error(
+                tr_static!(
+                    "window-lifecycle-request-close-window-wait-for-pending-saves-before-closing"
+                ),
+                cx,
+            );
             return;
         }
         let keep = self.keep_on_window_close();
@@ -221,15 +238,15 @@ impl DotDir {
             let mut message = String::new();
             if dirty {
                 message.push_str(if keep {
-                    "Local text drafts will be restored. Discard other unsaved changes and cancel active operations?"
+                    tr_static!("window-lifecycle-request-close-window-local-text-drafts-will-be-restored")
                 } else {
-                    "Discard unsaved buffers and cancel any active operation in this window?"
+                    tr_static!("window-lifecycle-request-close-window-discard-unsaved-buffers-and-cancel-any")
                 });
             }
             append_terminal_warning(&mut message, running);
             self.prompt(
                 PromptKind::Quit,
-                "Close Window",
+                tr_static!("window-lifecycle-request-close-window-close-window"),
                 message,
                 String::new(),
                 window,
@@ -245,7 +262,13 @@ impl DotDir {
             self.workspace
                 .close_window(self.window_id, self.keep_on_window_close())
         }) {
-            self.report_error("Could not preserve window session", &error, cx);
+            self.report_error(
+                tr_static!(
+                    "window-lifecycle-finish-close-window-could-not-preserve-window-session"
+                ),
+                &error,
+                cx,
+            );
             return;
         }
         self.shutting_down = true;
@@ -314,19 +337,24 @@ impl DotDir {
         }
         if busy {
             self.error(
-                "Finish or cancel pending operations before quitting DotDir.",
+                tr_static!(
+                    "window-lifecycle-exit-application-finish-or-cancel-pending-operations-before"
+                ),
                 cx,
             );
         } else if dirty && action == ExitAction::Restart {
             self.error(crate::tr!("language-restart-unsaved"), cx);
         } else if dirty && action == ExitAction::InstallUpdate {
             self.error(
-                "Save or close changes that cannot be restored before updating.",
+                tr_static!("window-lifecycle-exit-application-save-or-close-changes-that-cannot"),
                 cx,
             );
         } else if (dirty || running > 0) && !confirmed {
             let mut message = if dirty {
-                "Discard unsaved changes that cannot be restored across all windows?".to_owned()
+                tr_static!(
+                    "window-lifecycle-exit-application-discard-unsaved-changes-that-cannot-be"
+                )
+                .to_owned()
             } else {
                 String::new()
             };
@@ -335,8 +363,12 @@ impl DotDir {
                 PromptKind::QuitApplication { action },
                 &match action {
                     ExitAction::Restart => crate::tr!("language-restart-title"),
-                    ExitAction::InstallUpdate => "Restart to Update".to_owned(),
-                    ExitAction::Quit => "Quit DotDir".to_owned(),
+                    ExitAction::InstallUpdate => {
+                        tr_static!("window-lifecycle-exit-application-restart-to-update").to_owned()
+                    }
+                    ExitAction::Quit => {
+                        tr_static!("window-lifecycle-exit-application-quit-dotdir").to_owned()
+                    }
                 },
                 message,
                 String::new(),
@@ -354,13 +386,23 @@ impl DotDir {
                 Ok(())
             })();
             if let Err(e) = result {
-                self.report_error("Could not preserve window sessions", &e, cx);
+                self.report_error(
+                    tr_static!(
+                        "window-lifecycle-exit-application-could-not-preserve-window-sessions"
+                    ),
+                    &e,
+                    cx,
+                );
                 return;
             }
             if action == ExitAction::InstallUpdate
                 && let Err(e) = desktop_update_ui::install()
             {
-                self.report_error("Could not install DotDir update", &e, cx);
+                self.report_error(
+                    tr_static!("window-lifecycle-exit-application-could-not-install-dotdir-update"),
+                    &e,
+                    cx,
+                );
                 return;
             }
             self.shutting_down = true;

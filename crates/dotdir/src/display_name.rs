@@ -27,13 +27,21 @@ pub(crate) fn name_warning(name: &str) -> Option<&'static str> {
         }
     }
     if reorders {
-        Some("Name contains characters that reverse the displayed text")
+        Some(tr_static!(
+            "display-name-name-warning-name-contains-characters-that-reverse-the"
+        ))
     } else if control {
-        Some("Name contains control characters")
+        Some(tr_static!(
+            "display-name-name-warning-name-contains-control-characters"
+        ))
     } else if hidden {
-        Some("Name contains invisible characters")
+        Some(tr_static!(
+            "display-name-name-warning-name-contains-invisible-characters"
+        ))
     } else if name.contains('\u{FFFD}') {
-        Some("Name is not valid Unicode; some characters cannot be shown")
+        Some(tr_static!(
+            "display-name-name-warning-name-is-not-valid-unicode-some"
+        ))
     } else {
         None
     }
@@ -233,7 +241,7 @@ pub(crate) fn launch_risk(name: &str, mode: u32) -> Option<String> {
         ));
     }
     if cfg!(unix) && mode & 0o111 != 0 {
-        return Some("It is marked as executable, so the system may run it as a program.".into());
+        return Some(tr_static!("display-name-launch-risk-it-is-marked-as-executable-so").into());
     }
     None
 }
@@ -262,7 +270,9 @@ mod tests {
         assert_eq!(display_name(name), "re\u{27E8}U+200B\u{27E9}port.txt");
         assert_eq!(
             name_warning(name),
-            Some("Name contains invisible characters")
+            Some(tr_static!(
+                "display-name-name-warning-name-contains-invisible-characters"
+            ))
         );
     }
 
