@@ -131,6 +131,19 @@ impl DotDir {
                 Message::Watch(id) => {
                     self.pending_watch.entry(id).or_insert_with(Instant::now);
                 }
+                Message::FilePresence { id, path, missing } => {
+                    if let Some(doc) = self.documents.get_mut(&id)
+                        && doc.path == path
+                        && !doc.can_reload()
+                    {
+                        doc.last_disk_revision =
+                            missing.then_some(Err(std::io::ErrorKind::NotFound));
+                        if !missing {
+                            doc.reload_error = None;
+                        }
+                        changed = true;
+                    }
+                }
                 Message::Reloaded {
                     id,
                     previous,
@@ -141,6 +154,7 @@ impl DotDir {
                         && doc.can_reload()
                         && doc.saved() == previous
                     {
+                        changed = true;
                         doc.last_disk_revision = Some(revision);
                         match result {
                             Ok(update) => {

@@ -93,3 +93,5 @@ language-restart-now = 立即重启
 language-save-error = 无法保存显示语言
 
 language-restart-unsaved = 请先保存或关闭无法恢复的更改，再重启 DotDir。
+
+tab-deleted = { $name } （已删除）

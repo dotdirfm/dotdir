@@ -111,6 +111,43 @@ impl NativeGit {
         self.results.get(folder)?.1.as_ref().ok().map(Arc::as_ref)
     }
 
+    // Match the canonical directory used by the scanner, even through a symlink.
+    pub(crate) fn deleted_names(&self, directory: &Directory, hidden: bool) -> Vec<String> {
+        let Some((dir, Ok(repo))) = directory
+            .path
+            .local()
+            .and_then(|path| self.results.get(path))
+        else {
+            return vec![];
+        };
+        let Ok(relative) = dir.strip_prefix(&repo.root) else {
+            return vec![];
+        };
+        let mut names: Vec<_> = repo
+            .files
+            .iter()
+            .filter(|file| file.change == Change::Deleted && file.path.parent() == Some(relative))
+            .filter_map(|file| file.path.file_name())
+            .filter(|name| hidden || !name.to_string_lossy().starts_with('.'))
+            .collect();
+        if names.is_empty() {
+            return vec![];
+        }
+        // A staged deletion can coexist with a newly created file at the same path.
+        let present: std::collections::HashSet<_> = directory
+            .entries
+            .iter()
+            .filter_map(|entry| entry.path.file_name())
+            .collect();
+        names.retain(|name| !present.contains(name));
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect()
+    }
+
     pub fn change(&self, directory: &Directory, entry: &Entry, retained: bool) -> Option<Change> {
         if entry.parent {
             return None;
@@ -524,6 +561,62 @@ mod tests {
         })));
         assert_eq!(state.ownership_blocked(&child), Some(root.as_path()));
         assert!(state.ownership_blocked(&root).is_none());
+    }
+
+    #[test]
+    fn deleted_rows_are_direct_missing_children_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            )
+        };
+        git(&["init", "-q"]);
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let files = ["gone", ".hidden", "staged", "back", "sub/nested"];
+        for file in files {
+            std::fs::write(root.join(file), "old").unwrap();
+        }
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ]);
+        for file in files {
+            std::fs::remove_file(root.join(file)).unwrap();
+        }
+        git(&["add", "-u", "staged", "back"]);
+        std::fs::write(root.join("back"), "replacement").unwrap();
+        let mut state = super::NativeGit::default();
+        state.results = super::Request {
+            folders: vec![root.clone()],
+        }
+        .scan();
+        let mut dir = super::Directory::new(1, super::Location::Local(root.clone()));
+        dir.entries = super::read_directory(&root, true, dir.sort).unwrap().into();
+        assert_eq!(state.deleted_names(&dir, false), ["gone", "staged"]);
+        assert_eq!(
+            state.deleted_names(&dir, true),
+            [".hidden", "gone", "staged"]
+        );
+        dir.select_all();
+        assert!(
+            !dir.marked
+                .contains(&super::Location::Local(root.join("gone")))
+        );
     }
 
     #[test]

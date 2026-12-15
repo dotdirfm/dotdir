@@ -139,3 +139,6 @@ language-save-error = Could not save the display language
 
 # Restart was blocked because changes in at least one window cannot be restored.
 language-restart-unsaved = Save or close changes that cannot be restored before restarting DotDir.
+
+# Editor tab for a missing local file. $name is the filename still open in memory.
+tab-deleted = { $name } (deleted)

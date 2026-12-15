@@ -836,12 +836,13 @@ impl DotDir {
                     let files: Vec<_> = this
                         .documents
                         .values()
-                        .filter(|doc| doc.can_reload() && doc.path.host_path().is_some())
+                        .filter(|doc| doc.path.host_path().is_some())
                         .map(|doc| {
                             (
                                 doc.id,
                                 doc.path.clone(),
                                 doc.last_disk_revision,
+                                doc.can_reload(),
                                 doc.saved(),
                                 doc.readonly,
                                 doc.forced_text,
@@ -860,9 +861,37 @@ impl DotDir {
                 // the writer closes the file. Check metadata so open logs follow too.
                 cx.background_executor()
                     .spawn(async move {
-                        for (id, path, last_revision, previous, readonly, forced_text, codec) in
-                            files
+                        for (
+                            id,
+                            path,
+                            last_revision,
+                            reloadable,
+                            previous,
+                            readonly,
+                            forced_text,
+                            codec,
+                        ) in files
                         {
+                            // Dirty buffers still need presence checks, but never read or
+                            // acknowledge a new content revision until reload is safe.
+                            if !reloadable {
+                                if let Some(local) = path.local() {
+                                    let missing = matches!(
+                                        document::disk_revision(local),
+                                        Err(std::io::ErrorKind::NotFound)
+                                    );
+                                    if missing
+                                        != matches!(
+                                            last_revision,
+                                            Some(Err(std::io::ErrorKind::NotFound))
+                                        )
+                                    {
+                                        let _ =
+                                            tx.send(Message::FilePresence { id, path, missing });
+                                    }
+                                }
+                                continue;
+                            }
                             if let Some((revision, result)) = document::check_for_update(
                                 &path,
                                 last_revision,

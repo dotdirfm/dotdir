@@ -82,6 +82,11 @@ pub(crate) enum Message {
     ),
     FolderSize(FolderSizeEvent),
     Watch(u64),
+    FilePresence {
+        id: u64,
+        path: Location,
+        missing: bool,
+    },
     Reloaded {
         id: u64,
         previous: ContentHash,

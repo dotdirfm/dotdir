@@ -10,6 +10,14 @@ impl Document {
         self.vim.label()
     }
 
+    pub(crate) fn deleted_on_disk(&self) -> bool {
+        self.path.local().is_some()
+            && matches!(
+                self.last_disk_revision,
+                Some(Err(std::io::ErrorKind::NotFound))
+            )
+    }
+
     pub(super) fn can_reload(&self) -> bool {
         !self.edited && !self.saving()
     }
@@ -272,6 +280,29 @@ mod tests {
         assert!(untitled.is_none());
         assert!(!retarget_document(&mut path, &mut untitled, target));
         assert!(untitled.is_none());
+    }
+
+    #[gpui_kit::test]
+    fn missing_dirty_document_keeps_its_buffer(cx: &mut TestAppContext) {
+        cx.add_window(|window, cx| {
+            let mut doc = document(
+                window,
+                cx,
+                Location::Local("draft.txt".into()),
+                None,
+                "unsaved",
+            );
+            doc.edited = true;
+            doc.last_disk_revision = Some(Err(std::io::ErrorKind::PermissionDenied));
+            assert!(!doc.deleted_on_disk());
+            doc.last_disk_revision = Some(Err(std::io::ErrorKind::NotFound));
+            assert!(doc.deleted_on_disk());
+            assert!(!doc.can_reload());
+            doc.last_disk_revision = None;
+            assert!(!doc.deleted_on_disk());
+            assert_eq!(doc.input.read(cx).text().to_string(), "unsaved");
+            Harness { document: doc }
+        });
     }
 
     #[gpui_kit::test]

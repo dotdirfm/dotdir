@@ -224,11 +224,16 @@ impl DotDir {
                             .max_by_key(|p| p.as_os_str().len())
                             .map(|p| p.as_path())
                     });
-                    self.file_tab_at(
+                    let (label, icon) = self.file_tab_at(
                         root,
                         doc.path.file_name().unwrap_or_default(),
                         IconKind::File,
-                    )
+                    );
+                    if doc.deleted_on_disk() {
+                        (crate::tr!("tab-deleted", name = label), icon)
+                    } else {
+                        (label, icon)
+                    }
                 }
                 TabContent::Hex { path, .. }
                 | TabContent::Image { path, .. }

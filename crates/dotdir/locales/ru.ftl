@@ -93,3 +93,5 @@ language-restart-now = Перезапустить сейчас
 language-save-error = Не удалось сохранить язык интерфейса
 
 language-restart-unsaved = Перед перезапуском DotDir сохраните или закройте файлы с изменениями, которые нельзя восстановить.
+
+tab-deleted = { $name } (удалён)
