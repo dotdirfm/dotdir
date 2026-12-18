@@ -5542,3 +5542,36 @@ policy-status-restricted = restricted
 
 # Value in the organization policy report.
 policy-status-default = default
+
+# Palette command comparing the files under the two panel cursors.
+compare-panels = Compare with Opposite Panel
+
+# Palette command comparing two marked files in panel order.
+compare-marked = Compare Two Marked Files
+
+# Palette command comparing the editor buffer with its disk file.
+compare-saved = Compare with Saved
+
+# Palette command comparing the current file or editor with clipboard text.
+compare-clipboard = Compare with Clipboard
+
+# Error shown in a diff tab when a source exceeds the size or line limit.
+compare-size = Compare text up to 4 MiB and 100,000 lines per side.
+
+# Diff tab error when a source cannot be interpreted as text.
+compare-binary = Cannot compare binary or undecodable content.
+
+# Error when comparison lacks valid local files.
+compare-files-only = Choose local text files, one in each panel or two marked in one panel.
+
+# Error when comparing against a clipboard without text.
+compare-empty-clipboard = The clipboard contains no text.
+
+# Label for the clipboard side in the diff viewer.
+compare-clipboard-label = Clipboard
+
+# Diff heading identifying the current editor buffer.
+compare-buffer = Editor
+
+# Title of the comparison tab and action to open it from a save conflict.
+compare-title = Compare

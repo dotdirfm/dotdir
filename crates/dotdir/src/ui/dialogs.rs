@@ -1761,16 +1761,22 @@ impl DotDir {
                         )),
                 );
             }
-            Modal::ExternalChange { .. } => {
+            Modal::ExternalChange {
+                observed, target, ..
+            } => {
                 let mut buttons = div().flex().justify_end().gap(px(8.));
                 for (i, label) in [
                     tr_static!("dialogs-render-modal-yes"),
                     tr_static!("dialogs-render-modal-save-as"),
+                    tr_static!("compare-title"),
                     tr_static!("dialogs-render-modal-cancel"),
                 ]
                 .into_iter()
                 .enumerate()
                 {
+                    if i == 2 && (observed.is_none() || target.local().is_none()) {
+                        continue;
+                    }
                     buttons = buttons.child(
                         self.button(
                             ("external-change", i),

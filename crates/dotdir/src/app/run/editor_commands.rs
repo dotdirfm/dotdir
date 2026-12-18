@@ -14,6 +14,10 @@ pub(super) fn handles(id: &str) -> bool {
             | "source.removeUnusedImports"
             | "expand-selection"
             | "shrink-selection"
+            | "compare-panels"
+            | "compare-marked"
+            | "compare-saved"
+            | "compare-clipboard"
             | "file-history"
             | "workspace-history"
             | "editor.action.commentLine"
@@ -70,6 +74,9 @@ impl DotDir {
             }
             "expand-selection" | "shrink-selection" => {
                 self.resize_selection(id == "expand-selection", cx)
+            }
+            "compare-panels" | "compare-marked" | "compare-saved" | "compare-clipboard" => {
+                self.compare_command(id, window, cx)
             }
             "file-history" | "workspace-history" => {
                 self.open_history(id == "workspace-history", window, cx)

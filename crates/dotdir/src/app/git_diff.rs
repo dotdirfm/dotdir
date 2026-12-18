@@ -5,10 +5,16 @@ use gpui_kit::component::input::Input;
 
 type Response = std::result::Result<Arc<Report>, String>;
 
+#[derive(Clone, PartialEq, Eq)]
+enum Query {
+    Git(Comparison),
+    Files([compare_files::Input; 2]),
+}
+
 pub(crate) struct Page {
     pub id: u64,
     pub root: PathBuf,
-    query: Comparison,
+    query: Query,
     base: Entity<InputState>,
     target: Entity<InputState>,
     result: Option<Response>,
@@ -20,9 +26,9 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    fn new(id: u64, root: PathBuf, query: Comparison, w: &mut Window, cx: &mut App) -> Self {
+    fn new(id: u64, root: PathBuf, query: Query, w: &mut Window, cx: &mut App) -> Self {
         let (base, target) = match &query {
-            Comparison::Revisions { base, target } => (base.clone(), target.clone()),
+            Query::Git(Comparison::Revisions { base, target }) => (base.clone(), target.clone()),
             _ => Default::default(),
         };
         Self {
@@ -52,13 +58,14 @@ impl Page {
     }
     pub fn title(&self) -> String {
         match &self.query {
-            Comparison::Working(p) => {
+            Query::Files(_) => tr_static!("compare-title").into(),
+            Query::Git(Comparison::Working(p)) => {
                 crate::tr!("git-diff-title-changes", name = (label(p)).to_string())
             }
-            Comparison::Staged { path, .. } => {
+            Query::Git(Comparison::Staged { path, .. }) => {
                 crate::tr!("git-diff-title-staged", name = (label(path)).to_string())
             }
-            Comparison::Revisions { target, .. } => {
+            Query::Git(Comparison::Revisions { target, .. }) => {
                 let short = if target.len() == 40 && target.bytes().all(|b| b.is_ascii_hexdigit()) {
                     &target[..8]
                 } else {
@@ -100,7 +107,10 @@ impl Page {
             return true;
         }
         if self.next.is_some_and(|t| {
-            matches!(self.query, Comparison::Revisions { .. }) || Instant::now() < t
+            matches!(
+                self.query,
+                Query::Files(_) | Query::Git(Comparison::Revisions { .. })
+            ) || Instant::now() < t
         }) {
             return false;
         }
@@ -112,9 +122,12 @@ impl Page {
         cx.background_executor()
             .spawn(async move {
                 let start = Instant::now();
-                let result = crate::git_client::compare(&root, &query)
-                    .map(Arc::new)
-                    .map_err(|e| format!("{e:#}"));
+                let result = match query {
+                    Query::Git(query) => crate::git_client::compare(&root, &query),
+                    Query::Files(pair) => compare_files::compare(&pair),
+                }
+                .map(Arc::new)
+                .map_err(|e| format!("{e:#}"));
                 // Compare potentially large reports off the UI thread.
                 let update = (previous.as_ref() != Some(&result)).then_some(result);
                 let _ = tx.send((update, start.elapsed()));
@@ -123,10 +136,10 @@ impl Page {
         false
     }
     fn compare_revisions(&mut self, base: String, target: String) {
-        if let Comparison::Revisions {
+        if let Query::Git(Comparison::Revisions {
             base: old,
             target: tip,
-        } = &self.query
+        }) = &self.query
             && (&base, &target) != (old, tip)
         {
             self.history.push((old.clone(), tip.clone()));
@@ -134,7 +147,7 @@ impl Page {
         self.load_revisions(base, target);
     }
     fn load_revisions(&mut self, base: String, target: String) {
-        self.query = Comparison::Revisions { base, target };
+        self.query = Query::Git(Comparison::Revisions { base, target });
         self.result = None;
         self.stop = 0;
         self.scroll = UniformListScrollHandle::new();
@@ -143,6 +156,18 @@ impl Page {
 }
 
 impl DotDir {
+    pub(super) fn open_comparison(
+        &mut self,
+        pair: [compare_files::Input; 2],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.active;
+        let page = Page::new(self.id(), self.cwd(pane), Query::Files(pair), w, cx);
+        self.panes[pane].insert_after_active(Tab::new(TabContent::GitDiff(Box::new(page))));
+        self.set_tab(pane, self.panes[pane].active, w, cx);
+        cx.notify();
+    }
     pub(super) fn open_git_diff(
         &mut self,
         source: u64,
@@ -157,6 +182,7 @@ impl DotDir {
             return;
         };
         let root = page.root.clone();
+        let query = Query::Git(query);
         let pane = 1 - pane;
         let existing = self.panes[pane].tabs.iter().position(
             |t| matches!(&t.content,TabContent::GitDiff(d) if d.root==root && d.query==query),
@@ -198,6 +224,7 @@ impl DotDir {
     pub(super) fn refresh_git_diffs(&mut self, root: &Path) {
         for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
             if let TabContent::GitDiff(page) = &mut tab.content
+                && matches!(page.query, Query::Git(_))
                 && page.root == root
             {
                 page.refresh();
@@ -233,7 +260,7 @@ impl DotDir {
             .p_2()
             .text_size(px(13.))
             .text_color(p.fg);
-        if matches!(d.query, Comparison::Revisions { .. }) {
+        if matches!(d.query, Query::Git(Comparison::Revisions { .. })) {
             let field = |input: &Entity<InputState>| {
                 div()
                     .flex_1()

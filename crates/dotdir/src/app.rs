@@ -99,6 +99,7 @@ mod task_picker;
 mod test_explorer;
 pub(crate) use inbox::WindowSender;
 mod checkpoints;
+mod compare_files;
 mod missing_paths;
 mod modal_actions;
 mod named_folders;

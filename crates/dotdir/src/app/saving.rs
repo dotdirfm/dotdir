@@ -55,6 +55,18 @@ impl DotDir {
                     cx,
                 );
             }
+            2 if observed.is_some() && target.local().is_some() => {
+                if let (Some(path), Some(buffer)) = (target.local(), self.buffer_input(id, cx)) {
+                    self.open_comparison(
+                        [
+                            compare_files::Input::Disk(path.to_owned(), self.documents[&id].codec),
+                            buffer,
+                        ],
+                        window,
+                        cx,
+                    );
+                }
+            }
             _ => self.focus_pane(self.active, window, cx),
         }
         cx.notify();

@@ -1243,7 +1243,7 @@ impl Render for DotDir {
                     ) && matches!(key, "left" | "right" | "tab")
                     {
                         let count = if matches!(this.modal, Some(Modal::ExternalChange { .. })) {
-                            3
+                            if matches!(&this.modal,Some(Modal::ExternalChange{observed:Some(_),target,..}) if target.local().is_some()){4}else{3}
                         } else {
                             5
                         };
