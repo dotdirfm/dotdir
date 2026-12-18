@@ -2925,6 +2925,7 @@ dependencies = [
  "dispatch2",
  "dotdir-archive-api",
  "dotdir-core",
+ "dotdir-editor-core",
  "dotdir-extension-api",
  "dotdir-extension-host",
  "dotdir-git",
@@ -3080,6 +3081,14 @@ dependencies = [
  "anyhow",
  "dotdir-archive-api",
  "tempfile",
+]
+
+[[package]]
+name = "dotdir-editor-core"
+version = "2.29.0"
+dependencies = [
+ "lsp-types 0.97.0",
+ "ropey",
 ]
 
 [[package]]
@@ -4885,6 +4894,7 @@ dependencies = [
  "ashpd",
  "async-channel",
  "data-url",
+ "dotdir-editor-core",
  "futures",
  "gpui-fast",
  "gpui-pre",

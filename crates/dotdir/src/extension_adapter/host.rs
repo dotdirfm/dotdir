@@ -29,88 +29,32 @@ pub(crate) fn editor_snapshot(
     }
 }
 
-fn line_content(text: &Rope, row: usize) -> Range<usize> {
-    let start = text.line_start_offset(row);
-    let mut end = text.line_end_offset(row);
-    if start < end && row + 1 < text.lines_len() && text.char_at(end - 1) == Some('\r') {
-        end -= 1;
-    }
-    start..end
-}
-
-pub(crate) fn position_at(text: &Rope, offset: usize) -> Position {
-    let point = text.offset_to_point(offset);
-    let line = text.slice(line_content(text, point.row));
-    let column = line.byte_to_utf16_idx(point.column.min(line.len()));
-    Position::new(point.row as u32, column as u32)
-}
-
-pub(crate) fn offset_at(text: &Rope, position: Position) -> Option<usize> {
-    let row = position.line as usize;
-    if row >= text.lines_len() {
-        return None;
-    }
-    let range = line_content(text, row);
-    let line = text.slice(range.clone());
-    let column = position.character as usize;
-    if column > line.len_utf16() {
-        return None;
-    }
-    let byte = line.utf16_to_byte_idx(column);
-    (line.byte_to_utf16_idx(byte) == column).then_some(range.start + byte)
-}
+pub(crate) use dotdir_editor_core::{offset_at, position_at};
 
 pub(crate) trait PrepareWorkspaceEdit {
     fn prepare(&self, text: &Rope) -> Result<EditBatch>;
 }
 pub(crate) struct EditBatch {
-    edits: Vec<(Range<usize>, String)>,
+    offsets: dotdir_editor_core::OffsetMap,
     pub range: Range<usize>,
     pub text: String,
 }
 
 impl EditBatch {
     pub fn prepare(source: &Rope, edits: Vec<Edit>) -> Option<Self> {
-        let mut edits = edits
-            .into_iter()
-            .map(|edit| {
-                let start = offset_at(source, edit.start)?;
-                let end = offset_at(source, edit.end)?;
-                (start <= end).then_some((start..end, edit.text))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        edits.sort_by_key(|(range, _)| (range.start, range.end));
-        let start = edits.first()?.0.start;
-        let mut end = start;
-        let mut text = String::new();
-        for (range, replacement) in &edits {
-            if range.start < end {
-                return None;
-            }
-            text.extend(source.slice(end..range.start).chunks());
-            text.push_str(replacement);
-            end = range.end;
-        }
+        let plan = dotdir_editor_core::Plan::prepare(
+            source,
+            edits.into_iter().map(|e| (e.start, e.end, e.text)),
+        )?;
         Some(Self {
-            edits,
-            range: start..end,
-            text,
+            offsets: plan.offsets,
+            range: plan.range,
+            text: plan.text,
         })
     }
 
     pub fn translate(&self, offset: usize) -> usize {
-        let mut delta = 0isize;
-        for (range, text) in &self.edits {
-            if offset < range.start {
-                break;
-            }
-            if offset < range.end {
-                return range.start.saturating_add_signed(delta)
-                    + (offset - range.start).min(text.len());
-            }
-            delta += text.len() as isize - range.len() as isize;
-        }
-        offset.saturating_add_signed(delta)
+        self.offsets.translate(offset)
     }
 
     pub(crate) fn apply(

@@ -64,13 +64,21 @@ impl DotDir {
         let Some(view) = self.inlay_views.get(&editor.entity_id()) else {
             return;
         };
-        if doc.restricted_folder.is_some()
-            || view.snapshot.version != doc.version
-            || view.revision != editor.read(cx).document_revision()
-            || !view.items.borrow().iter().any(|it| Rc::ptr_eq(it, item))
-            || b.revision() != item.revision
-            || b.providers.borrow().inlay_generation != item.generation
-        {
+        use dotdir_editor_core::HintRevision;
+        let issued = HintRevision {
+            document: view.snapshot.version,
+            editor: view.revision,
+            buffer: item.revision,
+            provider: item.generation,
+        };
+        let current = HintRevision {
+            document: doc.version,
+            editor: editor.read(cx).document_revision(),
+            buffer: b.revision(),
+            provider: b.providers.borrow().inlay_generation,
+        };
+        let attached = view.items.borrow().iter().any(|it| Rc::ptr_eq(it, item));
+        if doc.restricted_folder.is_some() || !issued.accepts(current, attached) {
             return;
         }
         if item.loading.get() || item.resolve.replace(false) {

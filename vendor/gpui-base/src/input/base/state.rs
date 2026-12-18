@@ -14282,7 +14282,7 @@ impl InputBaseState<crate::input::EditorMode> {
                     })
                 }),
         );
-        next.sort_by_key(|i| (i.offset, i.owner));
+        dotdir_editor_core::order(&mut next);
         if next == old {
             return;
         }

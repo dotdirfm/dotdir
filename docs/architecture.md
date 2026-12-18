@@ -606,3 +606,21 @@ identify a package with mismatched archive metadata.
 Both readers currently ship in the application. Services that still use
 VS Code fields receive the original JSON alongside the checked identity.
 This keeps localization and activation compatible while services migrate.
+
+### Editor boundaries
+
+`dotdir-editor-core` owns source byte anchors, stable ordering, UTF-16 positions,
+reply revisions and edit plans. It depends on Ropey and LSP value types. Run
+`cargo test --locked -p dotdir-editor-core` without a display or GPUI. The
+desktop and the vendored GPUI display map both depend on this crate.
+
+| Owner | Inputs and responsibilities |
+| --- | --- |
+| Editor core | Validate positions on a source snapshot. Reject invalid or overlapping edits before constructing one replacement and an offset map. Reject detached or stale hint revisions. |
+| GPUI base | Store anchors per view. Supply offsets and owners to the core, retain colors and shaped glyphs locally, and handle wrapping, scrolling, hit testing, focus, selection and painting. |
+| Desktop | Own documents and provider sessions. Associate hit targets with the active pane, check trust and writability, call the owning provider and commit an approved plan through the editor's undo history. |
+
+The desktop still owns the async reply lifecycle. A revision check requires the
+current tab and item identity as well as the document, editor, buffer and provider
+versions. Recheck after lazy resolution. Keep geometry tests with GPUI and
+exercise source mapping and invalidation in the headless suite.

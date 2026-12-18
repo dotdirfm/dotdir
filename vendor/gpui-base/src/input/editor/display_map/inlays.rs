@@ -1,16 +1,10 @@
 //! Display-only labels anchored to source UTF-8 byte offsets.
 use gpui::{Pixels, SharedString};
-use std::{ops::Range, rc::Rc};
+use std::ops::Range;
+#[cfg(test)]
+use std::rc::Rc;
 
-/// Stable order at a common anchor. Only the completion follows the caret.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum InjectionOwner {
-    Before(u64),
-    Hint,
-    Debug,
-    After(u64),
-    Completion,
-}
+pub use dotdir_editor_core::InjectionOwner;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Injection {
@@ -48,25 +42,16 @@ pub(crate) fn padding(code_size: Pixels) -> Pixels {
     code_size * 0.12
 }
 
-pub(super) fn adjust_for_edit(hints: &mut Rc<Inlays>, range: &Range<usize>, inserted_len: usize) {
-    if hints.last().is_none_or(|i| i.offset < range.start) {
-        return;
+impl dotdir_editor_core::Anchored for Injection {
+    fn anchor(&self) -> (usize, InjectionOwner) {
+        (self.offset, self.owner)
     }
-    let first = hints.partition_point(|i| i.offset < range.start);
-    let end = hints.partition_point(|i| i.offset < range.end);
-    if first != end {
-        *hints = hints[..first]
-            .iter()
-            .chain(&hints[end..])
-            .cloned()
-            .collect();
-    }
-    if inserted_len != range.len() && first < hints.len() {
-        for hint in &mut Rc::make_mut(hints)[first..] {
-            hint.offset = hint.offset - range.len() + inserted_len;
-        }
+    fn offset_mut(&mut self) -> &mut usize {
+        &mut self.offset
     }
 }
+
+pub(super) use dotdir_editor_core::adjust_for_edit;
 
 /// A wrap boundary belongs to the following row. The last row also owns labels at EOF.
 pub(crate) fn within(hints: &Inlays, range: Range<usize>, include_end: bool) -> &Inlays {

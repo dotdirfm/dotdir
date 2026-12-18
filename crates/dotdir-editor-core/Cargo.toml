@@ -1,0 +1,9 @@
+[package]
+name = "dotdir-editor-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+lsp-types = "0.97"
+ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf", "metric_utf16"] }

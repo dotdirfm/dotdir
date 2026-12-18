@@ -28,6 +28,7 @@ schemars = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core.workspace = true
+dotdir-editor-core = { path = "../dotdir-editor-core" }
 dotdir-storage = { path = "../dotdir-storage" }
 dotdir-image-viewer = { path = "../../extensions/embedded/image-viewer" }
 dotdir-temporary-panel = { path = "../../extensions/embedded/temporary-panel" }

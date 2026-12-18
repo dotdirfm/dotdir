@@ -17,7 +17,7 @@ use dotdir_vscode_protocol::{CommandPackage, Request};
 pub(crate) use dotdir_vscode_protocol::{Invocation, Snapshot};
 use gpui_kit::{
     Context, EntityInputHandler, Window,
-    component::input::{EditorState, Rope, RopeExt},
+    component::input::{EditorState, Rope},
 };
 use lsp_types::Position;
 use serde::{Deserialize, Serialize};
