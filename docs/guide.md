@@ -1235,6 +1235,12 @@ Press **Esc** to dismiss it.
 
 Inlay hints appear beside arguments and inferred types in the editor. Choose
 **F1 → Language: Toggle Inlay Hints** to show or hide them across editors. DotDir remembers this setting when you reopen files or windows.
+Hover over a hint to read details supplied by the language extension. **Cmd-click**
+a label part on macOS or **Ctrl-click** on Windows and Linux to follow its
+location or run its command. If a hint offers text edits, double-click it to
+apply them together. One undo reverses the change. Commands and edits require
+a trusted workspace and a writable document.
+
 DotDir enables TypeScript parameter hints for literal arguments by default.
 For TypeScript variable types, set `js/ts.inlayHints.variableTypes.enabled` to
 `true` in `vscode.configuration`. Rust uses rust-analyzer’s inlay hint settings.

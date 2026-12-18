@@ -731,6 +731,7 @@ function setDecorations(
   if (!style) return;
   const ranges = entries.map((entry) => ({
     range: "range" in entry ? entry.range : entry,
+    renderOptions: "renderOptions" in entry ? entry.renderOptions : undefined,
     hover: [("hoverMessage" in entry ? entry.hoverMessage : undefined) ?? []]
       .flat()
       .map((m) => (typeof m === "string" ? m : m.value))

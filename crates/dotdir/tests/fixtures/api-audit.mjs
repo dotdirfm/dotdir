@@ -466,6 +466,38 @@
       assert.equal((await selection('dotdir/selectionRanges'))[0].end.character,5);
       const hints=register('InlayHints',{provideInlayHints:()=>[new v.InlayHint(position,'hint')]});
       assert.equal((await hints('textDocument/inlayHint',{range}))[0].label,'hint');
+      if(s){
+        let resolved=0,received;
+        const opaque={uri:doc.uri};
+        opaque.self=opaque;
+        regs.push(v.commands.registerCommand('audit.hint',arg=>{received=arg;}));
+        const rich=register('InlayHints',{
+          provideInlayHints(){
+            const part=new v.InlayHintLabelPart('型');
+            part.location=location;
+            return [new v.InlayHint(position,[part])];
+          },
+          resolveInlayHint(h){
+            resolved++;
+            h.label[0].tooltip=new v.MarkdownString('type');
+            h.label[0].command={title:'Inspect',command:'audit.hint',arguments:[opaque]};
+            h.textEdits=[edit];
+            return h;
+          }
+        });
+        const raw=(await rich('textDocument/inlayHint',{range})).find(h=>Array.isArray(h.label));
+        assert.equal(raw.label[0].location.uri,uri);
+        const result=JSON.parse(JSON.stringify(await rich('inlayHint/resolve',raw)));
+        assert.equal(result.label[0].tooltip,'type');
+        assert.equal(result.textEdits[0].newText,'formatted');
+        assert.equal(result.label[0].command.command,'audit.hint');
+        await rich('inlayHint/resolve',raw);
+        assert.equal(resolved,1);
+        await s.runHint(doc,raw.data.dotdirHint,0);
+        assert.equal(received,opaque);
+        regs.pop().dispose();
+        await assert.rejects(rich('inlayHint/resolve',raw),/Stale inlay hint/);
+      }
       const inline=register('InlineCompletionItem',{provideInlineCompletionItems:()=>[new v.InlineCompletionItem('suggested')]});
       assert.equal((await inline('textDocument/inlineCompletion',{context:{triggerKind:1}}))[0].insertText,'suggested');
       for(const mode of ['full','range']){

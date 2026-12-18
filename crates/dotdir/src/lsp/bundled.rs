@@ -158,6 +158,7 @@ impl StandardProviders for EditorProviders {
                     .collect()
             },
             inlay_hints: supports("inlayHintProvider"),
+            inlay_resolve: capabilities["inlayHintProvider"]["resolveProvider"] == true,
             rename: supports("renameProvider"),
             signature_help: signatures.is_object(),
             signature_triggers: serde_json::from_value(signatures["triggerCharacters"].clone())

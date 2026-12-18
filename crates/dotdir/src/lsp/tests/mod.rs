@@ -280,9 +280,16 @@ fn exercise_navigation() {
                 hints.as_array().unwrap().iter().any(|h| {
                     h["position"] == json!(pos)
                         && h["kind"] == *kind
-                        && h["label"]
+                        && (h["label"]
                             .as_str()
                             .is_some_and(|label| label.contains(name))
+                            || h["label"].as_array().is_some_and(|parts| {
+                                parts
+                                    .iter()
+                                    .filter_map(|p| p["value"].as_str())
+                                    .collect::<String>()
+                                    .contains(name)
+                            }))
                 })
             }) {
                 break;

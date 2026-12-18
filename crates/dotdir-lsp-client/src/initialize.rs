@@ -122,7 +122,7 @@ pub fn client_capabilities() -> Value {
                 "multilineTokenSupport": false,
                 "overlappingTokenSupport": false,
             },
-            "inlayHint": {},
+            "inlayHint": {"resolveSupport":{"properties":["tooltip","textEdits","label.tooltip","label.location","label.command"]}},
             "codeAction": {
                 "codeActionLiteralSupport": {
                     "codeActionKind": {

@@ -73,6 +73,7 @@ export type LanguageParams = {
   "dotdir/executeCommand": Selection & {
     command: string;
     arguments?: unknown[];
+    hint?: { id: number; part: number };
     lens?: { version: number; generation: number; index: number };
   };
   "dotdir/performCodeAction": Selection & { action: { uri: string; version: number; id: number } };
@@ -81,6 +82,7 @@ export type LanguageParams = {
   "textDocument/inlineCompletion": At & { context: { triggerKind: number } };
   "dotdir/semanticTokens": Doc & { version: number; generation: number; range?: Range };
   "dotdir/visibleLenses": Doc & { version: number; generation: number; rows: number[] };
+  "inlayHint/resolve": { data: { dotdirHint: number } };
   "textDocument/inlayHint": Doc & { range: Range };
   "textDocument/signatureHelp": At & { context?: import("vscode").SignatureHelpContext };
   "dotdir/documentSymbols": Doc & { query?: string };

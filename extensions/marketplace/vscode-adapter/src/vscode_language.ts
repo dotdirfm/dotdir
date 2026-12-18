@@ -672,6 +672,87 @@ class LanguageSession {
   }
 
   inlayGeneration = 0;
+  private nextHint = 0;
+  private readonly hints = new Map<
+    number,
+    {
+      document: vscode.TextDocument;
+      version: number;
+      generation: number;
+      provider: vscode.InlayHintsProvider;
+      hint: vscode.InlayHint;
+      resolving?: Promise<void>;
+    }
+  >();
+
+  private currentHint(id: number) {
+    const item = this.hints.get(id);
+    if (
+      !item ||
+      this.documents.get(item.document.uri.toString()) !== item.document ||
+      item.document.version !== item.version ||
+      this.inlayGeneration !== item.generation
+    )
+      throw Error("Stale inlay hint");
+    return item;
+  }
+
+  private wireHint(id: number) {
+    const { hint, provider } = this.currentHint(id);
+    const tooltip = (value?: string | vscode.MarkdownString) =>
+      typeof value === "string" ? value : value?.value;
+    const range = (r: vscode.Range) => ({ start: r.start, end: r.end });
+    return {
+      position: hint.position,
+      kind: hint.kind,
+      paddingLeft: !!hint.paddingLeft,
+      paddingRight: !!hint.paddingRight,
+      tooltip: tooltip(hint.tooltip),
+      textEdits: hint.textEdits?.map((edit) => ({
+        range: range(edit.range),
+        newText: edit.newText,
+      })),
+      data: { dotdirHint: id, canResolve: !!provider.resolveInlayHint },
+      label:
+        typeof hint.label === "string"
+          ? hint.label
+          : hint.label.map((part) => ({
+              value: part.value,
+              tooltip: tooltip(part.tooltip),
+              location: part.location && {
+                uri: part.location.uri.toString(),
+                range: range(part.location.range),
+              },
+              // Keep opaque command arguments, including URIs and extension objects, in their originating host.
+              command: part.command && { title: part.command.title, command: part.command.command },
+            })),
+    };
+  }
+
+  private async resolveHint(id: number, token: vscode.CancellationToken) {
+    const item = this.currentHint(id);
+    if (item.provider.resolveInlayHint) {
+      item.resolving ??= Promise.resolve(item.provider.resolveInlayHint(item.hint, token))
+        .then((hint) => {
+          if (hint && !token.isCancellationRequested) item.hint = hint;
+        })
+        .catch((error) => {
+          item.resolving = undefined;
+          throw error;
+        });
+      await item.resolving;
+    }
+    return this.wireHint(id);
+  }
+
+  private async runHint(document: vscode.TextDocument, id: number, part: number) {
+    const item = this.currentHint(id);
+    const label = item.hint.label;
+    const command = typeof label === "string" ? undefined : label[part]?.command;
+    if (item.document !== document || !command?.command) throw Error("Invalid inlay hint action");
+    await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
+  }
+
   semanticGeneration = 0;
   semanticCache = new WeakMap<
     TextDocument,
@@ -1391,7 +1472,12 @@ class LanguageSession {
     return best;
   }
 
-  async inlayHints(uri: vscode.Uri | string, range: vscode.Range, token: vscode.CancellationToken) {
+  async inlayHints(
+    uri: vscode.Uri | string,
+    range: vscode.Range,
+    token: vscode.CancellationToken,
+    cache?: Map<vscode.InlayHint, vscode.InlayHintsProvider>,
+  ) {
     const document = this.documents.get(uri.toString());
     if (!document) return [];
     const providers = [...(this.providers.get("InlayHints") ?? [])].filter((p) =>
@@ -1404,8 +1490,12 @@ class LanguageSession {
     if (replies.length && replies.every((reply) => reply.status === "rejected"))
       throw replies[0].reason;
     return replies
-      .flatMap((reply) => {
-        if (reply.status === "fulfilled") return reply.value ?? [];
+      .flatMap((reply, index) => {
+        if (reply.status === "fulfilled") {
+          const hints: vscode.InlayHint[] = reply.value ?? [];
+          for (const hint of hints) cache?.set(hint, providers[index].provider);
+          return hints;
+        }
         console.error(reply.reason);
         return [];
       })
@@ -2242,6 +2332,8 @@ class LanguageSession {
       if (!document || !tab) return;
       this.documents.delete(uri);
       this.lenses.delete(uri);
+      for (const [id, item] of this.hints)
+        if (item.document.uri.toString() === uri) this.hints.delete(id);
       publishCommandCatalog();
       this.tabs.delete(uri);
       this.codeActions.delete(uri);
@@ -2277,6 +2369,8 @@ class LanguageSession {
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === "dotdir/performCodeAction") await this.performCodeAction(params.action, token);
+      else if (params.command === "dotdir.runHint" && params.hint)
+        await this.runHint(document, params.hint.id, params.hint.part);
       else if (params.command === "dotdir.runLens" && params.lens)
         await this.runLens(document, params.lens);
       else if (params.command === "dotdir.colorPresentation") await chooseColor(this.editor, token);
@@ -2438,19 +2532,37 @@ class LanguageSession {
       await this.activating;
       return this.visibleLenses(params, token);
     }
+    if (method === "inlayHint/resolve") return this.resolveHint(params.data.dotdirHint, token);
     if (method === "textDocument/inlayHint") {
       await this.activating;
-      const hints = await this.inlayHints(params.textDocument.uri, makeRange(params.range), token);
-      return hints.map((hint) => ({
-        position: hint.position,
-        kind: hint.kind,
-        label:
-          typeof hint.label === "string"
-            ? hint.label
-            : hint.label.map((part: vscode.InlayHintLabelPart) => part.value).join(""),
-        paddingLeft: !!hint.paddingLeft,
-        paddingRight: !!hint.paddingRight,
-      }));
+      const document = this.documents.get(params.textDocument.uri);
+      if (!document) return [];
+      const version = document.version,
+        generation = this.inlayGeneration;
+      const providers = new Map<vscode.InlayHint, vscode.InlayHintsProvider>();
+      const hints = await this.inlayHints(
+        params.textDocument.uri,
+        makeRange(params.range),
+        token,
+        providers,
+      );
+      if (
+        document.version !== version ||
+        generation !== this.inlayGeneration ||
+        this.documents.get(params.textDocument.uri) !== document ||
+        token.isCancellationRequested
+      )
+        return [];
+      // Keep multiple viewports alive for split editors, with bounded retention.
+      for (const [id, item] of this.hints)
+        if (item.document.version !== item.version || item.generation !== generation)
+          this.hints.delete(id);
+      return hints.slice(0, 1500).map((hint) => {
+        const id = ++this.nextHint;
+        if (this.hints.size >= 8192) this.hints.delete(this.hints.keys().next().value!);
+        this.hints.set(id, { document, version, generation, provider: providers.get(hint)!, hint });
+        return this.wireHint(id);
+      });
     }
     if (method === "textDocument/signatureHelp") {
       await this.activating;

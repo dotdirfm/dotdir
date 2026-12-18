@@ -641,6 +641,7 @@ impl DotDir {
                                 ),
                             )
                             .children(self.lens_overlay(pane, id, &state, cx))
+                            .children(self.hint_overlay(pane, id, &state, cx))
                             .children(
                                 doc.services
                                     .primary()

@@ -25,6 +25,8 @@ pub struct EditorProviders {
     #[serde(default)]
     pub lens_generation: u64,
     pub inlay_hints: bool,
+    #[serde(default)]
+    pub inlay_resolve: bool,
     pub inlay_generation: u64,
     pub signature_help: bool,
     pub signature_triggers: Vec<String>,
