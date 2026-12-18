@@ -18,6 +18,10 @@ impl DotDir {
                 _ => return,
             }
         }
+        // GPUI dispatches the global F3 binding before raw dialog key events.
+        if id == "view" && !self.overlay_visible() && self.history_key("f3", window, cx) {
+            return;
+        }
         let switches_panel_menu = matches!(self.modal, Some(Modal::PanelMenu(_)))
             && matches!(id, "left-panel-menu" | "right-panel-menu");
         if self.has_dialog()

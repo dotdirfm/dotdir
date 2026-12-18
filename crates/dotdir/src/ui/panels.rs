@@ -810,7 +810,11 @@ impl DotDir {
                     )
                     .into_any_element()
             }
-            TabContent::GitDiff(page) => self.render_git_diff(page, cx),
+            TabContent::GitDiff(page) => div()
+                .size_full()
+                .when(active && !retained, |panel| panel.track_focus(&self.focus))
+                .child(self.render_git_diff(page, cx))
+                .into_any_element(),
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
             TabContent::References(page) => div()
                 .size_full()
