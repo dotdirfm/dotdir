@@ -118,5 +118,29 @@
     "comment": [
       "Display text for remote remoteProtocols · s3.fields.6.label. Preserve identifiers and code examples."
     ]
+  },
+  "sftp.fields.0.label": {
+    "message": "SSH host or config alias",
+    "comment": [
+      "Label in the SSH connection form. OpenSSH supplies defaults from the user configuration."
+    ]
+  },
+  "sftp.fields.1.label": {
+    "message": "User (optional)",
+    "comment": [
+      "Label in the SSH connection form. OpenSSH supplies defaults from the user configuration."
+    ]
+  },
+  "sftp.fields.2.label": {
+    "message": "Port (optional)",
+    "comment": [
+      "Label in the SSH connection form. OpenSSH supplies defaults from the user configuration."
+    ]
+  },
+  "sftp.fields.3.label": {
+    "message": "Starting folder (default is home)",
+    "comment": [
+      "Label in the SSH connection form. OpenSSH supplies defaults from the user configuration."
+    ]
   }
 }

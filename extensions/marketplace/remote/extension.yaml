@@ -2,8 +2,8 @@ format: 1
 api_version: 1
 id: dotdirfm.remote
 name: Remote Connections
-version: 1.1.6
-description: Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.
+version: 1.2.0
+description: Browse, edit and transfer files over SSH (SFTP), FTP, FTPS, WebDAV, SMB and S3.
 runtime: native
 native:
   assets:
@@ -87,3 +87,15 @@ contributes:
       - id: password
         label: '%s3.fields.6.label%'
         secret: true
+    sftp:
+      label: SSH / SFTP
+      fields:
+      - id: host
+        label: '%sftp.fields.0.label%'
+        required: true
+      - id: user
+        label: '%sftp.fields.1.label%'
+      - id: port
+        label: '%sftp.fields.2.label%'
+      - id: root
+        label: '%sftp.fields.3.label%'

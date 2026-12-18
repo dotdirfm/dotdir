@@ -565,6 +565,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::CopyPath,
     },
     Command {
+        id: "ssh-connect",
+        title: "SSH: New Connection",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Panels,
+    },
+    Command {
+        id: "ssh-terminal",
+        title: "SSH: Open Terminal",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Panels,
+    },
+    Command {
         id: "remote-connections",
         title: "Remote Connections",
         key: "",

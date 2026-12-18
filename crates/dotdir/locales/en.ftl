@@ -5608,3 +5608,18 @@ history-clear-detail = Permanently delete all local snapshots in this profile? Y
 
 # Warning after disk save succeeds but the history database fails.
 history-write-warning = File saved, but local history could not store this version.
+
+# Command palette action to add a saved SFTP host.
+ssh-connect = SSH: New Connection
+
+# Command palette and confirmation action to start a shell at the current remote folder.
+ssh-terminal = SSH: Open Terminal
+
+# Error when trying to open a remote terminal from a local panel.
+ssh-select = Open an SSH / SFTP folder first.
+
+# Confirm remote shell startup. $host is the OpenSSH host name or alias.
+ssh-terminal-confirm = Open an SSH shell on { $host }?
+
+# Message when the installed remote provider does not support SFTP.
+ssh-install-remote = Install or update Remote Connections in F11 to use SSH.

@@ -121,7 +121,8 @@ impl TerminalTabs {
     pub fn snapshot(&self, include: impl Fn(u64) -> bool, draft: impl Fn() -> String) -> Sessions {
         let mut saved = Sessions::default();
         for (index, tab) in self.tabs.iter().enumerate() {
-            if !include(tab.id) || tab.closed.load(Ordering::Relaxed) {
+            // A remote shell must never resume as a local prompt.
+            if tab.dialect == "ssh" || !include(tab.id) || tab.closed.load(Ordering::Relaxed) {
                 continue;
             }
             let mut item = tab.save_shell();

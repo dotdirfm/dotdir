@@ -8,6 +8,7 @@ use std::{
 use url::Url;
 use zeroize::Zeroizing;
 mod client;
+pub mod ssh;
 pub mod wire;
 #[derive(schemars::JsonSchema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

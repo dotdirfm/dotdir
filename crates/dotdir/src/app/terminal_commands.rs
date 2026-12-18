@@ -1,6 +1,48 @@
 use super::*;
 
 impl DotDir {
+    pub(super) fn ssh_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Location::Provider(path) = self.pane_location(self.active) else {
+            return self.error(tr_static!("ssh-select"), cx);
+        };
+        let Some(mount) = path.mount_root() else {
+            return self.error(tr_static!("ssh-select"), cx);
+        };
+        let Some(profile) = self.settings.remote_connections.iter().find(|p| {
+            p.protocol == "sftp" && path.scheme() == "sftp" && mount.name() == Some(&p.name)
+        }) else {
+            return self.error(tr_static!("ssh-select"), cx);
+        };
+        let args = match dotdir_remote::ssh::arguments(profile, path.relative_to(&mount)) {
+            Ok(args) => args,
+            Err(e) => return self.error(e, cx),
+        };
+        let host = profile.field("host").to_owned();
+        let title = crate::tr!("ssh-terminal-confirm", host = host.clone());
+        let answer = w.prompt(
+            PromptLevel::Info,
+            &title,
+            Some(&path.to_string()),
+            &[
+                PromptButton::cancel(crate::tr!("dialogs-render-modal-cancel")),
+                PromptButton::new(crate::tr!("ssh-terminal")),
+            ],
+            cx,
+        );
+        cx.spawn_in(w,async move|this,cx|{
+            if !matches!(answer.await,Ok(1)){return}
+            let _=this.update_in(cx,|app,w,cx|{
+                let options=json!({"shell":dotdir_remote::ssh::executable(),"args":args,"name":format!("SSH · {host}")});
+                let cwd=dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+                // Do not inherit environment overrides or shell hooks from extensions.
+                match Terminal::launch_restored(app.id(),&cwd,&options,&[],None,false,false,None){
+                    Ok(t)=>{app.terminals.insert(t,true);app.focus_running_terminal(w,cx);}
+                    Err(e)=>app.report_error(tr_static!("ssh-terminal"),&e,cx),
+                }
+            });
+        }).detach();
+    }
+
     pub(crate) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.terminals.active_mut() {
             t.clear_screen();

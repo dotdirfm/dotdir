@@ -7,7 +7,13 @@ use dotdir_core::copy::CancelToken;
 use url::Url;
 
 use std::sync::Arc;
-#[cfg(any(feature = "ftp", feature = "webdav", feature = "s3", feature = "smb"))]
+#[cfg(any(
+    feature = "ftp",
+    feature = "webdav",
+    feature = "s3",
+    feature = "smb",
+    feature = "sftp"
+))]
 use std::{future::Future, sync::LazyLock, time::Duration};
 
 #[cfg(any(feature = "ftp", feature = "webdav", feature = "s3"))]
@@ -21,12 +27,17 @@ mod webdav;
 
 pub use dotdir_remote_api::*;
 mod server;
+#[cfg(feature = "sftp")]
+mod sftp;
 pub use server::serve;
 trait Connect {
     fn connect_backend(&self, secret: &str, cancel: &CancelToken) -> Result<Connection>;
 }
 fn validate_protocol(profile: &Profile) -> Result<()> {
     match profile.protocol.as_str() {
+        "sftp" => {
+            ssh::arguments(profile, None)?;
+        }
         "ftp" => {
             let endpoint = Url::parse(profile.endpoint()).context("Enter a complete server URL")?;
             ensure!(
@@ -113,6 +124,8 @@ impl Connect for Profile {
         }
         let _ = (secret, cancel);
         match self.protocol.as_str() {
+            #[cfg(feature = "sftp")]
+            "sftp" => Ok(Connection(Arc::new(sftp::Backend::connect(self, cancel)?))),
             #[cfg(feature = "ftp")]
             "ftp" => Ok(Connection(Arc::new(ftp::Backend::new(self, secret)?))),
             #[cfg(feature = "webdav")]
@@ -128,14 +141,14 @@ impl Connect for Profile {
     }
 }
 
-#[cfg(any(feature = "ftp", feature = "smb", feature = "webdav"))]
+#[cfg(any(feature = "ftp", feature = "smb", feature = "webdav", feature = "sftp"))]
 fn staging_path(path: &str) -> String {
     let name = format!(".dotdir-upload-{}", uuid::Uuid::new_v4());
     path.rsplit_once('/')
         .map_or(name.clone(), |(parent, _)| format!("{parent}/{name}"))
 }
 
-#[cfg(any(feature = "ftp", feature = "smb", feature = "webdav"))]
+#[cfg(any(feature = "ftp", feature = "smb", feature = "webdav", feature = "sftp"))]
 fn pump(
     upload: &mut Upload<'_>,
     cancel: &CancelToken,
@@ -154,7 +167,13 @@ fn pump(
     Ok(())
 }
 
-#[cfg(any(feature = "ftp", feature = "webdav", feature = "s3", feature = "smb"))]
+#[cfg(any(
+    feature = "ftp",
+    feature = "webdav",
+    feature = "s3",
+    feature = "smb",
+    feature = "sftp"
+))]
 static RUNTIME: LazyLock<std::io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -163,7 +182,13 @@ static RUNTIME: LazyLock<std::io::Result<tokio::runtime::Runtime>> = LazyLock::n
         .build()
 });
 
-#[cfg(any(feature = "ftp", feature = "webdav", feature = "s3", feature = "smb"))]
+#[cfg(any(
+    feature = "ftp",
+    feature = "webdav",
+    feature = "s3",
+    feature = "smb",
+    feature = "sftp"
+))]
 fn run<T>(cancel: &CancelToken, future: impl Future<Output = Result<T>>) -> Result<T> {
     ensure!(!cancel.is_cancelled(), "Remote operation cancelled");
     let runtime = RUNTIME

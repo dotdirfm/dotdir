@@ -60,6 +60,16 @@ jobs:
             -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
             -p dotdir-vscode-theme -p dotdir-storage -p dotdir-image-viewer -p dotdir-temporary-panel -p dotdir-provider-api
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored
+      - name: Exercise OpenSSH authentication, host verification and file operations
+        env:
+          DOTDIR_REQUIRE_SFTP_SERVER: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-client openssh-sftp-server python3-venv
+          python3 -m venv "$RUNNER_TEMP/ssh"
+          "$RUNNER_TEMP/ssh/bin/pip" install asyncssh==2.24.2
+          cargo test --locked -p dotdir-remote -p dotdir-remote-api --no-default-features --features sftp --lib
+          "$RUNNER_TEMP/ssh/bin/python" scripts/test-ssh.py
       - name: Check dotdir-storage dependency boundary
         run: |
           # Keep transitive package names at column zero, without tree glyphs.

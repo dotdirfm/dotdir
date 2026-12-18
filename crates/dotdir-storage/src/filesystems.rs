@@ -413,6 +413,16 @@ impl Filesystems {
     pub fn remote_identity(&self, path: &ProviderPath) -> Option<String> {
         let (mount, _) = self.remote.get(&path.scheme)?.mount(path).ok()?;
         let profile = &mount.profile;
+        if profile.protocol == "sftp" {
+            return Some(format!(
+                "sftp\0{}\0{}\0{}\0{}\0{}",
+                profile.field("host"),
+                profile.field("port"),
+                profile.user(),
+                profile.root(),
+                path
+            ));
+        }
         Some(format!(
             "{}\0{}\0{}\0{}\0{}",
             profile.protocol,

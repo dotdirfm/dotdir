@@ -1350,11 +1350,12 @@ fn bundled_remote_descriptors_are_complete() -> Result<()> {
         "../../../extensions/marketplace/remote/extension.yaml"
     ))?;
     let protocols = protocols(&m)?;
-    assert_eq!(protocols.len(), 4);
-    for protocol in protocols.values() {
+    assert_eq!(protocols.len(), 5);
+    for (scheme, protocol) in &protocols {
         assert!(!protocol.label.is_empty());
         assert!(!protocol.fields.is_empty());
-        assert!(protocol.fields.iter().any(|field| field.id == "endpoint"));
+        let address = if scheme == "sftp" { "host" } else { "endpoint" };
+        assert!(protocol.fields.iter().any(|field| field.id == address));
     }
     Ok(())
 }

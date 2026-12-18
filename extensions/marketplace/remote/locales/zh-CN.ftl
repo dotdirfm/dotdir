@@ -1,3 +1,10 @@
 dal-write-the-s3-object-was-removed-your = S3 对象已删除。你的编辑仍处于打开状态。
 dal-write-could-not-save-the-s3-object = 无法保存 S3 对象。你的编辑仍处于打开状态。
 lib-run-remote-operation-cancelled = 远程操作已取消
+ssh-client = 无法启动 OpenSSH。请检查是否已安装 SSH 客户端。
+ssh-auth = 无法启动 SFTP。请在 SSH 终端中检查主机密钥和身份验证，并确认已启用 SFTP。
+ssh-folder = 请选择不含符号链接的有效远程目录。
+ssh-regular = SFTP 仅支持打开普通文件。
+ssh-missing = 远程文件已不存在。
+ssh-changed = 远程文件已更改。请重新加载后重试。
+ssh-replace = 此服务器不支持安全替换文件。请另存到新路径。

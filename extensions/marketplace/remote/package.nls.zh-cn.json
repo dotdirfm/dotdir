@@ -18,5 +18,9 @@
   "s3.fields.3.label": "AWS 配置文件（可选）",
   "s3.fields.4.label": "根文件夹（可选）",
   "s3.fields.5.label": "访问密钥 ID",
-  "s3.fields.6.label": "秘密访问密钥"
+  "s3.fields.6.label": "秘密访问密钥",
+  "sftp.fields.0.label": "SSH 主机或配置别名",
+  "sftp.fields.1.label": "用户名（可选）",
+  "sftp.fields.2.label": "端口（可选）",
+  "sftp.fields.3.label": "起始目录（默认为主目录）"
 }

@@ -86,6 +86,8 @@ impl DotDir {
             "duplicate-panel-tab" => self.duplicate_panel_tab(self.active, window, cx),
             "left-panel-menu" => self.open_panel_menu(0, window, cx),
             "right-panel-menu" => self.open_panel_menu(1, window, cx),
+            "ssh-terminal" => self.ssh_terminal(window, cx),
+            "ssh-connect" => self.open_ssh_form(window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),
             "keep-preview" => {
                 if let Some((pane, index)) = self.preview_target() {

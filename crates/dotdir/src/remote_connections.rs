@@ -23,6 +23,7 @@ pub(crate) struct ConnectionForm {
     password: Entity<InputState>,
     /// The user accepted sending credentials over an unencrypted connection.
     allow_cleartext: bool,
+    aliases: Vec<String>,
 }
 
 /// FTP and WebDAV over plain `ftp://` or `http://` send passwords and files
@@ -51,7 +52,35 @@ impl ConnectionForm {
             });
             fields.insert(definition.id.clone(), field(value));
         }
+        if protocol == "sftp" && original.is_none() {
+            let target = name.clone();
+            let task = cx.background_executor().spawn(async move {
+                use std::io::Read;
+                let mut text = String::new();
+                std::fs::File::open(dirs::home_dir()?.join(".ssh/config"))
+                    .ok()?
+                    .take(1024 * 1024)
+                    .read_to_string(&mut text)
+                    .ok()?;
+                Some(dotdir_remote::ssh::aliases(&text))
+            });
+            cx.spawn(async move |this, cx| {
+                let Some(aliases) = task.await else { return };
+                let _ = this.update(cx, |app, cx| {
+                    if let Some(Modal::RemoteConnections {
+                        form: Some(form), ..
+                    }) = &mut app.modal
+                        && form.name == target
+                    {
+                        form.aliases = aliases;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         Self {
+            aliases: Vec::new(),
             original,
             protocol,
             descriptor,
@@ -174,6 +203,9 @@ impl ConnectionForm {
             );
         }
         profile.validate()?;
+        if self.protocol == "sftp" {
+            dotdir_remote::ssh::arguments(&profile, None)?;
+        }
         Ok(profile)
     }
 
@@ -199,6 +231,20 @@ fn location(profile: &Profile) -> Location {
 }
 
 impl DotDir {
+    pub(crate) fn open_ssh_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(descriptor) = self.remote_protocols.get("sftp").cloned() else {
+            return self.error(tr_static!("ssh-install-remote"), cx);
+        };
+        let form = ConnectionForm::new(None, "sftp".into(), descriptor, window, cx);
+        self.show_modal(
+            Modal::RemoteConnections {
+                form: Some(Box::new(form)),
+                busy: false,
+            },
+            window,
+            cx,
+        );
+    }
     pub(crate) fn open_remote_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_modal(
             Modal::RemoteConnections {
@@ -575,6 +621,26 @@ impl DotDir {
                 continue;
             };
             view = view.child(field(&definition.label, state));
+            if definition.id == "host" && !busy && !form.aliases.is_empty() {
+                let mut aliases = div().flex().flex_wrap().gap_1();
+                for (i, host) in form.aliases.iter().take(16).enumerate() {
+                    let host = host.clone();
+                    let input = state.clone();
+                    let name = form.name.clone();
+                    aliases = aliases.child(self.button(
+                        ("ssh-alias", i),
+                        host.clone(),
+                        move |_, w, cx| {
+                            input.update(cx, |s, cx| s.set_value(host.clone(), w, cx));
+                            if name.read(cx).value().is_empty() {
+                                name.update(cx, |s, cx| s.set_value(host.clone(), w, cx));
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                view = view.child(aliases);
+            }
             if definition.id == "endpoint" && unencrypted(&state.read(cx).value()) {
                 view = view
                     .child(

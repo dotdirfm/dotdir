@@ -3305,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "1.1.6"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3317,13 +3317,16 @@ dependencies = [
  "opendal",
  "opendal-http-transport-reqwest",
  "reqwest 0.13.5",
+ "russh-sftp",
  "rustls",
  "rustls-native-certs",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "smb",
  "suppaftp",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "url",
@@ -11048,6 +11051,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "russh-sftp"
+version = "4.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b8067d56cde438de09db20be974be92118b85d671c7f50ea3b37cf9011760f0"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytes",
+ "dashmap 6.2.1",
+ "gloo-timers",
+ "jiff 1.0.2",
+ "log",
+ "serde",
+ "serde_bytes",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "rust-embed"
 version = "8.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13304,6 +13327,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
