@@ -277,3 +277,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "visual-tests")]
+pub mod visual;

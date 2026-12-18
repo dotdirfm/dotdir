@@ -454,23 +454,7 @@ impl DotDir {
         } else {
             div().into_any_element()
         };
-        let caption = |name: String| {
-            if !entry.deleted {
-                return name.into_any_element();
-            }
-            let span = 0..name.len();
-            let style = HighlightStyle {
-                color: Some(p.muted),
-                strikethrough: Some(StrikethroughStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            StyledText::new(name)
-                .with_highlights([(span, style)])
-                .into_any_element()
-        };
+        let caption = |name: String| panel_caption(name, entry.deleted, p);
         let decorations = self.file_decorations.badges(
             entry
                 .path
@@ -560,20 +544,7 @@ impl DotDir {
         }
         // Keep the cursor outline visible and leave the filename and size columns untouched.
         if let Some((color, label)) = gutter {
-            let inset = px(if icons { 8. } else { 1. });
-            item = item.child(
-                div()
-                    .id("git-change")
-                    .absolute()
-                    .left(px(1.))
-                    .top(inset)
-                    .bottom(inset)
-                    .w(px(7.))
-                    .child(div().w(px(3.)).h_full().bg(color))
-                    .tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
-                    }),
-            );
+            item = git_gutter(item, icons, color, label);
         }
         let expected_listing = (directory.id, directory.generation);
         item.when(interactive, |item| {
@@ -1137,4 +1108,43 @@ impl DotDir {
             )
             .into_any_element()
     }
+}
+
+pub(crate) fn panel_caption(name: String, deleted: bool, p: crate::theme::Palette) -> AnyElement {
+    if !deleted {
+        return name.into_any_element();
+    }
+    let span = 0..name.len();
+    let style = HighlightStyle {
+        color: Some(p.muted),
+        strikethrough: Some(StrikethroughStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    StyledText::new(name)
+        .with_highlights([(span, style)])
+        .into_any_element()
+}
+pub(crate) fn git_gutter(
+    item: Stateful<Div>,
+    icons: bool,
+    color: Hsla,
+    label: String,
+) -> Stateful<Div> {
+    let inset = px(if icons { 8. } else { 1. });
+    item.child(
+        div()
+            .id("git-change")
+            .absolute()
+            .left(px(1.))
+            .top(inset)
+            .bottom(inset)
+            .w(px(7.))
+            .child(div().w(px(3.)).h_full().bg(color))
+            .tooltip(move |w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+            }),
+    )
 }

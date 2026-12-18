@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+visual-tests = ["gpui-kit/test-support"]
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
@@ -145,3 +146,7 @@ objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, 
 dispatch2 = "0.3"
 
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "objc2", "CMTime"] }
+
+[[example]]
+name = "visual"
+required-features = ["visual-tests"]
