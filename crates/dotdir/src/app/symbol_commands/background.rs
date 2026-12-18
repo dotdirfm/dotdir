@@ -1,5 +1,6 @@
 //! Capture editor identities on the UI thread, prepare text on a worker and
 //! validate again before publishing. No filesystem lock crosses a GPUI await.
+mod review;
 use super::*;
 use extension_adapter::{EditBatch, ResourceEdit, WorkspaceChange};
 use std::sync::atomic::{AtomicBool, Ordering};

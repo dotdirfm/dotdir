@@ -1,5 +1,6 @@
 //! An ordered workspace edit. A successful resource change is a commit boundary.
 //! Never apply an inverse rename or delete after a path could have been reused.
+pub(super) mod review;
 use super::{
     DiskEdit, PrepareWorkspaceEdit, Rope, WorkspaceTextEdit,
     extension_adapter::{ResourceEdit, WorkspaceChange},

@@ -5650,3 +5650,33 @@ undo-path-conflict = A path changed or is already in use. Check both locations.
 
 # Explain why a file panel has no safe inverse operation.
 undo-no-files = No reversible local moves or renames. Overwrites, copies and deletions cannot be undone here.
+
+# Workspace edit preview, shown before a refactoring changes any files. Edit review cancelled.
+review-cancelled = Edit review cancelled.
+
+# Workspace edit preview, shown before a refactoring changes any files. Review Each Edit
+review-details = Review Each Edit
+
+# Workspace edit preview, shown before a refactoring changes any files. Include
+review-include = Include
+
+# Workspace edit preview, shown before a refactoring changes any files. Skip
+review-skip = Skip
+
+# Workspace edit preview, shown before a refactoring changes any files. Next
+review-next = Next
+
+# Workspace edit preview, shown before a refactoring changes any files. These changes must be applied together.
+review-linked = These changes must be applied together.
+
+# Workspace edit preview, shown before a refactoring changes any files. Apply Reviewed Changes
+review-apply = Apply Reviewed Changes
+
+# Workspace edit preview, shown before a refactoring changes any files. An editor changed during review. Request the changes again.
+review-stale = An editor changed during review. Request the changes again.
+
+# Workspace edit review title. $count is the number of text edits in the file or final selection.
+review-count = Text edits · { $count }
+
+# Edit rejected because provider annotations cannot be preserved through this protocol.
+review-annotations = This provider requires an annotated review. No changes were applied.

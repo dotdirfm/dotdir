@@ -217,18 +217,20 @@ impl DotDir {
                 }
                 if buffer.standard_lsp() {
                     match serde_json::from_value(data["wire"].clone()) {
-                        Ok(files) => {
-                            self.edit_workspace(files, window, cx, move |view, result, cx| {
-                                match result {
-                                    Ok(_) => view.status = action.title,
-                                    Err(e) => view.report_error(
-                                        tr_static!("lsp-messages-handle-lsp-notice-code-action"),
-                                        &e,
-                                        cx,
-                                    ),
-                                }
-                            })
-                        }
+                        Ok(files) => self.review_workspace(
+                            files,
+                            false,
+                            window,
+                            cx,
+                            move |view, result, cx| match result {
+                                Ok(_) => view.status = action.title,
+                                Err(e) => view.report_error(
+                                    tr_static!("lsp-messages-handle-lsp-notice-code-action"),
+                                    &e,
+                                    cx,
+                                ),
+                            },
+                        ),
                         Err(e) => self.report_error(
                             tr_static!("lsp-messages-handle-lsp-notice-code-action"),
                             &e.into(),
@@ -325,35 +327,41 @@ impl DotDir {
                         return;
                     }
                 };
-                self.edit_workspace(files, window, cx, move |view, applied, cx| {
-                    let result = (|| -> anyhow::Result<_> {
-                        applied?;
-                        let mut updated = Vec::new();
-                        for doc in view.documents.values() {
-                            if let Some(buffer) = doc
-                                .services
-                                .session(session)
-                                .filter(|b| uris.contains(b.uri()))
-                            {
-                                let text = doc.input.read(cx).text();
-                                updated.push(buffer.acknowledge_workspace_text(text)?);
+                self.review_workspace(
+                    files,
+                    matches!(origin, lsp::WorkspaceEditOrigin::FileRename),
+                    window,
+                    cx,
+                    move |view, applied, cx| {
+                        let result = (|| -> anyhow::Result<_> {
+                            applied?;
+                            let mut updated = Vec::new();
+                            for doc in view.documents.values() {
+                                if let Some(buffer) = doc
+                                    .services
+                                    .session(session)
+                                    .filter(|b| uris.contains(b.uri()))
+                                {
+                                    let text = doc.input.read(cx).text();
+                                    updated.push(buffer.acknowledge_workspace_text(text)?);
+                                }
                             }
-                        }
-                        Ok(serde_json::Value::Array(updated))
-                    })();
-                    respond(result.unwrap_or_else(|error| {
-                        if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
-                            view.report_error(
-                                tr_static!(
-                                    "lsp-messages-handle-lsp-notice-could-not-update-imports"
-                                ),
-                                &error,
-                                cx,
-                            );
-                        }
-                        serde_json::json!({"error":format!("{error:#}")})
-                    }));
-                });
+                            Ok(serde_json::Value::Array(updated))
+                        })();
+                        respond(result.unwrap_or_else(|error| {
+                            if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
+                                view.report_error(
+                                    tr_static!(
+                                        "lsp-messages-handle-lsp-notice-could-not-update-imports"
+                                    ),
+                                    &error,
+                                    cx,
+                                );
+                            }
+                            serde_json::json!({"error":format!("{error:#}")})
+                        }));
+                    },
+                );
             }
         }
     }

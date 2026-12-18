@@ -63,6 +63,26 @@ impl Baseline {
 
     pub(super) fn edits(&self, value: Value) -> Result<Value> {
         use lsp_types::{DocumentChanges, OneOf, WorkspaceEdit};
+        // Untagged TextEdit can otherwise deserialize an annotated edit
+        // while silently discarding its annotationId.
+        if value.get("changeAnnotations").is_some_and(|v| !v.is_null())
+            || value
+                .get("documentChanges")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.get("annotationId").is_some()
+                            || item
+                                .get("edits")
+                                .and_then(Value::as_array)
+                                .is_some_and(|edits| {
+                                    edits.iter().any(|e| e.get("annotationId").is_some())
+                                })
+                    })
+                })
+        {
+            bail!("{}", tr_static!("review-annotations"));
+        }
         let edit: WorkspaceEdit = serde_json::from_value(value)?;
         let mut files = Vec::new();
         let mut add =
@@ -206,6 +226,12 @@ mod tests {
             started: SystemTime::UNIX_EPOCH,
             open: HashMap::new(),
         };
+        assert_eq!(
+            base.edits(json!({"documentChanges":[{"edits":[{"annotationId":"linked"}]}]}))
+                .unwrap_err()
+                .to_string(),
+            tr_static!("review-annotations")
+        );
         assert!(
             base.digest(&uri, None)
                 .unwrap_err()

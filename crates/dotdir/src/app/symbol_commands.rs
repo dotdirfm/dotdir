@@ -364,8 +364,8 @@ impl DotDir {
                         }
                         "dotdir/renameSymbol" => {
                             let files = serde_json::from_value(value)?;
-                            this.edit_workspace(
-                                files,
+                            this.review_workspace(
+                                files,true,
                                 window,
                                 cx,
                                 |view, result, cx| match result {

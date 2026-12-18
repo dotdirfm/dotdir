@@ -1598,7 +1598,7 @@ impl DotDir {
                         return;
                     }
                 };
-                self.edit_workspace(files, window, cx, move |view, applied, cx| {
+                self.review_workspace(files, false, window, cx, move |view, applied, cx| {
                     let result = (|| -> anyhow::Result<_> {
                         applied?;
                         let doc = view.documents.get(&document).context("Editor closed")?;
