@@ -1325,6 +1325,88 @@ mod recovery_tests {
         }))
     }
     #[test]
+    fn busy_profile_reopens_and_preserves_exit_drafts() -> anyhow::Result<()> {
+        use rusqlite::{Connection, Error, ErrorCode};
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.sqlite3");
+        let mut db = StateDb::open(&path)?;
+        let mut session = WindowSession::from_settings(&Settings::default());
+        let id = session.id;
+        let mut second = draft("second.rs".into(), "second");
+        let SavedTab::Draft(ref mut d) = second else {
+            unreachable!()
+        };
+        d.id = 8;
+        session.panes[0].tabs = vec![draft("first.rs".into(), "initial"), second];
+        db.save_session(&session, std::iter::empty(), None, None)?;
+        let other = Connection::open(&path)?;
+        other.execute_batch("BEGIN IMMEDIATE")?;
+        let reader = StateDb::open(&path)?;
+        assert!(reader.durable());
+        let texts = |db: &StateDb| -> anyhow::Result<Vec<String>> {
+            Ok(db.windows()?[&id]
+                .drafts()
+                .map(|d| d.text.to_string())
+                .collect())
+        };
+        assert_eq!(texts(&reader)?, ["initial", "second"]);
+        let writer = super::writer::Writer::new(db.writer_connection()?);
+        session.panes[0].tabs[0] = draft("first.rs".into(), "queued");
+        writer.schedule(session.clone(), std::iter::empty())?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while writer.failure(id).is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        writer.fence(id)?;
+        let mut exit = db.writer_connection()?;
+        session.panes[0].tabs[0] = draft("first.rs".into(), "latest");
+        session.panes[0].tabs.swap(0, 1);
+        let terminals = crate::terminal::session::Sessions::default();
+        let start = Instant::now();
+        let error = exit
+            .save_session(&session, std::iter::empty(), None, Some(&terminals))
+            .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<Error>()
+                .and_then(Error::sqlite_error_code),
+            Some(ErrorCode::DatabaseBusy)
+        );
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert_eq!(texts(&reader)?, ["initial", "second"]);
+        other.execute_batch("ROLLBACK")?;
+        exit.save_session(&session, std::iter::empty(), None, Some(&terminals))?;
+        writer.fence(id)?;
+        assert_eq!(texts(&StateDb::open(&path)?)?, ["second", "latest"]);
+        assert_eq!(
+            other.query_row("SELECT count(*) FROM text_drafts", [], |r| r
+                .get::<_, usize>(0))?,
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn busy_profile_corruption_does_not_reset_database() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.sqlite3");
+        let bytes = [0xab; 4096];
+        std::fs::write(&path, bytes)?;
+        let error = StateDb::open(&path)
+            .err()
+            .expect("must reject corrupt database");
+        assert_eq!(
+            error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(rusqlite::Error::sqlite_error_code),
+            Some(rusqlite::ErrorCode::NotADatabase)
+        );
+        assert_eq!(std::fs::read(&path)?, bytes);
+        Ok(())
+    }
+    #[test]
     fn restart_keeps_independent_drafts_and_original_conflict_baseline() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let db_path = dir.path().join("state.sqlite3");

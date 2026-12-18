@@ -125,7 +125,6 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS text_drafts (window INTEGER NOT NULL, document INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(window,document));
             CREATE TABLE IF NOT EXISTS terminal_sessions (window INTEGER PRIMARY KEY, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
-            DELETE FROM terminal_sessions WHERE window NOT IN (SELECT id FROM windows);
             CREATE TABLE IF NOT EXISTS file_languages (location TEXT PRIMARY KEY, language TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
@@ -135,6 +134,17 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS path_history (id INTEGER PRIMARY KEY CHECK(id=1), entries TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workspace_trust (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         ")?;
+        // Orphan cleanup is maintenance. An unconditional DELETE acquires a
+        // write lock even when there are no orphans, making a concurrent
+        // startup abandon a perfectly readable WAL profile for memory.
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE window NOT IN (SELECT id FROM windows))",
+            [], |row| row.get::<_,bool>(0),
+        )? && let Err(error) = db.execute(
+            "DELETE FROM terminal_sessions WHERE window NOT IN (SELECT id FROM windows)", []
+        ) && !matches!(error.sqlite_error_code(),Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)) {
+            return Err(error.into());
+        }
         Ok(Self(db))
     }
 
