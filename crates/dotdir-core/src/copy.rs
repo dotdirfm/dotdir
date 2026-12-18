@@ -125,6 +125,13 @@ pub struct CopyProgress {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum CopyEvent {
+    /// Receipt for an exclusively published local item. None invalidates
+    /// this copy group (merge, overwrite or unobservable identity).
+    #[serde(skip)]
+    Published {
+        path: PathBuf,
+        meta: Option<fs::Metadata>,
+    },
     Progress(CopyProgress),
     PreparingMove {
         source: PathBuf,
@@ -1149,6 +1156,10 @@ impl CopyJob<'_> {
                     }
                     fs::create_dir(&dest).map_err(FsError::from_io)?;
                 }
+                let created = current
+                    .is_none()
+                    .then(|| dest.symlink_metadata().ok())
+                    .flatten();
                 for child in children {
                     self.copy(child, &dest.join(&child.name))?;
                 }
@@ -1162,6 +1173,10 @@ impl CopyJob<'_> {
                 if self.options.copy_permissions {
                     copy_permissions(&entry.source, &dest)?;
                 }
+                (self.on_progress)(CopyEvent::Published {
+                    path: dest.clone(),
+                    meta: created,
+                });
             }
             CopyEntryKind::Link(target) => {
                 if !matches!(mode, WriteMode::Replace) {
@@ -1284,9 +1299,18 @@ impl CopyJob<'_> {
         write(&path)?;
         check_cancelled(self.token)?;
         entry.check()?;
+        let created = previous
+            .is_none()
+            .then(|| path.symlink_metadata().ok())
+            .flatten();
         crate::replacement::Expected::from(previous)
             .publish(&path, dest)
-            .map_err(FsError::from_io)
+            .map_err(FsError::from_io)?;
+        (self.on_progress)(CopyEvent::Published {
+            path: dest.to_owned(),
+            meta: created,
+        });
+        Ok(())
     }
 }
 

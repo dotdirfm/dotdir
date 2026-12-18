@@ -158,6 +158,7 @@ impl TransferManager {
             return None;
         }
         match &event {
+            OperationEvent::Committed(..) => op.changed = true,
             OperationEvent::LocalMoveCommitted { .. } => op.outcome.moved += 1,
             OperationEvent::LocalBatchCommitted { paths, .. } => op.outcome.moved += paths.len(),
             OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p.clone()),
@@ -177,18 +178,16 @@ impl TransferManager {
     pub fn settle(&mut self, id: u64) -> Option<Operation> {
         let op = self.active.take_if(|op| op.id == id)?;
         if std::mem::take(&mut self.undoing) {
-            if op.outcome.moved > 0 {
+            if op.outcome.moved > 0 || op.changed {
                 self.history.pop();
             }
-        } else if op.outcome.moved > 0 {
-            if let Ok(Some(group)) = op.inverse.try_recv() {
-                if self.history.len() == 16 {
-                    self.history.remove(0);
-                }
-                self.history.push(group);
-            } else {
-                self.history.clear();
+        } else if let Ok(Some(group)) = op.inverse.try_recv() {
+            if self.history.len() == 16 {
+                self.history.remove(0);
             }
+            self.history.push(group);
+        } else if op.outcome.moved > 0 || op.changed || matches!(op.kind, OperationKind::Copy) {
+            self.history.clear();
         }
         Some(op)
     }
@@ -196,6 +195,7 @@ impl TransferManager {
 
 pub struct Operation {
     inverse: mpsc::Receiver<Option<std::sync::Arc<undo::Group>>>,
+    changed: bool,
     pub outcome: moves::Outcome,
     update_imports: bool,
     pub id: u64,
@@ -300,7 +300,7 @@ impl Operation {
         } else {
             OperationKind::CreateFile
         };
-        Self::spawn_located(id, kind, move |cancel, _, _, events, _| {
+        Self::spawn_located(id, kind, move |cancel, _, _, events, recorder| {
             for path in &paths {
                 if cancel.is_cancelled() {
                     return Ok(None);
@@ -320,7 +320,7 @@ impl Operation {
                             return Ok(None);
                         }
                         std::fs::create_dir_all(parent)?;
-                        if folder {
+                        let created = if folder {
                             (if paths.len() > 1 && !creating {
                                 std::fs::create_dir_all(local)
                             } else {
@@ -332,9 +332,10 @@ impl Operation {
                                     path = local.display().to_string()
                                 )
                             })?;
+                            local.symlink_metadata().ok()
                         } else {
                             match OpenOptions::new().create_new(true).write(true).open(local) {
-                                Ok(_) => {}
+                                Ok(file) => file.metadata().ok(),
                                 Err(error)
                                     if error.kind() == std::io::ErrorKind::AlreadyExists
                                         && local.is_file() =>
@@ -350,8 +351,9 @@ impl Operation {
                                     });
                                 }
                             }
-                        }
+                        };
                         if creating {
+                            recorder.borrow_mut().created(local, created.as_ref());
                             let _ = events.send(OperationEvent::Committed(
                                 FileChange::Create,
                                 local.clone(),
@@ -442,7 +444,7 @@ impl Operation {
         destination: PathBuf,
         options: CopyOptions,
     ) -> Self {
-        Self::spawn_located(id, kind, move |cancel, emit, conflict, events, _| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict, events, recorder| {
             revisions.check_all()?;
             for p in &sources {
                 if p.parent().is_none() || p.file_name().is_none() {
@@ -480,7 +482,7 @@ impl Operation {
                         let delete = || -> anyhow::Result<()> {
                             revisions.check(path)?;
                             if matches!(kind, OperationKind::Trash) {
-                                trash::delete(path)?;
+                                undo::trash(path, recorder)?;
                             } else {
                                 remove_permanently(path)?;
                             }
@@ -797,6 +799,12 @@ impl Operation {
             let staged = std::cell::RefCell::new(Vec::new());
             let recorder = std::cell::RefCell::new(undo::Recorder::default());
             let emit = |event| {
+                if let CopyEvent::Published { path, meta } = &event {
+                    if matches!(kind, OperationKind::Copy) {
+                        recorder.borrow_mut().created(path, meta.as_ref());
+                    }
+                    return;
+                }
                 recorder.borrow_mut().observe(&event);
                 if let CopyEvent::PreparingMove {
                     source,
@@ -888,6 +896,7 @@ impl Operation {
             token,
             events,
             inverse,
+            changed: false,
             outcome: Default::default(),
             update_imports: true,
             progress: tr_static!("operations-spawn-located-working").into(),
@@ -1044,6 +1053,7 @@ mod tests {
             .start(|| Operation {
                 id: 2,
                 inverse: mpsc::channel().1,
+                changed: false,
                 outcome: Default::default(),
                 update_imports: true,
                 kind: OperationKind::Copy,

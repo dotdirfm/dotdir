@@ -573,7 +573,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "undo-files",
-        title: "Undo File Move or Rename",
+        title: "Undo Last File Operation",
         key: if cfg!(target_os = "macos") {
             "cmd-z"
         } else {

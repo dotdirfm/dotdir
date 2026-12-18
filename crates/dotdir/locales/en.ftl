@@ -5642,14 +5642,14 @@ unicode-hidden = Invisible character
 # Reason next to a flagged code point in a file name or editor line.
 unicode-mixed = Looks like a Latin letter in a mixed-script word
 
-# File panel action to reverse the last local move or rename.
-undo-files = Undo File Move or Rename
+# File panel action to preview and reverse a verified local file operation.
+undo-files = Undo Last File Operation
 
 # Stop undo if a moved item or its original location changed.
 undo-path-conflict = A path changed or is already in use. Check both locations.
 
 # Explain why a file panel has no safe inverse operation.
-undo-no-files = No reversible local moves or renames. Overwrites, copies and deletions cannot be undone here.
+undo-no-files = No safe local operation to undo. Overwrites and permanent deletions cannot be reversed.
 
 # Workspace edit preview, shown before a refactoring changes any files. Edit review cancelled.
 review-cancelled = Edit review cancelled.
