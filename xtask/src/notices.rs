@@ -333,21 +333,18 @@ mod tests {
             "x86_64-pc-windows-msvc",
             "x86_64-unknown-linux-gnu",
         ] {
-            let tree = cargo(&[
-                "tree",
-                "--offline",
-                "--locked",
-                "-p",
-                "dotdir",
-                "-p",
-                "dotdir-typescript",
-                "--target",
-                target,
-                "-e",
-                "normal,build",
-                "--prefix",
-                "none",
-            ])?;
+            let mut args = vec!["tree", "--offline", "--locked", "-p", "dotdir"];
+            // Each native marketplace package ships its own dependency notices.
+            for package in meta["packages"].as_array().unwrap() {
+                let path = Path::new(package["manifest_path"].as_str().unwrap());
+                if path.starts_with(root().join("extensions/marketplace"))
+                    && path.parent().unwrap().join("extension.yaml").is_file()
+                {
+                    args.extend(["-p", package["name"].as_str().unwrap()]);
+                }
+            }
+            args.extend(["--target", target, "-e", "normal,build", "--prefix", "none"]);
+            let tree = cargo(&args)?;
             let ids: BTreeSet<_> = tree
                 .lines()
                 .map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "))

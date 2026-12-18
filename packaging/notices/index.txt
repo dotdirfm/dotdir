@@ -85,6 +85,7 @@ tabnas-zon 0.5.20 tabnas.txt https://crates.io/crates/tabnas-zon/0.5.20
 rlsp-fmt 0.1.9 rlsp.txt https://crates.io/crates/rlsp-fmt/0.1.9
 rlsp-yaml 0.14.0 rlsp.txt https://crates.io/crates/rlsp-yaml/0.14.0
 rlsp-yaml-parser 0.11.3 rlsp.txt https://crates.io/crates/rlsp-yaml-parser/0.11.3
+rlsp-yaml-parser 0.12.0 rlsp.txt https://raw.githubusercontent.com/chdalski/rlsp/a60088ba6a94ca4a294b85b955b98f8a8fe9acf6/LICENSE
 taplo 0.14.0 taplo.txt https://crates.io/crates/taplo/0.14.0
 taplo-common 0.6.0 taplo.txt https://crates.io/crates/taplo-common/0.6.0
 taplo-lsp 0.8.0 taplo.txt https://crates.io/crates/taplo-lsp/0.8.0
