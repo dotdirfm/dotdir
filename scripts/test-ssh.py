@@ -15,7 +15,27 @@ async def main(base):
     identity.write_private_key(base / 'identity')
     (base / 'identity').chmod(0o600)
 
+    dropped = False
+    jumps = 0
+
+    class Interrupted(asyncssh.SFTPServer):
+        def write(self, file_obj, offset, data):
+            nonlocal dropped
+            if not dropped and data.startswith(b"!" * 16):
+                dropped = True
+                super().write(file_obj, offset, data[:16])
+                self.channel.get_connection().abort()
+                return 16
+            return super().write(file_obj, offset, data)
+
     class Fixture(asyncssh.SSHServer):
+        def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
+            nonlocal jumps
+            if (dest_host, dest_port) == ("127.0.0.1", port):
+                jumps += 1
+                return True
+            return False
+
         def public_key_auth_supported(self):
             return True
 
@@ -32,7 +52,7 @@ async def main(base):
 
     async with await asyncssh.create_server(
         Fixture, '127.0.0.1', 0, server_host_keys=[host],
-        sftp_factory=lambda channel: asyncssh.SFTPServer(channel, chroot=os.fsencode(root)),
+        sftp_factory=lambda channel: Interrupted(channel, chroot=os.fsencode(root)),
         process_factory=shell,
     ) as server:
         port = server.get_port()
@@ -49,7 +69,9 @@ esac
 """, encoding='utf-8')
         helper.chmod(0o700)
         config = base / 'config'
-        config.write_text(f"""Host fixture
+        config.write_text(f"""Host via-jump
+    ProxyJump fixture
+Host fixture via-jump
     HostName 127.0.0.1
     Port {port}
     User sample
@@ -65,7 +87,7 @@ esac
             'authenticated_ssh_fixture', '--', '--ignored', '--nocapture',
             env={**os.environ, 'DOTDIR_TEST_SSH_CONFIG': str(config)},
         )
-        if await child.wait() or (root / 'fixture.txt').read_bytes() != b'saved remotely':
+        if await child.wait() or not dropped or not jumps or (root / 'fixture.txt').read_bytes() != b'saved remotely':
             raise SystemExit('SSH fixture failed')
 
 

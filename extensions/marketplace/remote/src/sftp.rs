@@ -13,7 +13,10 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     process::Stdio,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
@@ -24,6 +27,7 @@ struct Session {
     client: SftpSession,
     root: String,
     _child: Child,
+    reconnect: Option<Profile>,
 }
 
 #[derive(Clone)]
@@ -48,6 +52,7 @@ impl Seek for Reader {
 
 struct Document {
     backend: Backend,
+    retry: AtomicBool,
     path: String,
     revision: ObjectVersion,
 }
@@ -55,18 +60,35 @@ impl EditTarget for Document {
     fn save(&self, bytes: Vec<u8>, cancel: &CancelToken) -> Result<Arc<dyn EditTarget>> {
         let size = bytes.len() as u64;
         let mut reader = io::Cursor::new(bytes);
-        let revision = self.backend.publish(
-            &self.path,
-            Upload {
-                reader: &mut reader,
-                size,
-                previous: Some(&self.revision),
-                progress: &mut |_| {},
-            },
-            cancel,
-        )?;
+        // A lost reply may mean rename already succeeded. Never replay
+        // automatically. Only a new save may reconnect and compare revisions.
+        let backend = if self.retry.load(Ordering::Acquire)
+            && let Some(profile) = &self.backend.0.reconnect
+        {
+            let next = Backend::connect(profile, cancel)?;
+            ensure!(
+                next.0.root == self.backend.0.root,
+                tr_static!("ssh-changed")
+            );
+            next
+        } else {
+            self.backend.clone()
+        };
+        let revision = backend
+            .publish(
+                &self.path,
+                Upload {
+                    reader: &mut reader,
+                    size,
+                    previous: Some(&self.revision),
+                    progress: &mut |_| {},
+                },
+                cancel,
+            )
+            .inspect_err(|_| self.retry.store(true, Ordering::Release))?;
         Ok(Arc::new(Self {
-            backend: self.backend.clone(),
+            backend,
+            retry: AtomicBool::new(false),
             path: self.path.clone(),
             revision,
         }))
@@ -76,6 +98,10 @@ impl EditTarget for Document {
 impl Backend {
     pub(super) fn connect(profile: &Profile, cancel: &CancelToken) -> Result<Self> {
         let mut command = Command::new(ssh::executable());
+        #[cfg(test)]
+        if let Some(config) = profile.fields.get("fixture-config") {
+            command.args(["-F", config, "-oBatchMode=yes"]);
+        }
         command.args(ssh::arguments(profile, None)?);
         // SFTP owns stdin. Allow the user's graphical helper to handle host
         // verification and interactive prompts even without a display variable.
@@ -86,9 +112,18 @@ impl Backend {
         }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        Self::start(command, profile.root(), cancel)
+        Self::launch(command, profile.root(), Some(profile.clone()), cancel)
     }
-    fn start(mut command: Command, root: &str, cancel: &CancelToken) -> Result<Self> {
+    #[cfg(test)]
+    fn start(command: Command, root: &str, cancel: &CancelToken) -> Result<Self> {
+        Self::launch(command, root, None, cancel)
+    }
+    fn launch(
+        mut command: Command,
+        root: &str,
+        reconnect: Option<Profile>,
+        cancel: &CancelToken,
+    ) -> Result<Self> {
         run(cancel, async {
             let mut child = command
                 .kill_on_drop(true)
@@ -112,6 +147,7 @@ impl Backend {
                 client,
                 root,
                 _child: child,
+                reconnect,
             })))
         })
     }
@@ -287,6 +323,30 @@ impl super::Backend for Backend {
     fn open(&self, name: &str, cancel: &CancelToken) -> Result<RemoteFile> {
         self.reader(&self.path(name, cancel)?, cancel)
     }
+    fn open_snapshot(
+        &self,
+        name: &str,
+        version: &ObjectVersion,
+        cancel: &CancelToken,
+    ) -> Result<RemoteFile> {
+        let path = self.path(name, cancel)?;
+        let mut file = self.reader(&path, cancel)?;
+        let mut hash = Sha256::new();
+        ensure!(
+            !version.directory
+                && file.size == version.size
+                && io::copy(&mut file.reader, &mut hash)? == version.size
+                && format!("{:x}", hash.finalize()) == version.etag
+                && self
+                    .attrs(&path, cancel)?
+                    .is_some_and(
+                        |a| u64::from(a.mtime.unwrap_or_default()) * 1000 == version.modified_ms
+                    ),
+            tr_static!("ssh-changed")
+        );
+        file.reader.rewind()?;
+        Ok(file)
+    }
     fn open_document(
         &self,
         name: &str,
@@ -313,6 +373,7 @@ impl super::Backend for Backend {
             file,
             Some(Arc::new(Document {
                 backend: self.clone(),
+                retry: AtomicBool::new(false),
                 path: name.to_owned(),
                 revision,
             })),
@@ -414,7 +475,10 @@ mod tests {
         assert_eq!(bytes, b"AA");
         let target = target.unwrap().save(b"first".to_vec(), &c)?;
         let target = target.save(b"later".to_vec(), &c)?;
+        let old = backend.upload_version(name, &c)?.unwrap();
+        assert_eq!(backend.open_snapshot(name, &old, &c)?.size, 5);
         fs::write(&path, "other")?;
+        assert!(backend.open_snapshot(name, &old, &c).is_err());
         assert!(target.save(b"wrong".to_vec(), &c).is_err());
         assert_eq!(fs::read(&path)?, b"other");
         assert_eq!(fs::read_dir(dir.path().join("test"))?.count(), 1);
@@ -448,13 +512,11 @@ mod tests {
         let profile: Profile =
             serde_json::from_str(r#"{"protocol":"sftp","host":"fixture","name":"test"}"#)?;
         let c = CancelToken::new();
-        let connect = || {
-            let mut command = Command::new(ssh::executable());
-            command
-                .args(["-F", &config, "-oBatchMode=yes"])
-                .args(ssh::arguments(&profile, None)?);
-            Backend::start(command, "/", &c)
-        };
+        let mut profile = profile;
+        profile
+            .fields
+            .insert("fixture-config".into(), config.clone());
+        let connect = || Backend::connect(&profile, &c);
         let mut interactive = Command::new(ssh::executable());
         interactive
             .args(["-F", &config])
@@ -467,7 +529,18 @@ mod tests {
         );
         let backend = connect()?;
         let (_, edit) = backend.open_document("fixture.txt", &c)?;
-        edit.unwrap().save(b"saved remotely".to_vec(), &c)?;
+        let edit = edit.unwrap();
+        assert!(edit.save(vec![b'!'; 256 * 1024], &c).is_err());
+        let mut original = String::new();
+        connect()?
+            .open("fixture.txt", &c)?
+            .reader
+            .read_to_string(&mut original)?;
+        assert_eq!(original, "old");
+        edit.save(b"saved remotely".to_vec(), &c)?;
+        let mut via = profile.clone();
+        via.fields.insert("host".into(), "via-jump".into());
+        Backend::connect(&via, &c)?.open("fixture.txt", &c)?;
         drop(backend);
         let mut text = String::new();
         connect()?
