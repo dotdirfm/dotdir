@@ -18,3 +18,30 @@ env.onDidChangeTelemetryEnabled | command | Subscribe to telemetry changes | Sub
 env.onDidChangeTelemetryEnabled | language | Subscribe to telemetry changes | Subscription remains inert while telemetry is disabled | "placeholder" | inert | [telemetry](../crates/dotdir/tests/fixtures/api-audit.mjs#L2001) | [#27](https://github.com/dotdirfm/dotdir/issues/27)
 languages.registerInlayHintsProvider | command | Navigate to a hint after reconnecting to a remote workspace | Resolve against the new remote session | — | untested | — | [#27](https://github.com/dotdirfm/dotdir/issues/27)
 languages.registerInlayHintsProvider | language | Navigate to a hint after reconnecting to a remote workspace | Resolve against the new remote session | — | untested | — | [#27](https://github.com/dotdirfm/dotdir/issues/27)
+
+## Upstream host experiment
+
+[Decision and reproduction](upstream-host.md) · [Raw observations](../scripts/compatibility/upstream/results.json) · [Fixture](../scripts/compatibility/upstream/fixture/extension.cjs) · [#630](https://github.com/dotdirfm/dotdir/issues/630)
+
+Recorded medians from 3 fresh processes per host on darwin-arm64. The VS Code reference includes workbench startup. The experiment uses a loopback RPC transport. These times do not predict desktop launch time.
+
+Host | Node | Activation (ms) | RSS (MiB) | Local command (µs) | Entry JS (bytes)
+---|---|---:|---:|---:|---:
+adapter | 24.24.0 | 51 | 56.7 | 1.083 | 373301
+upstream | 24.24.0 | 140 | 118.8 | 14.958 | 4885594
+reference | 24.22.3 | 15468 | 192.7 | 37.958 | 2431435
+
+Scenario | Adapter | Upstream with bridge | VS Code | Upstream without editor bridge
+---|---|---|---|---
+activation | pass | pass | pass | pass
+trust | pass | pass | pass | pass
+command | pass | pass | pass | pass
+cancellation | pass | pass | pass | pass
+diagnostic | pass | pass | pass | pass
+completion | pass | pass | pass | Missing MainThread command handler
+hint | pass | pass | pass | Missing MainThread command handler
+edit | pass | pass | pass | wrong result
+shutdown | pass | pass | pass | pass
+restart | pass | pass | untested | untested
+
+Restart means the harness killed one host during activation and relaunched it with the same disposable profile. The stock application was excluded from this fault test.

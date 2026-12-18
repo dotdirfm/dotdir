@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Scenario metadata is reviewed separately from the generated API inventory.
 import fs from "node:fs";
 import os from "node:os";
@@ -108,6 +109,55 @@ assert.throws(
   /Changed behavior/,
 );
 assert.throws(() => check(hint, "language", []), /Missing or duplicate/);
+// Historical measurements are recorded explicitly. CI verifies their provenance
+// and rendering without starting Electron or downloading the upstream source.
+const lab = "scripts/compatibility/upstream/";
+const sample = JSON.parse(read(lab + "results.json"));
+assert.equal(sample.version, reviewed);
+assert.equal(
+  sample.fixture,
+  createHash("sha256")
+    .update(read(lab + "fixture/extension.cjs"))
+    .digest("hex"),
+  "Rerun the comparison after changing its fixture",
+);
+const hosts = ["adapter", "upstream", "reference"];
+out.push(
+  "",
+  "## Upstream host experiment",
+  "",
+  "[Decision and reproduction](upstream-host.md) · [Raw observations](../" +
+    lab +
+    "results.json) · [Fixture](../" +
+    lab +
+    "fixture/extension.cjs) · [#630](https://github.com/dotdirfm/dotdir/issues/630)",
+  "",
+  "Recorded medians from " +
+    sample.sampleCount +
+    " fresh processes per host on " +
+    sample.platform +
+    ". The VS Code reference includes workbench startup. The experiment uses a loopback RPC transport. These times do not predict desktop launch time.",
+  "",
+  "Host | Node | Activation (ms) | RSS (MiB) | Local command (µs) | Entry JS (bytes)",
+  "---|---|---:|---:|---:|---:",
+);
+for (const name of hosts) {
+  const h = sample.hosts[name];
+  out.push([name, h.node, h.startMs, (h.rss / 1048576).toFixed(1), h.pingUs, h.bytes].join(" | "));
+}
+out.push(
+  "",
+  "Scenario | Adapter | Upstream with bridge | VS Code | Upstream without editor bridge",
+  "---|---|---|---|---",
+);
+for (const key of Object.keys(sample.hosts.adapter.results)) {
+  const values = hosts.map((name) => sample.hosts[name].results[key] ?? "untested");
+  out.push([key, ...values, sample.withoutEditorBridge[key] ?? "untested"].join(" | "));
+}
+out.push(
+  "",
+  "Restart means the harness killed one host during activation and relaunched it with the same disposable profile. The stock application was excluded from this fault test.",
+);
 const report = "docs/vscode-compatibility.md";
 const generated = out.join("\n") + "\n";
 if (process.argv.includes("--write")) fs.writeFileSync(report, generated);

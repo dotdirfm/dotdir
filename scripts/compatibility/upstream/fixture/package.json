@@ -1,0 +1,20 @@
+{
+  "name": "behavior",
+  "version": "1.0.0",
+  "publisher": "dotdirprobe",
+  "main": "./extension.cjs",
+  "contributes": {
+    "commands": [
+      {
+        "command": "dotdirprobe.run",
+        "title": "Run host comparison"
+      }
+    ]
+  },
+  "activationEvents": [
+    "onCommand:dotdirprobe.run"
+  ],
+  "engines": {
+    "vscode": "^1.150.0"
+  }
+}

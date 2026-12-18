@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "@vscode/proxy-agent": "0.46.0",
+    "minimist": "1.2.8",
+    "undici": "7.29.1",
+    "vscode-regexpp": "3.1.0"
+  }
+}

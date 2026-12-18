@@ -1,0 +1,102 @@
+{
+  "version": "1.150.0",
+  "commit": "c1c08d4bc39acf595a956a93846b9cd257d466af",
+  "fixture": "13e246595402af81eb8a44713fadfab0660332267eb09c2d7ecfda7eaaf764b0",
+  "platform": "darwin-arm64",
+  "sampleCount": 3,
+  "hosts": {
+    "adapter": {
+      "node": "24.24.0",
+      "bytes": 373301,
+      "startMs": 51,
+      "rss": 59457536,
+      "pingUs": 1.083,
+      "results": {
+        "activation": "pass",
+        "trust": "pass",
+        "command": "pass",
+        "cancellation": "pass",
+        "diagnostic": "pass",
+        "completion": "pass",
+        "hint": "pass",
+        "edit": "pass",
+        "shutdown": "pass",
+        "restart": "pass"
+      }
+    },
+    "upstream": {
+      "node": "24.24.0",
+      "bytes": 4885594,
+      "startMs": 140,
+      "rss": 124600320,
+      "pingUs": 14.958,
+      "results": {
+        "activation": "pass",
+        "trust": "pass",
+        "command": "pass",
+        "cancellation": "pass",
+        "diagnostic": "pass",
+        "completion": "pass",
+        "hint": "pass",
+        "edit": "pass",
+        "shutdown": "pass",
+        "restart": "pass"
+      }
+    },
+    "reference": {
+      "node": "24.22.3",
+      "bytes": 2431435,
+      "startMs": 15468,
+      "rss": 202014720,
+      "pingUs": 37.958,
+      "results": {
+        "activation": "pass",
+        "trust": "pass",
+        "command": "pass",
+        "cancellation": "pass",
+        "diagnostic": "pass",
+        "completion": "pass",
+        "hint": "pass",
+        "edit": "pass",
+        "shutdown": "pass"
+      }
+    }
+  },
+  "withoutEditorBridge": {
+    "activation": "pass",
+    "trust": "pass",
+    "command": "pass",
+    "cancellation": "pass",
+    "diagnostic": "pass",
+    "completion": "Missing MainThread command handler",
+    "hint": "Missing MainThread command handler",
+    "edit": "wrong result",
+    "shutdown": "pass"
+  },
+  "calls": [
+    "MainThreadBulkEdits.$tryApplyWorkspaceEdit",
+    "MainThreadCommands.$executeCommand",
+    "MainThreadCommands.$fireCommandActivationEvent",
+    "MainThreadCommands.$registerCommand",
+    "MainThreadDebugService.$registerDebugTypes",
+    "MainThreadDiagnostics.$changeMany",
+    "MainThreadExtensionService.$onDidActivateExtension",
+    "MainThreadExtensionService.$onWillActivateExtension",
+    "MainThreadExtensionService.$setPerformanceMarks",
+    "MainThreadFileSystem.$ensureActivation",
+    "MainThreadLanguageFeatures.$registerCompletionsProvider",
+    "MainThreadLanguageFeatures.$registerInlayHintsProvider",
+    "MainThreadLanguageModelTools.$getTools",
+    "MainThreadLogger.$createLogger",
+    "MainThreadLogger.$flush",
+    "MainThreadLogger.$log",
+    "MainThreadLogger.$registerLogger",
+    "MainThreadSearch.$registerTextSearchProvider",
+    "MainThreadStorage.$initializeExtensionStorage",
+    "MainThreadTask.$registerSupportedExecutions",
+    "MainThreadTask.$registerTaskSystem",
+    "MainThreadTelemetry.$publicLog2",
+    "MainThreadTerminalService.$registerProcessSupport",
+    "MainThreadWindow.$getInitialState"
+  ]
+}
