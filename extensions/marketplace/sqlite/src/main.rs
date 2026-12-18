@@ -1,3 +1,7 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 include!("../../viewer_main.rs");
 use rusqlite::{
     Connection, OpenFlags,
@@ -32,7 +36,7 @@ fn view(path: &Path, page: usize, r: &Value) -> Result<Value> {
     let tables=db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name COLLATE NOCASE")?.query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if tables.is_empty() {
         ensure!(edit.is_null(), "Table no longer exists");
-        return Ok(json!({"title":"No tables or views"}));
+        return Ok(json!({"title":tr_static!("main-view-no-tables-or-views")}));
     }
     let name = r["table"].as_str().unwrap_or(&tables[0]);
     ensure!(tables.iter().any(|t| t == name), "Table no longer exists");

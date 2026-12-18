@@ -1,0 +1,26 @@
+{
+  "npmDependencies.inlayHints.description": {
+    "message": "Show inline dependency versions, only changes and warnings, or no hints.",
+    "comment": [
+      "Display text for npm configuration · npmDependencies.inlayHints.description. Preserve identifiers and code examples."
+    ]
+  },
+  "npmDependencies.registry.description": {
+    "message": "Request version metadata from the configured npm registries in trusted projects. Turn off to use local data only.",
+    "comment": [
+      "Display text for npm configuration · npmDependencies.registry.description. Preserve identifiers and code examples."
+    ]
+  },
+  "npmDependencies.audit.description": {
+    "message": "Check installed and locked direct dependencies with their registry's bulk advisory endpoint.",
+    "comment": [
+      "Display text for npm configuration · npmDependencies.audit.description. Preserve identifiers and code examples."
+    ]
+  },
+  "npmDependencies.osvFallback.description": {
+    "message": "If npm audit is unavailable, query OSV for unscoped packages verified on the public npm registry without credentials.",
+    "comment": [
+      "Display text for npm configuration · npmDependencies.osvFallback.description. Preserve identifiers and code examples."
+    ]
+  }
+}

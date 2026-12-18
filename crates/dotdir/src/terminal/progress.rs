@@ -10,10 +10,10 @@ pub(crate) enum Progress {
 impl Progress {
     pub fn label(self) -> String {
         match self {
-            Self::Running(None) => "Running".into(),
-            Self::Running(Some(n)) => format!("Running · {n}%"),
-            Self::Error(n) => format!("Error · {n}%"),
-            Self::Warning(n) => format!("Warning · {n}%"),
+            Self::Running(None) => tr_static!("progress-label-running").into(),
+            Self::Running(Some(n)) => crate::tr!("progress-label-running-n", n = n),
+            Self::Error(n) => crate::tr!("progress-label-error", n = n),
+            Self::Warning(n) => crate::tr!("progress-label-warning", n = n),
         }
     }
 }

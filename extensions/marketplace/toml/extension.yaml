@@ -6,6 +6,10 @@ version: 1.1.3
 description: TOML validation, schema completion, hover, formatting and navigation with a bundled native language server.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - language
@@ -34,39 +38,38 @@ contributes:
     properties:
       editor.tomlProvider:
         default: native
-        description: Choose the language server for TOML. Changes apply to open editors.
-          Workspace overrides require trust.
+        description: '%editor.tomlProvider.description%'
         disallowConfigurationDefault: true
         enum: [native, external, disabled]
         enumDescriptions:
-        - Use the bundled native TOML language server.
-        - Use an enabled TOML VS Code extension instead.
-        - Turn off TOML language services.
+        - '%editor.tomlProvider.enumDescriptions.0%'
+        - '%editor.tomlProvider.enumDescriptions.1%'
+        - '%editor.tomlProvider.enumDescriptions.2%'
         restricted: true
         scope: language-overridable
-        title: TOML Provider
+        title: '%editor.tomlProvider.title%'
         type: string
       toml.schema.enabled:
         default: true
-        description: Validate TOML documents against associated schemas.
+        description: '%toml.schema.enabled.description%'
         type: boolean
       toml.schema.associations:
         default: {}
-        description: 'Map file patterns to schema URLs, for example {"Cargo.toml": "https://json.schemastore.org/cargo.json"}.'
+        description: '%toml.schema.associations.description%'
         type: object
       toml.schema.links:
         default: false
-        description: Show schema links in the editor.
+        description: '%toml.schema.links.description%'
         type: boolean
       toml.completion.maxKeys:
         default: 5
-        description: Maximum number of schema keys suggested while typing.
+        description: '%toml.completion.maxKeys.description%'
         type: integer
       toml.syntax.semanticTokens:
         default: true
-        description: Provide semantic tokens for TOML syntax.
+        description: '%toml.syntax.semanticTokens.description%'
         type: boolean
       toml.taplo.configFile.enabled:
         default: true
-        description: Read .taplo.toml and taplo.toml configuration files from the project.
+        description: '%toml.taplo.configFile.enabled.description%'
         type: boolean

@@ -79,7 +79,10 @@ impl DotDir {
                         div()
                             .id("presentation-keystroke")
                             .role(Role::Label)
-                            .aria_label(format!("Keystroke {label}"))
+                            .aria_label(crate::tr!(
+                                "keystrokes-render-presentation-keystroke-keystroke",
+                                label = label.to_string()
+                            ))
                             .min_w(px(56.))
                             .px(px(18.))
                             .py(px(7.))

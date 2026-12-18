@@ -157,15 +157,15 @@ impl FS for Bridge {
         }
     }
     fn write_file(&self, _: &str, _: &str) -> Result<(), String> {
-        Err("Read-only workspace".into())
+        Err(tr_static!("bridge-write-file-read-only-workspace").into())
     }
     fn append_file(&self, _: &str, _: &str) -> Result<(), String> {
-        Err("Read-only workspace".into())
+        Err(tr_static!("bridge-append-file-read-only-workspace").into())
     }
     fn remove(&self, _: &str) -> Result<(), String> {
-        Err("Read-only workspace".into())
+        Err(tr_static!("bridge-remove-read-only-workspace").into())
     }
     fn chtimes(&self, _: &str, _: SystemTime, _: SystemTime) -> Result<(), String> {
-        Err("Read-only workspace".into())
+        Err(tr_static!("bridge-chtimes-read-only-workspace").into())
     }
 }

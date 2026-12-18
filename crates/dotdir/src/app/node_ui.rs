@@ -126,7 +126,10 @@ impl DotDir {
                         this.update_shared_settings(|s| s.vscode.node = Some(path.clone()), cx)?;
                     }
                     this.reload_shared_extensions(cx);
-                    Ok(format!("Node.js is available at {}", path.display()))
+                    Ok(crate::tr!(
+                        "node-ui-run-node-job-node-js-is-available-at",
+                        path = path.display().to_string()
+                    ))
                 }) {
                     Ok(message) => message,
                     Err(e) => format!("{e:#}"),
@@ -291,7 +294,10 @@ impl DotDir {
         self.node_ui.message = match node::remove(r) {
             Ok(()) => {
                 self.reload_shared_extensions(cx);
-                format!("Removed Node.js {}", r.version)
+                crate::tr!(
+                    "node-ui-remove-node-removed-node-js",
+                    version = r.version.to_string()
+                )
             }
             Err(e) => format!("{e:#}"),
         };
@@ -323,7 +329,11 @@ impl DotDir {
                     format!(
                         "{} · {}",
                         r.version,
-                        if r.managed { "DotDir" } else { "System" }
+                        if r.managed {
+                            "DotDir"
+                        } else {
+                            tr_static!("node-ui-node-detail-system")
+                        }
                     ),
                     false,
                 ),
@@ -366,11 +376,15 @@ impl DotDir {
         let mut row = div().flex().items_center().gap(px(8.)).child(format!(
             "{}   ·   {}{}",
             r.version,
-            if r.managed { "DotDir" } else { "System" },
+            if r.managed {
+                "DotDir"
+            } else {
+                tr_static!("node-ui-runtime-row-system")
+            },
             if preferred {
-                "   ·   Preferred"
+                tr_static!("node-ui-runtime-row-preferred")
             } else if !compatible {
-                "   ·   Incompatible"
+                tr_static!("node-ui-runtime-row-incompatible")
             } else {
                 ""
             }
@@ -419,7 +433,11 @@ impl DotDir {
                     .child(if users.is_empty() {
                         tr_static!("node-ui-runtime-row-no-assigned-extensions").into()
                     } else {
-                        format!("{} assigned  ·  {}", users.len(), users.join(", "))
+                        crate::tr!(
+                            "node-ui-runtime-row-assigned",
+                            assigned = users.len(),
+                            status = (users.join(", ")).to_string()
+                        )
                     }),
             )
     }
@@ -429,17 +447,22 @@ impl DotDir {
         let mut requirements = vec![">=22.15".to_owned()];
         requirements.extend(state.ranges.clone());
         if !state.title.is_empty() && !state.scanning {
-            body = body.child(format!(
-                "{} requires Node.js {}",
-                state.title,
-                requirements.join(" and ")
+            body = body.child(crate::tr!(
+                "node-ui-render-node-dialog-requires-node-js",
+                name = state.title.to_string(),
+                version = (requirements.join(" and ")).to_string()
             ));
             match node::choose(
                 &state.inventory,
                 self.settings.vscode.node.as_deref(),
                 &state.ranges,
             ) {
-                Ok(Some(r)) => body = body.child(format!("Selected Node.js {}", r.version)),
+                Ok(Some(r)) => {
+                    body = body.child(crate::tr!(
+                        "node-ui-render-node-dialog-selected-node-js",
+                        version = r.version.to_string()
+                    ))
+                }
                 Ok(None) => {
                     body = body.child(tr_static!(
                         "node-ui-render-node-dialog-no-compatible-runtime-is-installed-you"
@@ -526,7 +549,10 @@ impl DotDir {
                 });
             body = body.child(self.button(
                 "node-version",
-                format!("Version   {version}   ▾"),
+                crate::tr!(
+                    "node-ui-render-node-dialog-version",
+                    version = version.to_string()
+                ),
                 |s, _, cx| {
                     if s.node_ui.versions.is_empty() {
                         s.list_node_versions(cx)

@@ -7,6 +7,10 @@ description: Native language intelligence for TypeScript, JavaScript, JSX and pr
   Node.js required.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - projectedDocuments
@@ -61,7 +65,7 @@ contributes:
   configuration:
     properties:
       editor.typescriptProvider:
-        title: TypeScript Provider
+        title: '%editor.typescriptProvider.title%'
         type: string
         scope: language-overridable
         restricted: true
@@ -74,11 +78,9 @@ contributes:
         - disabled
         - bundled
         enumDescriptions:
-        - Prefer an enabled matching extension, otherwise use the installed native TypeScript provider.
-        - Use the native TypeScript extension from the DotDir Marketplace in trusted folders.
-        - Require an enabled matching VS Code extension.
-        - Turn off language services for local JavaScript and TypeScript editors.
-        - Compatibility alias for Native.
-        description: Choose the language server for local JavaScript and TypeScript
-          files, including JSX and TSX. Changes apply to open editors. Workspace overrides
-          require trust.
+        - '%editor.typescriptProvider.enumDescriptions.0%'
+        - '%editor.typescriptProvider.enumDescriptions.1%'
+        - '%editor.typescriptProvider.enumDescriptions.2%'
+        - '%editor.typescriptProvider.enumDescriptions.3%'
+        - '%editor.typescriptProvider.enumDescriptions.4%'
+        description: '%editor.typescriptProvider.description%'

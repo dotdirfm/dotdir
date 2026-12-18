@@ -161,7 +161,12 @@ pub fn inventory(preferred: Option<&Path>) -> Vec<Runtime> {
 pub fn matches(v: &Version, ranges: &[String]) -> Result<bool> {
     let mut ok = supported(v);
     for s in ranges {
-        let r = Range::parse(s).with_context(|| format!("Invalid engines.node range {s}"))?;
+        let r = Range::parse(s).with_context(|| {
+            crate::tr!(
+                "node-runtime-matches-invalid-engines-node-range",
+                s = s.to_string()
+            )
+        })?;
         ok &= v.satisfies(&r);
     }
     Ok(ok)
@@ -173,9 +178,17 @@ pub fn choose<'a>(
 ) -> Result<Option<&'a Runtime>> {
     let mut common = Range::parse(">=22.15.0")?;
     for s in ranges {
-        let range = Range::parse(s).with_context(|| format!("Invalid engines.node range {s}"))?;
-        common=common.intersect(&range).with_context(|| {
-            format!("Conflicting Node.js requirements. DotDir needs >=22.15 and the extension group requires {ranges:?}")
+        let range = Range::parse(s).with_context(|| {
+            crate::tr!(
+                "node-runtime-choose-invalid-engines-node-range",
+                s = s.to_string()
+            )
+        })?;
+        common = common.intersect(&range).with_context(|| {
+            crate::tr!(
+                "node-runtime-choose-conflicting-node-js-requirements-dotdir-needs-22-15",
+                ranges = format!("{ranges:?}")
+            )
         })?;
     }
     Ok(all
@@ -435,8 +448,9 @@ pub fn requirements(
 pub fn resolve(preferred: Option<&Path>, ranges: &[String]) -> Result<PathBuf> {
     let all = inventory(preferred);
     let runtime = choose(&all, preferred, ranges)?.with_context(|| {
-        format!(
-            "No installed Node.js matches >=22.15 and {ranges:?}. Open Manage Node.js Runtimes."
+        crate::tr!(
+            "node-runtime-resolve-no-installed-node-js-matches-22-15-and",
+            ranges = format!("{ranges:?}")
         )
     })?;
     retain(&runtime.path)?;

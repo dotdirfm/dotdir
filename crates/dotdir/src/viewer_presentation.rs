@@ -113,7 +113,10 @@ impl RenderOnce for ViewerMenu {
         let trigger = div()
             .id(("viewer-presentation", self.tab))
             .role(Role::Button)
-            .aria_label(format!("Viewer presentation, {title}"))
+            .aria_label(crate::tr!(
+                "viewer-presentation-render-viewer-presentation",
+                title = title.to_string()
+            ))
             .cursor_pointer()
             .flex_shrink_0()
             .h(px(crate::ui::STATUS_HEIGHT - 1.))

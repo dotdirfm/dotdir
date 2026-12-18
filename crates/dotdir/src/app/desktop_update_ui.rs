@@ -128,7 +128,13 @@ impl DotDir {
             if let Ok(v) = std::fs::read_to_string(&pending) {
                 let _ = std::fs::remove_file(pending);
                 if v != env!("CARGO_PKG_VERSION") {
-                    self.error(format!("DotDir did not restart into the expected version. See {} or download the installer from dotdir.dev.",update::directory().join("install.log").display()),cx);
+                    self.error(
+                        crate::tr!(
+                            "desktop-update-ui-poll-desktop-update-dotdir-did-not-restart-into-the",
+                            log = (update::directory().join("install.log").display()).to_string()
+                        ),
+                        cx,
+                    );
                 }
             }
             return;
@@ -179,9 +185,9 @@ impl DotDir {
                 }
                 if u.file.is_some() {
                     (
-                        format!(
-                            "DotDir {} is ready. Restart to install the update.",
-                            u.version
+                        crate::tr!(
+                            "desktop-update-ui-poll-desktop-update-dotdir-is-ready-restart-to-install",
+                            version = u.version.to_string()
                         ),
                         Some((
                             tr_static!("desktop-update-ui-poll-desktop-update-restart-and-update"),
@@ -190,7 +196,10 @@ impl DotDir {
                     )
                 } else if update::official() {
                     (
-                        format!("DotDir {} is available.", u.version),
+                        crate::tr!(
+                            "desktop-update-ui-poll-desktop-update-dotdir-is-available",
+                            version = u.version.to_string()
+                        ),
                         Some((
                             tr_static!("desktop-update-ui-poll-desktop-update-download"),
                             "desktop-download",
@@ -198,9 +207,9 @@ impl DotDir {
                     )
                 } else {
                     (
-                        format!(
-                            "DotDir {} is available. Local builds require manual installation.",
-                            u.version
+                        crate::tr!(
+                            "desktop-update-manual-install",
+                            version = u.version.to_string()
                         ),
                         Some((
                             tr_static!("desktop-update-ui-poll-desktop-update-downloads"),

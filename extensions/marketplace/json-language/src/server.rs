@@ -208,7 +208,10 @@ impl Service {
                                     &document.text,
                                     0..0,
                                     2,
-                                    format!("Could not load JSON schema: {error:#}"),
+                                    crate::tr!(
+                                        "server-request-could-not-load-json-schema",
+                                        error = format!("{error:#}")
+                                    ),
                                 ));
                                 continue;
                             }
@@ -435,7 +438,10 @@ fn jsonl_diagnostics(schemas: &mut Schemas, document: &Document, url: &Url) -> R
                             &document.text,
                             base..base,
                             2,
-                            format!("Could not load JSON schema: {error:#}"),
+                            crate::tr!(
+                                "server-jsonl-diagnostics-could-not-load-json-schema",
+                                error = format!("{error:#}")
+                            ),
                         ));
                     }
                     continue;
@@ -494,6 +500,14 @@ pub(crate) fn serve() -> Result<()> {
 mod tests {
     use super::*;
 
+    fn duplicate_a_message() -> &'static str {
+        match dotdir_i18n::locale() {
+            "ru" => "Повторяющийся ключ объекта «a».",
+            "zh-CN" => "对象键“a”重复。",
+            _ => "Duplicate object key \"a\".",
+        }
+    }
+
     #[test]
     fn syntax_keeps_jsonc_and_utf16_locations() -> Result<()> {
         let mut service = Service::new()?;
@@ -511,7 +525,7 @@ mod tests {
         let report = service.request("textDocument/diagnostic", &params)?;
         let items = report["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert!(items[0]["message"].as_str().unwrap().contains("Duplicate"));
+        assert_eq!(items[0]["message"], duplicate_a_message());
         let prefix = &text[..text.rfind("\"a\"").unwrap()];
         assert_eq!(
             items[0]["range"]["start"]["character"],
@@ -680,10 +694,7 @@ mod tests {
         )?;
         assert_eq!(diagnostics["items"].as_array().unwrap().len(), 1);
         assert_eq!(diagnostics["items"][0]["source"], "JSON");
-        assert_eq!(
-            diagnostics["items"][0]["message"],
-            "Duplicate object key \"a\"."
-        );
+        assert_eq!(diagnostics["items"][0]["message"], duplicate_a_message());
 
         let text = "{\"a\": 1, \"b\": 2, \"\"}";
         let offset = text.find("\"\"").unwrap() + 1;
@@ -743,7 +754,7 @@ mod tests {
         )?;
         let items = diagnostics["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["message"], "Duplicate object key \"a\".");
+        assert_eq!(items[0]["message"], duplicate_a_message());
         assert_eq!(items[0]["range"]["start"]["line"], 0);
 
         let text = "{\"a\": 1}\n{\"b\": 3, \"\"}\n";

@@ -11,6 +11,7 @@ s3 = ["dep:opendal", "opendal/services-s3", "dep:opendal-http-transport-reqwest"
 smb = ["dep:smb"]
 
 [dependencies]
+dotdir-i18n = { path = "../../../crates/dotdir-i18n" }
 dotdir-remote-api = { path = "../../../crates/dotdir-remote-api" }
 dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
 base64 = "0.22"

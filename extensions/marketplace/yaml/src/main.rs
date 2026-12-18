@@ -1,3 +1,8 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 mod schema_server;
 
 use anyhow::{Result, bail, ensure};

@@ -42,7 +42,10 @@ impl DotDir {
                 self.prompt(
                     PromptKind::CloseTab { pane, id },
                     tr_static!("window-lifecycle-request-close-tab-unsaved-changes"),
-                    format!("Discard changes to {}?", path.display()),
+                    crate::tr!(
+                        "window-lifecycle-request-close-tab-discard-changes-to",
+                        name = path.display().to_string()
+                    ),
                     String::new(),
                     window,
                     cx,
@@ -564,7 +567,13 @@ impl DotDir {
                 }
                 Err(error) => {
                     let _ = view.update(cx, |this, cx| {
-                        this.error(format!("Could not open a window: {error}"), cx)
+                        this.error(
+                            crate::tr!(
+                                "window-lifecycle-open-new-window-could-not-open-a-window",
+                                error = error.to_string()
+                            ),
+                            cx,
+                        )
                     });
                 }
             }

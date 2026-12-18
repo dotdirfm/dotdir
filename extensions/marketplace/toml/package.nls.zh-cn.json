@@ -1,0 +1,13 @@
+{
+  "editor.tomlProvider.description": "选择 TOML 的语言服务器。更改将应用于已打开的编辑器。工作区需受信任才能覆盖此设置。",
+  "editor.tomlProvider.enumDescriptions.0": "使用内置的原生 TOML 语言服务器。",
+  "editor.tomlProvider.enumDescriptions.1": "改用已启用的 TOML VS Code 扩展。",
+  "editor.tomlProvider.enumDescriptions.2": "关闭 TOML 语言服务。",
+  "editor.tomlProvider.title": "TOML 提供程序",
+  "toml.schema.enabled.description": "根据关联架构验证 TOML 文档。",
+  "toml.schema.associations.description": "将文件模式映射到架构 URL，例如 {\"Cargo.toml\": \"https://json.schemastore.org/cargo.json\"}。",
+  "toml.schema.links.description": "在编辑器中显示架构链接。",
+  "toml.completion.maxKeys.description": "输入时建议的架构键数量上限。",
+  "toml.syntax.semanticTokens.description": "为 TOML 语法提供语义令牌。",
+  "toml.taplo.configFile.enabled.description": "读取项目中的 .taplo.toml 和 taplo.toml 配置文件。"
+}

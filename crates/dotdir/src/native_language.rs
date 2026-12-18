@@ -263,7 +263,7 @@ impl Service {
             script: None,
             command: Box::new(move || {
                 let binary = service.binary()?;
-                let mut command = crate::extension_adapter::background_command(&binary);
+                let mut command = crate::native_package::worker_command(&binary);
                 command.args([dotdir_language_protocol::PROTOCOL, &service.serve]);
                 if let Some(root) = &root {
                     command.arg(root);
@@ -333,11 +333,16 @@ impl Service {
 
     fn run(&self, arguments: &[&str]) -> Result<Vec<u8>> {
         let binary = self.binary()?;
-        let output = crate::extension_adapter::background_command(&binary)
+        let output = crate::native_package::worker_command(&binary)
             .args([dotdir_language_protocol::PROTOCOL])
             .args(arguments)
             .output()
-            .with_context(|| format!("Cannot run {}", self.title))?;
+            .with_context(|| {
+                crate::tr!(
+                    "native-language-run-cannot-run",
+                    name = self.title.to_string()
+                )
+            })?;
         ensure!(
             output.status.success(),
             "{} failed: {}",
@@ -658,7 +663,9 @@ impl Mode {
             Self::External => find()
                 .map(Some)
                 .ok_or("No matching language extension enabled. Install or enable one in F11."),
-            Self::Disabled => Err("Language services disabled"),
+            Self::Disabled => Err(tr_static!(
+                "native-language-external-language-services-disabled"
+            )),
         }
     }
 }
@@ -1076,6 +1083,9 @@ mod tests {
         let mut service = Service::test(wrapper);
         service.external_executable = Some(PathBuf::from("/opt/fixture"));
         let command = (service.launch(None).command)().unwrap();
+        assert!(command.get_envs().any(|(key, value)| {
+            key == "DOTDIR_LOCALE" && value == Some(std::ffi::OsStr::new(dotdir_i18n::locale()))
+        }));
         assert!(command.get_envs().any(|(key, value)| {
             key == dotdir_language_protocol::EXECUTABLE_ENV
                 && value == Some(std::ffi::OsStr::new("/opt/fixture"))

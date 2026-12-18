@@ -1,0 +1,21 @@
+{
+  "material-icon-theme.activeIconPack.description": "选择框架包以覆盖当前文件图标主题的变体。",
+  "material-icon-theme.enableLogging.description": "加载图标设置时记录日志。",
+  "material-icon-theme.files.associations.description": "将文件名或通配符映射到图标 ID。",
+  "material-icon-theme.files.color.description": "默认文件颜色，格式为 #RRGGBB。",
+  "material-icon-theme.files.customClones.description": "基于现有图标派生文件图标并指定文件名或扩展名。",
+  "material-icon-theme.folders.associations.description": "将文件夹名称映射到图标。",
+  "material-icon-theme.folders.color.description": "默认文件夹颜色，格式为 #RRGGBB。",
+  "material-icon-theme.folders.customClones.description": "基于现有图标派生文件夹图标。",
+  "material-icon-theme.folders.theme.description": "使用特定文件夹图标、通用图标或隐藏文件夹图标。",
+  "material-icon-theme.hidesExplorerArrows.description": "在列视图中隐藏文件夹箭头。",
+  "material-icon-theme.languages.associations.description": "将语言 ID 映射到文件图标。",
+  "material-icon-theme.languages.customClones.description": "为语言 ID 派生文件图标。",
+  "material-icon-theme.logLevel.description": "选择图标设置的诊断级别。",
+  "material-icon-theme.opacity.description": "设置图标不透明度，范围为 0 到 1。",
+  "material-icon-theme.rootFolders.associations.description": "将根文件夹名称映射到图标。",
+  "material-icon-theme.rootFolders.color.description": "默认根文件夹颜色，格式为 #RRGGBB。",
+  "material-icon-theme.saturation.description": "设置图标饱和度，范围为 0 到 1。",
+  "material-icon-theme.grayscale.description": "以灰度显示图标，保留饱和度设置。",
+  "material-icon-theme.contrast.description": "调整图标对比度，范围为 0 到 2。1 为原始对比度。"
+}

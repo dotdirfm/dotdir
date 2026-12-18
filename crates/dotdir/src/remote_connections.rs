@@ -186,7 +186,10 @@ impl ConnectionForm {
         {
             field.label.clone()
         } else {
-            format!("New {} (optional)", field.label.to_lowercase())
+            crate::tr!(
+                "remote-connections-secret-label-new-optional",
+                field = field.label.to_lowercase().to_string()
+            )
         }
     }
 }
@@ -450,9 +453,9 @@ impl DotDir {
             for (index, profile) in self.settings.remote_connections.iter().enumerate() {
                 if !self.remote_protocols.contains_key(&profile.protocol) {
                     view = view.child(
-                        text(format!(
-                            "{} · Provider unavailable",
-                            location(profile).display()
+                        text(crate::tr!(
+                            "remote-connections-render-remote-connections-provider-unavailable",
+                            name = (location(profile).display()).to_string()
                         ))
                         .text_color(self.palette.muted),
                     );

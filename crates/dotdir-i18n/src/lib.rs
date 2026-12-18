@@ -93,6 +93,17 @@ macro_rules! tr {
     }};
 }
 
+// Static labels are used by native menus and controls that borrow their
+// titles. The display locale stays fixed until the application restarts.
+#[macro_export]
+macro_rules! tr_static {
+    ($key:literal) => {{
+        static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        TEXT.get_or_init(|| crate::MESSAGES.format($key, &$crate::FluentArgs::new()))
+            .as_str()
+    }};
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

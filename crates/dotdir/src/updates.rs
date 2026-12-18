@@ -422,12 +422,12 @@ pub(crate) fn runtime_ranges(
                 required.push(range.clone());
             }
             for d in &e.dependencies {
-                todo.push(
-                    packages
-                        .iter()
-                        .find(|p| &p.id == d)
-                        .with_context(|| format!("Missing dependency {d}"))?,
-                );
+                todo.push(packages.iter().find(|p| &p.id == d).with_context(|| {
+                    crate::tr!(
+                        "updates-runtime-ranges-missing-dependency",
+                        d = d.to_string()
+                    )
+                })?);
             }
         }
     }

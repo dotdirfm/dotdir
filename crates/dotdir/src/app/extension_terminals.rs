@@ -26,7 +26,7 @@ impl Bridge {
         self.editors
             .get(&id)
             .map(|t| t.title.lock().unwrap().clone())
-            .unwrap_or_else(|| "Terminal".into())
+            .unwrap_or_else(|| tr_static!("extension-terminals-editor-title-terminal").into())
     }
 }
 
@@ -159,7 +159,13 @@ impl DotDir {
                     t.picked_shell = shell.cloned();
                     self.terminals.insert(t, index == saved.active);
                 }
-                Err(e) => self.error(format!("Could not reopen terminal: {e}"), cx),
+                Err(e) => self.error(
+                    crate::tr!(
+                        "extension-terminals-restore-shells-could-not-reopen-terminal",
+                        e = e.to_string()
+                    ),
+                    cx,
+                ),
             }
         }
         if let Some(t) = self.terminals.active_mut() {
@@ -267,7 +273,7 @@ impl DotDir {
         let mut failed = None;
         if self.trusted_peer_root(&peer).is_none() {
             failed = request;
-            self.status = "Extension terminals require a trusted workspace".into();
+            self.status = tr_static!("extension-terminal-trust-required").into();
         } else if action == Create {
             let Some(request) = request else { return };
             let root = self.trusted_peer_root(&peer).unwrap().to_owned();
@@ -319,7 +325,9 @@ impl DotDir {
                         Terminal::virtual_tab(
                             id,
                             &cwd,
-                            data["name"].as_str().unwrap_or("Extension"),
+                            data["name"].as_str().unwrap_or(tr_static!(
+                                "extension-terminals-terminal-event-extension"
+                            )),
                         ),
                     ));
                 }
@@ -718,9 +726,9 @@ impl DotDir {
             Choice::Launch
         };
         let first = if default {
-            "System Default"
+            tr_static!("extension-terminals-pick-shell-system-default")
         } else {
-            "Default Shell"
+            tr_static!("extension-terminals-pick-shell-default-shell")
         };
         let path = if default {
             system.as_str()
@@ -730,7 +738,10 @@ impl DotDir {
         add(first.into(), Some(path.into()), choice(None));
         for (label, path) in crate::terminal::installed_shells(self.shell_profile()) {
             let description = if default && configured == Some(path.as_str()) {
-                format!("{path} · current default")
+                crate::tr!(
+                    "extension-terminals-pick-shell-current-default",
+                    path = path.to_string()
+                )
             } else {
                 path.clone()
             };
@@ -765,13 +776,16 @@ impl DotDir {
                 request: extension_adapter::QuickPick {
                     title: Some(
                         if default {
-                            "Select Default Shell"
+                            tr_static!("extension-terminals-pick-shell-select-default-shell")
                         } else {
-                            "New Terminal"
+                            tr_static!("extension-terminals-pick-shell-new-terminal")
                         }
                         .into(),
                     ),
-                    place_holder: Some("Search shells by name or path".into()),
+                    place_holder: Some(
+                        tr_static!("extension-terminals-pick-shell-search-shells-by-name-or-path")
+                            .into(),
+                    ),
                     items,
                     match_on_description: true,
                     match_on_detail: false,
@@ -851,7 +865,12 @@ impl DotDir {
                 state.links.entry(row).or_default().push(Link {
                     start: start as usize,
                     end: end as usize,
-                    tip: i["tip"].as_str().unwrap_or("Open link").into(),
+                    tip: i["tip"]
+                        .as_str()
+                        .unwrap_or(tr_static!(
+                            "extension-terminals-provider-response-open-link"
+                        ))
+                        .into(),
                     action: LinkAction::Extension(p.clone(), handle),
                 });
             }

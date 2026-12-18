@@ -23,7 +23,7 @@ pub fn compare(root: &Path, query: &Comparison) -> Result<Report> {
     let mut opts = options();
     let mut diff = match query {
         Comparison::Working(path) => {
-            report.title = "Index → Working tree (saved)".into();
+            report.title = tr_static!("comparison-compare-index-working-tree-saved").into();
             opts.pathspec(path)
                 .include_untracked(true)
                 .recurse_untracked_dirs(true)
@@ -31,7 +31,7 @@ pub fn compare(root: &Path, query: &Comparison) -> Result<Report> {
             repo.diff_index_to_workdir(None, Some(&mut opts))?
         }
         Comparison::Staged { path, previous } => {
-            report.title = "HEAD → Index".into();
+            report.title = tr_static!("comparison-compare-head-index").into();
             opts.pathspec(path);
             if let Some(old) = previous {
                 opts.pathspec(old);
@@ -45,10 +45,20 @@ pub fn compare(root: &Path, query: &Comparison) -> Result<Report> {
         }
         Comparison::Revisions { base, target } => {
             let resolve = |name: &str| repo.revparse_single(name)?.peel_to_commit();
-            let to = resolve(target).with_context(|| format!("Cannot resolve {target}"))?;
+            let to = resolve(target).with_context(|| {
+                crate::tr!(
+                    "comparison-compare-cannot-resolve",
+                    target = target.to_string()
+                )
+            })?;
             report.parent = to.parent_id(0).ok().map(|id| id.to_string());
             let from = if !base.is_empty() {
-                Some(resolve(base).with_context(|| format!("Cannot resolve {base}"))?)
+                Some(resolve(base).with_context(|| {
+                    crate::tr!(
+                        "comparison-compare-cannot-resolve-base",
+                        base = base.to_string()
+                    )
+                })?)
             } else if to.parent_count() > 0 {
                 Some(to.parent(0)?)
             } else {
@@ -57,7 +67,7 @@ pub fn compare(root: &Path, query: &Comparison) -> Result<Report> {
             let left = from
                 .as_ref()
                 .map(|c| c.id().to_string()[..8].to_owned())
-                .unwrap_or_else(|| "Empty tree".into());
+                .unwrap_or_else(|| tr_static!("comparison-compare-empty-tree").into());
             report.title = format!(
                 "{left} → {}   {}",
                 &to.id().to_string()[..8],
@@ -78,7 +88,9 @@ fn render(diff: &Diff<'_>, report: &mut Report) -> Result<()> {
     let mut bytes = 0usize;
     for i in 0..diff.deltas().len() {
         if report.lines.len() >= 100_000 {
-            report.lines.push(Line::Note("Comparison truncated".into()));
+            report.lines.push(Line::Note(
+                tr_static!("comparison-render-comparison-truncated").into(),
+            ));
             break;
         }
         let patch = Patch::from_diff(diff, i)?;
@@ -94,7 +106,7 @@ fn render(diff: &Diff<'_>, report: &mut Report) -> Result<()> {
             .filter(|_| d.status() != Delta::Deleted)
             .map(Path::to_owned);
         let mut status = match d.status() {
-            Delta::Untracked | Delta::Added => "Added".into(),
+            Delta::Untracked | Delta::Added => tr_static!("comparison-render-added").into(),
             s => format!("{s:?}"),
         };
         if a.mode() != b.mode() && old.is_some() && new.is_some() {
@@ -104,13 +116,17 @@ fn render(diff: &Diff<'_>, report: &mut Report) -> Result<()> {
         report.stops.push(start);
         report.lines.push(Line::File { old, new, status });
         let note = if d.status() == Delta::Conflicted {
-            Some("Resolve this conflict in the working file.")
+            Some(tr_static!(
+                "comparison-render-resolve-this-conflict-in-the-working"
+            ))
         } else if a.mode() == FileMode::Commit || b.mode() == FileMode::Commit {
-            Some("Submodule reference changed.")
+            Some(tr_static!("comparison-render-submodule-reference-changed"))
         } else if a.is_binary() || b.is_binary() {
-            Some("Binary or oversized file. No text preview.")
+            Some(tr_static!(
+                "comparison-render-binary-or-oversized-file-no-text"
+            ))
         } else if patch.as_ref().is_none_or(|p| p.num_hunks() == 0) {
-            Some("No text changes.")
+            Some(tr_static!("comparison-render-no-text-changes"))
         } else {
             None
         };
@@ -132,7 +148,8 @@ fn render(diff: &Diff<'_>, report: &mut Report) -> Result<()> {
                 bytes += line.content().len();
                 if bytes > 16 * 1024 * 1024 || report.lines.len() >= 100_000 {
                     report.lines.push(Line::Note(
-                        "Comparison truncated at the display limit.".into(),
+                        tr_static!("comparison-render-comparison-truncated-at-the-display-limit")
+                            .into(),
                     ));
                     return Ok(());
                 }

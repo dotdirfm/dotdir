@@ -45,12 +45,19 @@ pub(crate) fn services(manifest: &Value) -> Vec<(String, GuestService)> {
                 list.push((format!("{role:?} · {:?}", role.execution()), Native(role)))
             }
         } else {
-            list.push(("Invalid native declaration".into(), Unknown))
+            list.push((
+                tr_static!("open-vsx-features-services-invalid-native-declaration").into(),
+                Unknown,
+            ))
         }
     }
     for (field, label, service) in [
         ("dotdirQuickJs", "QuickJS", QuickJs),
-        ("dotdirAdapter", "Extension adapter", Adapter),
+        (
+            "dotdirAdapter",
+            tr_static!("open-vsx-features-services-extension-adapter"),
+            Adapter,
+        ),
         ("main", "VS Code · Node", VsCode),
     ] {
         if manifest.get(field).is_some_and(|v| !v.is_null()) {
@@ -58,7 +65,10 @@ pub(crate) fn services(manifest: &Value) -> Vec<(String, GuestService)> {
         }
     }
     if manifest["browser"].is_string() && !manifest["main"].is_string() {
-        list.push(("VS Code · Browser".into(), Browser))
+        list.push((
+            tr_static!("open-vsx-features-services-vs-code-browser").into(),
+            Browser,
+        ))
     }
     for p in manifest["dotdirPermissions"]
         .as_array()
@@ -81,7 +91,7 @@ pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
 
 fn words(key: &str) -> String {
     if key == "treeSitterGrammars" {
-        return "Tree-sitter Grammars".into();
+        return tr_static!("open-vsx-features-words-tree-sitter-grammars").into();
     }
     let mut result = String::new();
     for c in key.chars() {
@@ -218,11 +228,11 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
         match key.as_str() {
             "archiveFormat" => add(
                 if value["writable"] == true {
-                    "Read and write"
+                    tr_static!("open-vsx-features-bundled-read-and-write")
                 } else if value["creation"].is_object() {
-                    "Read and create"
+                    tr_static!("open-vsx-features-bundled-read-and-create")
                 } else {
-                    "Read only"
+                    tr_static!("open-vsx-features-bundled-read-only")
                 }
                 .into(),
                 list("suffixes"),
@@ -237,14 +247,20 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
             }
             "mediaViewer" => {
                 add("Images".into(), list("images"));
-                add("Videos".into(), list("videos"));
+                add(
+                    tr_static!("open-vsx-features-bundled-videos").into(),
+                    list("videos"),
+                );
                 if cfg!(any(windows, target_os = "linux")) {
-                    add("Additional mpv formats".into(), list("mpvVideos"));
+                    add(
+                        tr_static!("open-vsx-features-bundled-additional-mpv-formats").into(),
+                        list("mpvVideos"),
+                    );
                 }
             }
             "virtualPanel" => add(
                 value["title"].as_str().unwrap_or_default().into(),
-                "Virtual panel".into(),
+                tr_static!("open-vsx-features-bundled-virtual-panel").into(),
             ),
             "languageService" => {
                 for (suffix, lang) in value["extensions"].as_object().into_iter().flatten() {
@@ -264,15 +280,34 @@ pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
-            "virtualPanel" => ("Virtual Panels".into(), String::new()),
-            "guestCommands" | "remoteProtocols" | "languageServices" | "dotdirShellPrompts" => {
-                ("Shell Prompts".into(), String::new())
-            }
-            "themes" => ("Themes".into(), "Color Themes".into()),
-            "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
-            "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),
-            "configuration" => ("Settings".into(), String::new()),
-            "main" | "browser" => ("Extension Host".into(), words(key)),
+            "virtualPanel" => (
+                tr_static!("open-vsx-features-features-virtual-panels").into(),
+                String::new(),
+            ),
+            "guestCommands" | "remoteProtocols" | "languageServices" | "dotdirShellPrompts" => (
+                tr_static!("open-vsx-features-features-shell-prompts").into(),
+                String::new(),
+            ),
+            "themes" => (
+                tr_static!("open-vsx-features-features-themes").into(),
+                tr_static!("open-vsx-features-features-color-themes").into(),
+            ),
+            "iconThemes" => (
+                tr_static!("open-vsx-features-features-themes").into(),
+                tr_static!("open-vsx-features-features-file-icon-themes").into(),
+            ),
+            "productIconThemes" => (
+                tr_static!("open-vsx-features-features-themes").into(),
+                tr_static!("open-vsx-features-features-product-icon-themes").into(),
+            ),
+            "configuration" => (
+                tr_static!("open-vsx-features-features-settings").into(),
+                String::new(),
+            ),
+            "main" | "browser" => (
+                tr_static!("open-vsx-features-features-extension-host").into(),
+                words(key),
+            ),
             _ => (words(key), String::new()),
         };
         if key == "configuration" {
@@ -376,16 +411,18 @@ pub(crate) fn features(manifest: &Value) -> Features {
             } else {
                 let (mut label, mut detail) = describe(item);
                 if key == "dotdirSourceControl" {
-                    label = field(item, "label").unwrap_or("Source control").to_owned();
+                    label = field(item, "label")
+                        .unwrap_or(tr_static!("open-vsx-features-features-source-control"))
+                        .to_owned();
                     detail = field(item, "marker").unwrap_or_default().to_owned();
                 }
                 if key == "archiveFormat" {
                     label = if item["writable"] == true {
-                        "Read and write"
+                        tr_static!("open-vsx-features-features-read-and-write")
                     } else if item["creation"].is_object() {
-                        "Read and create"
+                        tr_static!("open-vsx-features-features-read-and-create")
                     } else {
-                        "Read-only archive"
+                        tr_static!("open-vsx-features-features-read-only-archive")
                     }
                     .into();
                     detail = items(&item["suffixes"])
@@ -459,26 +496,31 @@ pub(crate) fn features(manifest: &Value) -> Features {
         let (support, detail) = match node_semver::Range::parse(required) {
             Ok(range) if version.satisfies(&range) => (
                 Support::Supported,
-                format!(
-                    "DotDir advertises {target}, within the requested range. Individual APIs may vary."
+                crate::tr!(
+                    "open-vsx-features-features-dotdir-advertises-within-the-requested",
+                    target = target.to_string()
                 ),
             ),
             Ok(_) => (
                 Support::Partial,
-                format!(
-                    "Version mismatch. DotDir advertises {target}. This extension may use unavailable APIs."
+                crate::tr!(
+                    "open-vsx-features-features-version-mismatch-dotdir-advertises-this",
+                    target = target.to_string()
                 ),
             ),
             Err(_) => (
                 Support::Partial,
-                format!("Could not interpret this requirement. DotDir advertises {target}."),
+                crate::tr!(
+                    "open-vsx-features-features-could-not-interpret-this-requirement-dotdir",
+                    target = target.to_string()
+                ),
             ),
         };
         groups
-            .entry("Extension Host".into())
+            .entry(tr_static!("open-vsx-features-features-extension-host").into())
             .or_default()
             .push(Feature {
-                section: "Compatibility".into(),
+                section: tr_static!("open-vsx-features-features-compatibility").into(),
                 label: format!("engines.vscode {required}"),
                 detail,
                 support,
@@ -503,7 +545,10 @@ mod tests {
         ))
         .unwrap();
         let catalog = features(&manifest);
-        for section in ["Languages", "Tree-sitter Grammars"] {
+        for section in [
+            "Languages",
+            tr_static!("open-vsx-features-words-tree-sitter-grammars"),
+        ] {
             assert_eq!(catalog[section].len(), 14);
             assert!(
                 catalog[section]
@@ -529,7 +574,10 @@ mod tests {
             ("invalid", Support::Partial),
         ] {
             let groups = features(&serde_json::json!({"engines":{"vscode":range}}));
-            assert_eq!(groups["Extension Host"][0].support, status);
+            assert_eq!(
+                groups[tr_static!("open-vsx-features-features-extension-host")][0].support,
+                status
+            );
         }
     }
     #[test]
@@ -539,12 +587,30 @@ mod tests {
             "menus":{"commandPalette":[{"command":"a"}],"editor/context":[{"command":"b"}]},
             "configuration":[{"properties":{"a.b":{"default":3,"markdownDescription":"Try `3`.","description":"Plain"}}}],"futurePoint":[{"name":"Example"}]
         },"activationEvents":["onLanguage:svelte","onDebug"],"browser":"./web.js"}));
-        assert_eq!(catalog["Themes"].len(), 2);
-        assert_eq!(catalog["Themes"][0].section, "Color Themes");
-        assert_eq!(catalog["Settings"][0].setting_id.as_deref(), Some("a.b"));
-        assert_eq!(catalog["Settings"][0].label, "A: B");
-        assert!(catalog["Settings"][0].markdown);
-        assert_eq!(catalog["Settings"][0].detail, "Try `3`.");
+        assert_eq!(
+            catalog[tr_static!("open-vsx-features-features-themes")].len(),
+            2
+        );
+        assert!(
+            catalog[tr_static!("open-vsx-features-features-themes")]
+                .iter()
+                .any(|row| row.section == tr_static!("open-vsx-features-features-color-themes"))
+        );
+        assert_eq!(
+            catalog[tr_static!("extension-documents-publish-editors-settings")][0]
+                .setting_id
+                .as_deref(),
+            Some("a.b")
+        );
+        assert_eq!(
+            catalog[tr_static!("extension-documents-publish-editors-settings")][0].label,
+            "A: B"
+        );
+        assert!(catalog[tr_static!("extension-documents-publish-editors-settings")][0].markdown);
+        assert_eq!(
+            catalog[tr_static!("extension-documents-publish-editors-settings")][0].detail,
+            "Try `3`."
+        );
         assert_eq!(catalog["Future Point"][0].support, Support::Unsupported);
         assert_eq!(catalog["Menus"][0].support, Support::Partial);
         assert_eq!(catalog["Menus"][1].support, Support::Partial);

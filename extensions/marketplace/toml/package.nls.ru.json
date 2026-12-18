@@ -1,0 +1,13 @@
+{
+  "editor.tomlProvider.description": "Выберите языковой сервер для TOML. Изменения применяются к открытым редакторам. Для переопределения в рабочей области требуется доверие.",
+  "editor.tomlProvider.enumDescriptions.0": "Использовать встроенный языковой сервер TOML.",
+  "editor.tomlProvider.enumDescriptions.1": "Использовать включённое расширение TOML для VS Code.",
+  "editor.tomlProvider.enumDescriptions.2": "Отключить языковые службы TOML.",
+  "editor.tomlProvider.title": "Поставщик TOML",
+  "toml.schema.enabled.description": "Проверять документы TOML по связанным схемам.",
+  "toml.schema.associations.description": "Сопоставлять маски файлов с URL схем, например {\"Cargo.toml\": \"https://json.schemastore.org/cargo.json\"}.",
+  "toml.schema.links.description": "Показывать ссылки на схемы в редакторе.",
+  "toml.completion.maxKeys.description": "Максимальное число предлагаемых при вводе ключей схемы.",
+  "toml.syntax.semanticTokens.description": "Предоставлять семантические токены для синтаксиса TOML.",
+  "toml.taplo.configFile.enabled.description": "Читать конфигурацию проекта из .taplo.toml и taplo.toml."
+}

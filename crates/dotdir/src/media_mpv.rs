@@ -163,7 +163,11 @@ fn timestamp(seconds: f64) -> String {
 
 impl Render for MpvView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let play_label = if self.state.paused { "Play" } else { "Pause" };
+        let play_label = if self.state.paused {
+            tr_static!("media-mpv-render-play")
+        } else {
+            tr_static!("media-mpv-render-pause")
+        };
         let content = if let Some(error) = &self.state.error {
             div().p(px(24.)).child(error.clone()).into_any_element()
         } else if let Some(frame) = &self.frame {
@@ -174,7 +178,9 @@ impl Render for MpvView {
         } else if self.state.ready {
             div().into_any_element()
         } else {
-            div().child("Loading video…").into_any_element()
+            div()
+                .child(tr_static!("media-mpv-render-loading-video"))
+                .into_any_element()
         };
         div()
             .size_full()
@@ -221,7 +227,7 @@ impl Render for MpvView {
                                 .child(Slider::new(&self.seek).disabled(self.state.duration <= 0.)),
                         )
                         .child(div().child(timestamp(self.state.duration)))
-                        .child(div().child("Volume"))
+                        .child(div().child(tr_static!("media-mpv-render-volume")))
                         .child(div().w(px(72.)).child(Slider::new(&self.volume))),
                 )
             })

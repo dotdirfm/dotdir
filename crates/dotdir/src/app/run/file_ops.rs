@@ -27,26 +27,27 @@ impl DotDir {
         let from_remote = matches!(&directory.path, Location::Provider(path)
             if self.filesystems.is_remote(path));
         if matches!(id, "trash" | "delete-permanently") {
-            let description = format!(
-                "{} item(s) from {}",
-                sources.len(),
-                directory.path.display()
+            let description = crate::tr!(
+                "file-ops-run-file-operation-item-s-from",
+                count = sources.len(),
+                path = directory.path.display().to_string()
             );
             let (kind, title, description) = if from_archive {
                 (
                     PromptKind::DeleteArchive(sources),
                     tr_static!("file-ops-run-file-operation-delete-archive-entries"),
-                    format!(
-                        "{description}
-Selected entries will be permanently removed from the archive."
+                    crate::tr!(
+                        "file-ops-run-file-operation-selected-entries-will-be-permanently-removed",
+                        description = description.to_string()
                     ),
                 )
             } else if from_remote {
                 (
                     PromptKind::DeleteRemote(sources),
                     tr_static!("file-ops-run-file-operation-delete-remote-entries"),
-                    format!(
-                        "{description}\nSelected entries and their contents will be deleted from the server."
+                    crate::tr!(
+                        "file-ops-run-file-operation-selected-entries-and-their-contents-will",
+                        description = description.to_string()
                     ),
                 )
             } else {
@@ -57,8 +58,9 @@ Selected entries will be permanently removed from the archive."
                     } else {
                         description
                     };
-                    format!(
-                        "Permanently delete {target}? This bypasses the Trash. Selected folders and their contents will be removed."
+                    crate::tr!(
+                        "file-ops-run-file-operation-permanently-delete-this-bypasses-the",
+                        target = target.to_string()
                     )
                 } else {
                     description

@@ -1,0 +1,17 @@
+{
+  "editor.yamlProvider.description": "Выберите языковой сервер для YAML. Изменения применяются к открытым редакторам. Для переопределения в рабочей области требуется доверие.",
+  "editor.yamlProvider.enumDescriptions.0": "Использовать встроенный языковой сервер YAML.",
+  "editor.yamlProvider.enumDescriptions.1": "Использовать включённое расширение YAML для VS Code.",
+  "editor.yamlProvider.enumDescriptions.2": "Отключить языковые службы YAML.",
+  "editor.yamlProvider.title": "Поставщик YAML",
+  "yaml.schemas.description": "Сопоставлять URL схем с масками файлов, например {\"https://example.com/schema.json\": \"*.yaml\"}.",
+  "yaml.schemaStore.description": "Использовать Schema Store для связи схем с известными файлами YAML.",
+  "yaml.customTags.description": "Дополнительные разрешённые теги YAML, например !include.",
+  "yaml.keyOrdering.description": "Сообщать о нарушении алфавитного порядка ключей.",
+  "yaml.kubernetesVersion.description": "Версия Kubernetes для выбора схем Schema Store.",
+  "yaml.formatPrintWidth.description": "Желаемая ширина строки при форматировании YAML.",
+  "yaml.formatSingleQuote.description": "Предпочитать одинарные кавычки при форматировании YAML.",
+  "yaml.formatPreserveQuotes.description": "Сохранять исходный стиль кавычек при форматировании YAML.",
+  "yaml.formatValidation.description": "Проверять ключевое слово format в схемах.",
+  "yaml.httpProxy.description": "URL прокси для загрузки схем."
+}

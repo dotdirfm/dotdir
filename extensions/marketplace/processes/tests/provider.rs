@@ -48,7 +48,10 @@ fn live_panel_preserves_cpu_history_protects_host_and_returns_previews() -> Resu
     let Reply::Preview { text, .. } = action(&mut worker, "details", &row.id)?.unwrap() else {
         panic!()
     };
-    assert!(text.contains(&format!("PID        {host}")));
+    assert!(
+        text.lines()
+            .any(|line| line.split_whitespace().eq(["PID", &host.to_string()]))
+    );
     if row.presentation.actions.iter().any(|a| a.id == "reveal") {
         let Reply::Reveal(exe) = action(&mut worker, "reveal", &row.id)?.unwrap() else {
             panic!()

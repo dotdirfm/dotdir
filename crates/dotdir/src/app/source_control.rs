@@ -554,10 +554,10 @@ impl DotDir {
             );
         }
         if let Some((file, hunks)) = &page.hunks {
-            let verb = if file.group == Group::Staged {
-                tr_static!("source-control-render-source-control-unstage")
+            let action = if file.group == Group::Staged {
+                tr_static!("git-hunk-unstage")
             } else {
-                tr_static!("source-control-render-source-control-stage")
+                tr_static!("git-hunk-stage")
             };
             body = body.child(
                 div()
@@ -593,7 +593,7 @@ impl DotDir {
                         .bg(p.secondary)
                         .child(self.button(
                             ("apply-hunk", i),
-                            format!("{verb} hunk"),
+                            action,
                             move |this, w, cx| {
                                 this.run_git(
                                     id,
@@ -719,11 +719,14 @@ impl DotDir {
         if let Some(file) = &page.confirm {
             let trash = file.group == Group::Untracked;
             let prompt = if trash {
-                format!("Move {} to Trash?", label(&file.path))
+                crate::tr!(
+                    "source-control-render-source-control-move-to-trash-detail",
+                    path = (label(&file.path)).to_string()
+                )
             } else {
-                format!(
-                    "Discard unstaged changes to {}? This restores the index version and cannot be undone.",
-                    label(&file.path)
+                crate::tr!(
+                    "source-control-render-source-control-discard-unstaged-changes-to-this",
+                    path = (label(&file.path)).to_string()
                 )
             };
             let file = file.clone();
@@ -1278,7 +1281,10 @@ impl DotDir {
                 Some(Ok(_)) => {
                     tr_static!("source-control-render-source-history-no-commits-yet").into()
                 }
-                Some(Err(error)) => format!("Could not load history. {error}"),
+                Some(Err(error)) => crate::tr!(
+                    "source-control-render-source-history-could-not-load-history",
+                    error = error.to_string()
+                ),
                 None => tr_static!("source-control-render-source-history-loading-history").into(),
             }
         };
@@ -1341,7 +1347,10 @@ impl DotDir {
             .values()
             .any(|d| d.dirty() && d.path.local() == Some(path.as_path()));
         let tooltip = if dirty {
-            format!("{tooltip}\nGit actions use the saved file.")
+            crate::tr!(
+                "source-control-source-row-git-actions-use-the-saved-file",
+                tooltip = tooltip.to_string()
+            )
         } else {
             tooltip
         };

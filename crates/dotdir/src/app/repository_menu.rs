@@ -237,14 +237,18 @@ impl DotDir {
         };
         if let Some(op) = state.confirm.clone() {
             let prompt = match &op {
-                Operation::Push(r) => format!(
-                    "Push {} to {}/{}?",
-                    menu.current.as_deref().unwrap_or("HEAD"),
-                    r.name,
-                    r.branch.as_deref().unwrap_or_default()
+                Operation::Push(r) => crate::tr!(
+                    "repository-menu-render-repository-menu-push-to",
+                    branch = (menu.current.as_deref().unwrap_or("HEAD")).to_string(),
+                    remote = r.name.to_string(),
+                    target = r.branch.as_deref().unwrap_or_default().to_string()
                 ),
                 Operation::Stash(s, _) => {
-                    format!("Permanently drop stash #{} ({})?", s.index, s.message)
+                    crate::tr!(
+                        "repository-menu-render-repository-menu-permanently-drop-stash",
+                        index = s.index.to_string(),
+                        label = s.message.to_string()
+                    )
                 }
                 _ => unreachable!(),
             };

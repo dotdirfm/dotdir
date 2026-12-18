@@ -1,0 +1,21 @@
+{
+  "material-icon-theme.activeIconPack.description": "Выберите набор значков фреймворка вместо варианта текущей темы.",
+  "material-icon-theme.enableLogging.description": "Вести журнал загрузки настроек значков.",
+  "material-icon-theme.files.associations.description": "Сопоставлять имена файлов или маски с идентификаторами значков.",
+  "material-icon-theme.files.color.description": "Цвет файлов по умолчанию в формате #RRGGBB.",
+  "material-icon-theme.files.customClones.description": "Создавать значки файлов на основе существующих и назначать имена или расширения.",
+  "material-icon-theme.folders.associations.description": "Сопоставлять имена папок со значками.",
+  "material-icon-theme.folders.color.description": "Цвет папок по умолчанию в формате #RRGGBB.",
+  "material-icon-theme.folders.customClones.description": "Создавать значки папок на основе существующих.",
+  "material-icon-theme.folders.theme.description": "Использовать отдельные значки папок, общий значок или скрыть значки.",
+  "material-icon-theme.hidesExplorerArrows.description": "Скрыть стрелки папок в режиме столбцов.",
+  "material-icon-theme.languages.associations.description": "Сопоставлять идентификаторы языков со значками файлов.",
+  "material-icon-theme.languages.customClones.description": "Создавать производные значки файлов для идентификаторов языков.",
+  "material-icon-theme.logLevel.description": "Выберите уровень диагностики настроек значков.",
+  "material-icon-theme.opacity.description": "Непрозрачность значков от 0 до 1.",
+  "material-icon-theme.rootFolders.associations.description": "Сопоставлять имена корневых папок со значками.",
+  "material-icon-theme.rootFolders.color.description": "Цвет корневых папок по умолчанию в формате #RRGGBB.",
+  "material-icon-theme.saturation.description": "Насыщенность значков от 0 до 1.",
+  "material-icon-theme.grayscale.description": "Показывать значки в оттенках серого без изменения настроек насыщенности.",
+  "material-icon-theme.contrast.description": "Контрастность значков от 0 до 2. Исходное значение — 1."
+}

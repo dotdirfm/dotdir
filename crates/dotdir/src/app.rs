@@ -147,8 +147,12 @@ mod workspace_trust;
 pub(crate) use messages::{FileTab, Message, PendingExtension, PositionSource};
 pub(crate) use panes::{OppositeFile, Pane, Tab, TabContent, TabStripScroll};
 
-const VSCODE_RUNNING: &str = "Running VS Code extension…";
-const OPERATION_CANCELLED: &str = "Operation cancelled. Completed changes are retained.";
+fn vscode_running() -> &'static str {
+    tr_static!("app-vscode-running-running-vs-code-extension")
+}
+fn operation_cancelled() -> &'static str {
+    tr_static!("operation-cancelled-retained")
+}
 pub(crate) const COMMAND_ROWS: usize = 12;
 pub(crate) const PICKER_ROWS: usize = 9;
 const PREVIEW_GRACE: Duration = Duration::from_millis(100);
@@ -227,12 +231,7 @@ fn append_terminal_warning(message: &mut String, count: usize) {
     if !message.is_empty() {
         message.push_str("\n\n")
     }
-    let subject = if count == 1 {
-        "1 terminal has".to_owned()
-    } else {
-        format!("{count} terminals have")
-    };
-    message.push_str(&format!("{subject} running or pending work. Closing may interrupt it. Commands will not resume after restart. Continue?"));
+    message.push_str(&crate::tr!("terminal-close-work", count = count));
 }
 
 impl DotDir {
@@ -982,12 +981,12 @@ impl DotDir {
 
     fn language_title(id: &str) -> String {
         match id {
-            "plaintext" => "Plain Text",
+            "plaintext" => tr_static!("app-language-title-plain-text"),
             "xml" => "XML",
             "html" => "HTML",
             "css" => "CSS",
             "json" => "JSON",
-            "jsonc" => "JSON with Comments",
+            "jsonc" => tr_static!("app-language-title-json-with-comments"),
             "yaml" => "YAML",
             "toml" => "TOML",
             "sql" => "SQL",
@@ -1025,8 +1024,8 @@ impl DotDir {
         let mut ids: Vec<_> = languages.into_iter().collect();
         ids.sort_by_cached_key(|s| Self::language_title(s).to_lowercase());
         let items = std::iter::once(extension_adapter::QuickPickItem {
-            label: "Automatic".into(),
-            description: Some("Use language detection".into()),
+            label: tr_static!("app-pick-file-language-automatic").into(),
+            description: Some(tr_static!("app-pick-file-language-use-language-detection").into()),
             detail: None,
             separator: false,
         })
@@ -1038,15 +1037,17 @@ impl DotDir {
         }))
         .collect();
         let title = if doc.untitled.is_some() {
-            "Select Language"
+            tr_static!("app-pick-file-language-select-language")
         } else {
-            "Select Language for This File"
+            tr_static!("app-pick-file-language-select-language-for-this-file")
         };
         self.show_modal(
             Modal::QuickPick {
                 request: extension_adapter::QuickPick {
                     title: Some(title.into()),
-                    place_holder: Some("Search languages".into()),
+                    place_holder: Some(
+                        tr_static!("app-pick-file-language-search-languages").into(),
+                    ),
                     items,
                     match_on_description: true,
                     match_on_detail: false,

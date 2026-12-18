@@ -159,7 +159,13 @@ impl DependencyInstaller<'_> {
         self.stack.push(id.clone());
         let result = required.into_iter().try_for_each(|(dependency, range)| {
             self.ensure_dependency(&dependency, range.as_deref())
-                .with_context(|| format!("{id} requires {dependency}"))
+                .with_context(|| {
+                    crate::tr!(
+                        "extension-install-install-dependencies-requires",
+                        id = id.to_string(),
+                        dependency = dependency.to_string()
+                    )
+                })
         });
         self.stack.pop();
         result?;
@@ -212,7 +218,10 @@ impl DependencyInstaller<'_> {
                 .into_iter()
                 .find(|entry| entry.installable() && accepts(entry))
                 .with_context(|| {
-                    format!("No compatible release for {}", required.unwrap_or("*"))
+                    crate::tr!(
+                        "extension-install-ensure-dependency-no-compatible-release-for",
+                        name = (required.unwrap_or("*")).to_string()
+                    )
                 })?,
             None => anyhow::bail!("No compatible release in the Marketplace"),
         };

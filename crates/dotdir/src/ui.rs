@@ -405,7 +405,7 @@ impl TabStrip<'_> {
             .id(("close-tab", id as usize))
             .relative()
             .role(Role::Button)
-            .aria_label("Close tab")
+            .aria_label(tr_static!("ui-close-with-marker-close-tab"))
             .group("strip-tab-close")
             .ml_auto()
             .flex()
@@ -1583,16 +1583,24 @@ pub(crate) fn file_suggestion(
     let id = choices.first()?.clone();
     let name = id.strip_prefix("dotdirfm.").unwrap_or(&id);
     let label = match name {
-        "textmate" | "tree-sitter" => "Add highlighting".to_owned(),
-        "pdf" => "Add PDF support".into(),
-        "sqlite" => "Add SQLite support".into(),
-        _ => format!(
-            "Add {}{} support",
-            name.chars().next().unwrap_or_default().to_uppercase(),
-            name.chars().skip(1).collect::<String>()
+        "textmate" | "tree-sitter" => tr_static!("ui-file-suggestion-add-highlighting").to_owned(),
+        "pdf" => tr_static!("ui-file-suggestion-add-pdf-support").into(),
+        "sqlite" => tr_static!("ui-file-suggestion-add-sqlite-support").into(),
+        _ => crate::tr!(
+            "ui-file-suggestion-add-support",
+            first = name
+                .chars()
+                .next()
+                .unwrap_or_default()
+                .to_uppercase()
+                .to_string(),
+            rest = (name.chars().skip(1).collect::<String>()).to_string()
         ),
     };
-    let tip = format!("Review {id} in Extensions. Right-click for alternatives and dismissal.");
+    let tip = crate::tr!(
+        "ui-file-suggestion-review-in-extensions-right-click-for-alternatives",
+        id = id.to_string()
+    );
     let link = owner.clone();
     let selected = id.clone();
     Some(
@@ -1617,34 +1625,40 @@ pub(crate) fn file_suggestion(
                 for package in &choices {
                     let view = owner.clone();
                     let package = package.clone();
-                    menu = menu.item(PopupMenuItem::new(format!("View {package}")).on_click(
-                        move |_, w, cx| {
+                    menu = menu.item(
+                        PopupMenuItem::new(crate::tr!(
+                            "ui-file-suggestion-view",
+                            package = package.to_string()
+                        ))
+                        .on_click(move |_, w, cx| {
                             let _ = view.update(cx, |this, cx| {
                                 this.open_market_query(&package, None, w, cx)
                             });
-                        },
-                    ));
+                        }),
+                    );
                 }
                 let view = owner.clone();
                 let hide = id.clone();
                 let permanent = owner.clone();
                 let skip = id.clone();
                 menu.item(
-                    PopupMenuItem::new("Hide for this window").on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.market.dismissed_suggestions.insert(hide.clone());
-                            cx.notify();
-                        });
-                    }),
+                    PopupMenuItem::new(tr_static!("ui-file-suggestion-hide-for-this-window"))
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.market.dismissed_suggestions.insert(hide.clone());
+                                cx.notify();
+                            });
+                        }),
                 )
                 .item(
-                    PopupMenuItem::new(format!("Don’t suggest {id} again")).on_click(
-                        move |_, _, cx| {
-                            let _ = permanent.update(cx, |this, cx| {
-                                this.dismiss_recommendation(skip.clone(), cx)
-                            });
-                        },
-                    ),
+                    PopupMenuItem::new(crate::tr!(
+                        "ui-file-suggestion-don-t-suggest-again",
+                        id = id.to_string()
+                    ))
+                    .on_click(move |_, _, cx| {
+                        let _ = permanent
+                            .update(cx, |this, cx| this.dismiss_recommendation(skip.clone(), cx));
+                    }),
                 )
             })
             .into_any_element(),

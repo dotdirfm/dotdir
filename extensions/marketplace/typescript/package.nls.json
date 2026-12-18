@@ -1,0 +1,44 @@
+{
+  "editor.typescriptProvider.title": {
+    "message": "TypeScript Provider",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.title. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.enumDescriptions.0": {
+    "message": "Prefer an enabled matching extension, otherwise use the installed native TypeScript provider.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.enumDescriptions.0. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.enumDescriptions.1": {
+    "message": "Use the native TypeScript extension from the DotDir Marketplace in trusted folders.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.enumDescriptions.1. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.enumDescriptions.2": {
+    "message": "Require an enabled matching VS Code extension.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.enumDescriptions.2. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.enumDescriptions.3": {
+    "message": "Turn off language services for local JavaScript and TypeScript editors.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.enumDescriptions.3. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.enumDescriptions.4": {
+    "message": "Compatibility alias for Native.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.enumDescriptions.4. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.typescriptProvider.description": {
+    "message": "Choose the language server for local JavaScript and TypeScript files, including JSX and TSX. Changes apply to open editors. Workspace overrides require trust.",
+    "comment": [
+      "Display text for typescript configuration · editor.typescriptProvider.description. Preserve identifiers and code examples."
+    ]
+  }
+}

@@ -40,7 +40,10 @@ impl DotDir {
                     .clear_language_server(None, cx);
                 self.enable_language_server(id, cx);
             }
-            self.status = format!("{} restart requested", service.title);
+            self.status = crate::tr!(
+                "project-settings-native-language-command-restart-requested",
+                name = service.title.to_string()
+            );
             cx.notify();
             return;
         }
@@ -48,13 +51,13 @@ impl DotDir {
         let workspace = buffer.workspace_root().display().to_string();
         let project_info = service.project_info.clone();
         let status = move |this: &mut Self, config: &str| {
-            this.status = format!(
-                "{} #{} · {} · {} open · {}",
-                title,
-                session,
-                config,
-                ids.len(),
-                workspace
+            this.status = crate::tr!(
+                "project-settings-native-language-command-open",
+                name = title.to_string(),
+                pid = session.to_string(),
+                status = config.to_string(),
+                count = ids.len(),
+                detail = workspace.to_string()
             );
         };
         let Some(project_info) = project_info else {

@@ -143,7 +143,13 @@ pub(crate) fn approved_with_stage(
         let id = package.entry.id();
         let version = &package.entry.version;
         if !crate::open_vsx::allowed_manifest(policy, &root, &manifest) {
-            denied.insert(id.clone(), format!("{id} is blocked by extension policy"));
+            denied.insert(
+                id.clone(),
+                crate::tr!(
+                    "extension-inventory-approved-with-stage-is-blocked-by-extension-policy",
+                    id = id.to_string()
+                ),
+            );
             continue;
         }
         let version = version_key(version);
@@ -184,7 +190,11 @@ pub(crate) fn approved_with_stage(
                 .filter_map(Value::as_str)
                 .find_map(|dep| denied.get(&dep.to_ascii_lowercase()).cloned());
             if let Some(reason) = reason {
-                let chain = format!("{id} requires {reason}");
+                let chain = crate::tr!(
+                    "extension-inventory-approved-with-stage-requires",
+                    id = id.to_string(),
+                    reason = reason.to_string()
+                );
                 dependency_blocks.insert(id.clone(), chain.clone());
                 denied.insert(id.clone(), chain);
                 false

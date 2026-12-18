@@ -1,0 +1,11 @@
+lib-actions-save-as = 另存为…
+lib-actions-open = 打开…
+lib-actions-reveal-original = 显示原文件
+lib-actions-remove-references = 移除引用
+lib-schema-name = 名称
+lib-schema-kind = 类型
+lib-schema-original-path = 原始路径
+lib-schema-temp-f5-adds-references-delete = temp://  ·  F5 添加引用。Delete 仅移除引用。
+lib-update-missing = 缺失
+lib-update-folder = 文件夹
+lib-update-file = 文件

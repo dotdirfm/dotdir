@@ -1,0 +1,19 @@
+{
+  "editor.rustProvider.title": "Поставщик Rust",
+  "editor.rustProvider.enumDescriptions.0": "Использовать установленный rust-analyzer через это нативное расширение.",
+  "editor.rustProvider.enumDescriptions.1": "Использовать включённое расширение rust-analyzer для VS Code.",
+  "editor.rustProvider.enumDescriptions.2": "Отключить языковые службы Rust.",
+  "editor.rustProvider.description": "Выберите языковой сервер для Rust. Изменения применяются к открытым редакторам. Для переопределения в рабочей области требуется доверие.",
+  "rust-analyzer.server.path.title": "Путь к серверу",
+  "rust-analyzer.server.path.description": "Путь к исполняемому файлу rust-analyzer или его папке. Оставьте пустым для поиска через rustup, Cargo или PATH.",
+  "rust-analyzer.check.command.description": "Команда для диагностики.",
+  "rust-analyzer.check.extraArgs.description": "Дополнительные аргументы команды проверки.",
+  "rust-analyzer.cargo.features.description": "Включаемые возможности Cargo или all для всех.",
+  "rust-analyzer.cargo.allTargets.description": "Проверять все цели.",
+  "rust-analyzer.cargo.noDefaultFeatures.description": "Отключить возможности Cargo по умолчанию.",
+  "rust-analyzer.cargo.extraEnv.description": "Дополнительные переменные окружения для Cargo.",
+  "rust-analyzer.procMacro.enable.description": "Включить раскрытие процедурных макросов.",
+  "rust-analyzer.diagnostics.enable.description": "Включить диагностику rust-analyzer.",
+  "rust-analyzer.inlayHints.enable.description": "Показывать встроенные подсказки rust-analyzer.",
+  "rust-analyzer.rustfmt.rangeFormatting.enable.description": "Форматировать только выделенное. Требуется ночная сборка rustfmt."
+}

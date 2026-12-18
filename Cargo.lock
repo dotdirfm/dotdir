@@ -3117,6 +3117,7 @@ version = "1.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "dotdir-i18n",
  "oxifont-webfont",
  "serde_json",
  "tiny-skia",
@@ -3196,6 +3197,7 @@ version = "1.2.2"
 dependencies = [
  "anyhow",
  "dotdir-http",
+ "dotdir-i18n",
  "dotdir-json-syntax",
  "dotdir-language-protocol",
  "dotdir-schema-store",
@@ -3215,6 +3217,7 @@ dependencies = [
 name = "dotdir-json-syntax"
 version = "2.28.1"
 dependencies = [
+ "dotdir-i18n",
  "jsonc-parser",
  "serde",
  "serde_json",
@@ -3245,6 +3248,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "dotdir-http",
+ "dotdir-i18n",
  "dotdir-language-protocol",
  "jsonc-parser",
  "lsp-types 0.97.0",
@@ -3274,6 +3278,7 @@ name = "dotdir-processes"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "dotdir-provider-api",
  "serde_json",
  "sysinfo",
@@ -3296,6 +3301,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dotdir-core",
+ "dotdir-i18n",
  "dotdir-provider-api",
  "dotdir-remote-api",
  "futures",
@@ -3339,6 +3345,7 @@ version = "1.0.3"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
+ "dotdir-i18n",
  "dotdir-language-protocol",
  "serde_json",
  "tempfile",
@@ -3375,6 +3382,7 @@ name = "dotdir-sqlite"
 version = "1.0.5"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -3425,6 +3433,7 @@ name = "dotdir-svn"
 version = "1.0.3"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "dotdir-vcs-api",
  "roxmltree 0.21.2",
  "serde_json",
@@ -3450,6 +3459,7 @@ name = "dotdir-temporary-panel"
 version = "2.28.1"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "dotdir-provider-api",
 ]
 
@@ -3494,6 +3504,7 @@ name = "dotdir-typescript"
 version = "1.1.2"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "dotdir-language-protocol",
  "serde_json",
  "tsrs_core",
@@ -3564,6 +3575,7 @@ name = "dotdir-yaml"
 version = "1.2.2"
 dependencies = [
  "anyhow",
+ "dotdir-i18n",
  "dotdir-language-protocol",
  "dotdir-schema-store",
  "globset",

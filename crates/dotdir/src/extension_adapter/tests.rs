@@ -96,7 +96,14 @@ fn denied_dependencies_propagate_before_contributions_but_packs_are_independent(
         error: None,
     };
     let (_, catalog) = super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
-    assert!(catalog.policy_blocks["fixture.a"].contains("fixture.b requires fixture.c"));
+    assert!(catalog.policy_blocks["fixture.a"].contains(&crate::tr!(
+        "extension-inventory-approved-with-stage-requires",
+        id = "fixture.b",
+        reason = crate::tr!(
+            "extension-inventory-approved-with-stage-is-blocked-by-extension-policy",
+            id = "fixture.c"
+        )
+    )));
     assert!(!catalog.properties.contains_key("fixture.a"));
     assert!(catalog.properties.contains_key("fixture.pack"));
     let (_, catalog) =

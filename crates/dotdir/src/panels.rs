@@ -353,12 +353,12 @@ impl DotDir {
         let mut description = if entry.deleted {
             String::new()
         } else {
-            format!(
-                "{}; {} bytes; {}; mode {:o}",
-                kind(entry),
-                entry.size,
-                modified(entry),
-                entry.mode & 0o7777
+            crate::tr!(
+                "panels-panel-item-bytes-mode",
+                kind = (kind(entry)).to_string(),
+                bytes = entry.size,
+                modified = (modified(entry)).to_string(),
+                mode = format!("{:o}", entry.mode & 0o7777)
             )
         };
         if let Some((_, label)) = &gutter {

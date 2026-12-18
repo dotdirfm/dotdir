@@ -1,0 +1,7 @@
+{
+  "editor.jsonProvider.description": "选择 JSON5 的语言服务器。更改将应用于已打开的编辑器。工作区需受信任才能覆盖此设置。",
+  "editor.jsonProvider.enumDescriptions.0": "使用内置的原生 JSON5 语言服务器。",
+  "editor.jsonProvider.enumDescriptions.1": "改用已启用的 JSON5 VS Code 扩展。",
+  "editor.jsonProvider.enumDescriptions.2": "关闭 JSON5 语言服务。",
+  "editor.jsonProvider.title": "JSON 提供程序"
+}

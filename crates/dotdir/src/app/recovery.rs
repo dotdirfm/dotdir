@@ -121,7 +121,10 @@ impl DotDir {
             }
         }
         if !restored.is_empty() {
-            self.status = format!("Unsaved drafts restored: {}", restored.len());
+            self.status = crate::tr!(
+                "recovery-restore-drafts-unsaved-drafts-restored",
+                count = restored.len()
+            );
         }
     }
 }

@@ -44,18 +44,18 @@ pub fn launch(path: &Path, folder: bool) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     if folder {
         // Ask Finder to display the directory itself, even inside a package.
-        let path = path
-            .to_str()
-            .ok_or_else(|| std::io::Error::other("Invalid folder path"))?;
+        let path = path.to_str().ok_or_else(|| {
+            std::io::Error::other(tr_static!("system-open-launch-invalid-folder-path"))
+        })?;
         let root = objc2_foundation::NSString::from_str(path);
         if objc2_app_kit::NSWorkspace::sharedWorkspace()
             .selectFile_inFileViewerRootedAtPath(None, &root)
         {
             return Ok(());
         }
-        return Err(std::io::Error::other(
-            "Finder could not display this folder",
-        ));
+        return Err(std::io::Error::other(tr_static!(
+            "system-open-launch-finder-could-not-display-this-folder"
+        )));
     }
     #[cfg(not(target_os = "macos"))]
     let _ = folder;
@@ -134,34 +134,49 @@ pub(crate) fn menu_actions(
     let app = folder && !parent && local.is_some_and(is_application);
     let mut items = Vec::new();
     if folder && !parent {
-        items.push(("open-folder-tab", "Open in New Tab".to_owned()));
+        items.push((
+            "open-folder-tab",
+            tr_static!("system-open-menu-actions-open-in-new-tab").to_owned(),
+        ));
         items.push((
             "open-folder-opposite-tab",
-            "Open in New Tab in Opposite Panel".to_owned(),
+            tr_static!("system-open-menu-actions-open-in-new-tab-in-opposite").to_owned(),
         ));
     }
     if local.is_some() {
         let label = if app {
-            "Launch Application".to_owned()
+            tr_static!("system-open-menu-actions-launch-application").to_owned()
         } else if folder {
             let manager = if cfg!(target_os = "macos") {
                 "Finder"
             } else if cfg!(windows) {
                 "Explorer"
             } else {
-                "File Manager"
+                tr_static!("system-open-menu-actions-file-manager")
             };
-            format!(
-                "Open {} in {manager}",
-                if parent { "Current Folder" } else { "Folder" }
+            crate::tr!(
+                "system-open-menu-actions-open-in",
+                folder = (if parent {
+                    tr_static!("system-open-menu-actions-current-folder")
+                } else {
+                    tr_static!("system-open-menu-actions-folder")
+                })
+                .to_string(),
+                manager = manager.to_string()
             )
         } else {
-            "Open with Default Application".to_owned()
+            tr_static!("system-open-menu-actions-open-with-default-application").to_owned()
         };
         items.push(("open-system", label));
         if !folder && !parent {
-            items.push(("run-in-terminal", "Run in Terminal".into()));
-            items.push(("source-in-current-shell", "Source in Current Shell".into()));
+            items.push((
+                "run-in-terminal",
+                tr_static!("system-open-menu-actions-run-in-terminal").into(),
+            ));
+            items.push((
+                "source-in-current-shell",
+                tr_static!("system-open-menu-actions-source-in-current-shell").into(),
+            ));
         }
     }
     // Right-click can change the focused row before the next render.

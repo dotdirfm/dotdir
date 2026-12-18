@@ -1,0 +1,8 @@
+{
+  "creation.fields.0.label": "Сжатие",
+  "creation.fields.0.kind.choice.0.label": "Без сжатия",
+  "creation.fields.0.kind.choice.1.label": "LZMA2 быстрое",
+  "creation.fields.0.kind.choice.2.label": "LZMA2 обычное",
+  "creation.fields.0.kind.choice.3.label": "LZMA2 максимальное",
+  "creation.fields.1.label": "Пароль (AES-256, необязательно)"
+}

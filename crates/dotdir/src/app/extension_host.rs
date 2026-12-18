@@ -59,10 +59,16 @@ impl DotDir {
         if publish {
             crate::git_client::configure(&snapshot.services);
             if let Err(error) = crate::archive_registry::publish(&snapshot.services) {
-                self.report_extension_error(format!("Cannot load archive providers: {error:#}"));
+                self.report_extension_error(crate::tr!(
+                    "extension-host-apply-inventory-cannot-load-archive-providers",
+                    error = format!("{error:#}")
+                ));
             }
             if let Err(error) = crate::syntax::publish(&snapshot.services) {
-                self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
+                self.report_extension_error(crate::tr!(
+                    "extension-host-apply-inventory-cannot-load-syntax-parsers",
+                    error = format!("{error:#}")
+                ));
             }
         }
         self.install_inventory(&snapshot, cx);
@@ -205,9 +211,9 @@ impl DotDir {
                 }
                 scripts.push((path, None));
             } else {
-                self.report_extension_error(format!(
-                    "Invalid extension manifest in {}",
-                    path.display()
+                self.report_extension_error(crate::tr!(
+                    "extension-host-install-inventory-invalid-extension-manifest-in",
+                    path = path.display().to_string()
                 ));
             }
         }
@@ -285,7 +291,10 @@ impl DotDir {
 
     pub(super) fn report_extension_error(&mut self, error: String) {
         self.extension_logs
-            .source("dotdir", "DotDir extensions")
+            .source(
+                "dotdir",
+                tr_static!("extension-host-report-extension-error-dotdir-extensions"),
+            )
             .error(&error);
         self.extension_errors.push(error);
     }
@@ -686,7 +695,7 @@ impl DotDir {
             cx,
         );
         if let Err(error) = result {
-            self.report_error("Could Not Update Extension Settings", &error, cx);
+            self.report_error(tr_static!("extension-settings-update-failed"), &error, cx);
         }
         if self.settings.vscode.enabled(id) && self.vscode_extensions.iter().any(|e| e.id == id) {
             self.node_ui.pending = Some(id.to_owned());
@@ -792,7 +801,7 @@ impl DotDir {
         self.activation_scan = None;
         self.vscode_language_command = None;
         self.vscode_host.reset();
-        if self.status == VSCODE_RUNNING {
+        if self.status == vscode_running() {
             self.status.clear();
         }
     }
@@ -852,7 +861,7 @@ impl DotDir {
                 self.report_extension_error(format!("{error:#}"));
             }
         }
-        if self.status == VSCODE_RUNNING {
+        if self.status == vscode_running() {
             self.status.clear();
         }
     }
@@ -873,7 +882,10 @@ impl DotDir {
                 .and_then(|e| e.path.local())
                 .or_else(|| self.active_file_path().and_then(Location::local))
             else {
-                self.error("Select a local file first", cx);
+                self.error(
+                    tr_static!("extension-host-invoke-vscode-select-a-local-file-first"),
+                    cx,
+                );
                 return;
             };
             Some(json!({"path":path,"column":self.active+1,"preview":true}))
@@ -968,7 +980,7 @@ impl DotDir {
             document_id,
             text,
         ) {
-            Ok(()) => self.status = VSCODE_RUNNING.into(),
+            Ok(()) => self.status = vscode_running().into(),
             Err(error) => self.report_vscode_error(&extension_id, &command_name, error, cx),
         }
         cx.notify();
@@ -996,7 +1008,7 @@ impl DotDir {
         match result {
             Ok(reply) => {
                 self.vscode_language_command = Some(invocation);
-                self.status = VSCODE_RUNNING.into();
+                self.status = vscode_running().into();
                 cx.spawn_in(window, async move |this, cx| {
                     let result = reply
                         .recv()
@@ -1022,7 +1034,7 @@ impl DotDir {
                         {
                             buffer.invalidate_code_actions();
                         }
-                        if this.status == VSCODE_RUNNING {
+                        if this.status == vscode_running() {
                             this.status.clear();
                         }
                         match result {
@@ -1096,10 +1108,16 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.extension_logs
-            .source(extension, "VS Code commands")
+            .source(
+                extension,
+                tr_static!("extension-host-report-vscode-error-vs-code-commands"),
+            )
             .error(&format!("{command}: {error:#}"));
         self.queue_error(
-            ErrorMessage::new("VS Code Extension", error.to_string()),
+            ErrorMessage::new(
+                tr_static!("extension-host-report-vscode-error-vs-code-extension"),
+                error.to_string(),
+            ),
             cx,
         );
     }
@@ -1145,7 +1163,9 @@ impl DotDir {
                     .and_then(|(_, c)| c.language_trust());
                 let reply = crate::extension_window::Reply { peer, id };
                 let Some(trusted) = trust else {
-                    return reply.error("No active language host");
+                    return reply.error(tr_static!(
+                        "extension-host-handle-extension-window-no-active-language-host"
+                    ));
                 };
                 match extension_adapter::optional_packages(
                     &self.vscode_extensions,
@@ -1265,7 +1285,7 @@ impl DotDir {
                         .is_some_and(|id| endpoint.owns(id) && self.settings.vscode.enabled(id))
                 {
                     return crate::extension_window::Reply { peer, id }
-                        .error("Document request has no enabled owner in this host");
+                        .error(tr_static!("extension-document-no-owner"));
                 }
                 self.extension_document_request(peer, id, request, window, cx)
             }
@@ -1439,7 +1459,10 @@ impl DotDir {
                     self.report_vscode_error(&pending.extension, &pending.command, error, cx);
                 } else {
                     self.extension_logs
-                        .source("dotdir", "VS Code commands")
+                        .source(
+                            "dotdir",
+                            tr_static!("extension-host-handle-vscode-vs-code-commands"),
+                        )
                         .error(&format!("{error:#}"));
                 }
                 return;
@@ -1455,7 +1478,11 @@ impl DotDir {
             extension_adapter::Reply::UpdateUserConfiguration { id, update } => {
                 let result = self.update_user_configuration(update, self.vscode_host.trusted, cx);
                 if let Err(error) = self.vscode_host.configuration_result(id, result) {
-                    self.report_error("User Settings", &error, cx);
+                    self.report_error(
+                        tr_static!("extension-host-handle-vscode-user-settings"),
+                        &error,
+                        cx,
+                    );
                 }
             }
             extension_adapter::Reply::UpdateConfiguration {
@@ -1469,7 +1496,11 @@ impl DotDir {
                     update,
                     &self.settings.vscode,
                 ) {
-                    self.report_error("Workspace Settings", &e, cx);
+                    self.report_error(
+                        tr_static!("extension-host-handle-vscode-workspace-settings"),
+                        &e,
+                        cx,
+                    );
                 }
             }
             extension_adapter::Reply::Prompt { request } => {
@@ -1503,7 +1534,10 @@ impl DotDir {
             }
             extension_adapter::Reply::Log { extension, message } => {
                 self.extension_logs
-                    .source(&extension, "VS Code commands")
+                    .source(
+                        &extension,
+                        tr_static!("extension-host-handle-vscode-vs-code-commands"),
+                    )
                     .append(&message);
             }
             extension_adapter::Reply::Edit {
@@ -1513,8 +1547,11 @@ impl DotDir {
                 edits,
             } => {
                 let updated = self.apply_vscode_edit(id, version, edits, window, cx);
-                if updated.is_none() && self.status == VSCODE_RUNNING {
-                    self.status = "VS Code extension edit rejected because the buffer changed or the edit was invalid".into();
+                if updated.is_none() && self.status == vscode_running() {
+                    self.status = tr_static!(
+                        "extension-host-handle-vscode-vs-code-extension-edit-rejected-because"
+                    )
+                    .into();
                 }
                 if let Err(error) = self.vscode_host.acknowledge(id, serial, updated) {
                     self.error(error, cx);
@@ -1548,7 +1585,11 @@ impl DotDir {
                 let document = match result {
                     Ok(id) => id,
                     Err(e) => {
-                        self.report_error("Workspace Edit", &e, cx);
+                        self.report_error(
+                            tr_static!("extension-host-handle-vscode-workspace-edit"),
+                            &e,
+                            cx,
+                        );
                         if let Err(error) =
                             self.vscode_host.acknowledge_workspace(id, serial, Err(e))
                         {
@@ -1581,9 +1622,15 @@ impl DotDir {
                         ))
                     })();
                     if let Err(error) = &result {
-                        view.status = format!("Workspace edit rejected: {error:#}");
+                        view.status = crate::tr!(
+                            "extension-host-handle-vscode-workspace-edit-rejected",
+                            error = format!("{error:#}")
+                        );
                         view.extension_logs
-                            .source("dotdir", "VS Code commands")
+                            .source(
+                                "dotdir",
+                                tr_static!("extension-host-handle-vscode-vs-code-commands"),
+                            )
                             .error(&view.status);
                     }
                     if view
@@ -1607,7 +1654,7 @@ impl DotDir {
                             error.into(),
                             cx,
                         );
-                    } else if self.status == VSCODE_RUNNING {
+                    } else if self.status == vscode_running() {
                         self.status.clear();
                     }
                 }

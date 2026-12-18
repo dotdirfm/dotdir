@@ -1,0 +1,32 @@
+{
+  "editor.jsonProvider.description": {
+    "message": "Choose the language server for JSON5. Changes apply to open editors. Workspace overrides require trust.",
+    "comment": [
+      "Display text for json configuration · editor.jsonProvider.description. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.jsonProvider.enumDescriptions.0": {
+    "message": "Use the bundled native JSON5 language server.",
+    "comment": [
+      "Display text for json configuration · editor.jsonProvider.enumDescriptions.0. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.jsonProvider.enumDescriptions.1": {
+    "message": "Use an enabled JSON5 VS Code extension instead.",
+    "comment": [
+      "Display text for json configuration · editor.jsonProvider.enumDescriptions.1. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.jsonProvider.enumDescriptions.2": {
+    "message": "Turn off JSON5 language services.",
+    "comment": [
+      "Display text for json configuration · editor.jsonProvider.enumDescriptions.2. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.jsonProvider.title": {
+    "message": "JSON Provider",
+    "comment": [
+      "Display text for json configuration · editor.jsonProvider.title. Preserve identifiers and code examples."
+    ]
+  }
+}

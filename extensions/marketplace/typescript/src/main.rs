@@ -1,3 +1,7 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 mod bridge;
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{io, sync::Arc, time::Duration};

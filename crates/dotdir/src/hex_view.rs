@@ -29,12 +29,14 @@ pub(crate) const MONO_FONT: &str = if cfg!(target_os = "windows") {
 const MAX_ROWS: u64 = 256;
 const MAX_DUMP_COLUMNS: u64 = 1024;
 const SCROLL_RANGE: f32 = 1_000_000.;
-const INTEGER_WIDTHS: [(&str, usize); 4] = [
-    ("1 byte", 1),
-    ("2 bytes", 2),
-    ("4 bytes", 4),
-    ("8 bytes", 8),
-];
+static INTEGER_WIDTHS: std::sync::LazyLock<[(&str, usize); 4]> = std::sync::LazyLock::new(|| {
+    [
+        (tr_static!("hex-view-integer-widths-1-byte"), 1),
+        (tr_static!("hex-view-integer-widths-2-bytes"), 2),
+        (tr_static!("hex-view-integer-widths-4-bytes"), 4),
+        (tr_static!("hex-view-integer-widths-8-bytes"), 8),
+    ]
+});
 const MAX_INTEGER_WIDTH: usize = size_of::<u64>();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -554,7 +556,13 @@ impl HexView {
         let read = |width| page?.unsigned_at(self.cursor, width, self.byte_order, edits);
         let byte = read(1).map_or_else(
             || tr_static!("hex-view-render-byte-inspector-byte").into(),
-            |value| format!("Byte 0x{value:02X} · {value} dec"),
+            |value| {
+                crate::tr!(
+                    "hex-view-render-byte-inspector-byte-0x-dec",
+                    hex = format!("{value:02X}"),
+                    value = value.to_string()
+                )
+            },
         );
         let width = self.integer_width;
         let width_label = INTEGER_WIDTHS
@@ -580,7 +588,7 @@ impl HexView {
                 tr_static!("hex-view-render-byte-inspector-integer-width"),
                 width_label,
                 width,
-                &INTEGER_WIDTHS,
+                &*INTEGER_WIDTHS,
                 |this, value| this.integer_width = value,
                 cx,
             ))
@@ -609,7 +617,11 @@ impl HexView {
                         cx,
                     ))
                     .when_some(read(width), |inspector, value| {
-                        let text = format!("0x{value:0digits$X} · {value} dec", digits = width * 2);
+                        let text = crate::tr!(
+                            "hex-view-render-byte-inspector-0x-dec",
+                            hex = format!("{value:0digits$X}", digits = width * 2),
+                            value = value.to_string()
+                        );
                         inspector.child(
                             div()
                                 .id("byte-inspector-integer")
@@ -776,7 +788,10 @@ impl Render for HexView {
         } else if buffer.edits.len() == 1 {
             tr_static!("hex-view-render-1-modified-byte-f2-to").into()
         } else if buffer.dirty() {
-            format!("{} modified bytes · F2 to save", buffer.edits.len())
+            crate::tr!(
+                "hex-view-render-modified-bytes-f2-to-save",
+                count = buffer.edits.len()
+            )
         } else {
             tr_static!("hex-view-render-type-hex-digits-to-overwrite-bytes").into()
         };

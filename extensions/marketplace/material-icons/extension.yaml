@@ -25,36 +25,35 @@ contributes:
         - bashly
         - none
         type: string
-        description: Choose a framework pack to override the selected file icon theme
-          variant.
+        description: '%material-icon-theme.activeIconPack.description%'
       material-icon-theme.enableLogging:
         default: false
         type: boolean
-        description: Log when icon settings are loaded.
+        description: '%material-icon-theme.enableLogging.description%'
       material-icon-theme.files.associations:
         default: {}
         type: object
-        description: Map filenames or wildcard patterns to icon IDs.
+        description: '%material-icon-theme.files.associations.description%'
       material-icon-theme.files.color:
         default: '#90a4ae'
         type: string
-        description: 'Default file color in #RRGGBB format.'
+        description: '%material-icon-theme.files.color.description%'
       material-icon-theme.files.customClones:
         default: []
         type: array
-        description: Derive file icons from existing icons and assign names or extensions.
+        description: '%material-icon-theme.files.customClones.description%'
       material-icon-theme.folders.associations:
         default: {}
         type: object
-        description: Map folder names to icons.
+        description: '%material-icon-theme.folders.associations.description%'
       material-icon-theme.folders.color:
         default: '#90a4ae'
         type: string
-        description: 'Default folder color in #RRGGBB format.'
+        description: '%material-icon-theme.folders.color.description%'
       material-icon-theme.folders.customClones:
         default: []
         type: array
-        description: Derive folder icons from existing icons.
+        description: '%material-icon-theme.folders.customClones.description%'
       material-icon-theme.folders.theme:
         default: specific
         enum:
@@ -62,19 +61,19 @@ contributes:
         - classic
         - none
         type: string
-        description: Use specific folder icons, a common icon or no folder icons.
+        description: '%material-icon-theme.folders.theme.description%'
       material-icon-theme.hidesExplorerArrows:
         default: false
         type: boolean
-        description: Hide folder arrows in Columns view.
+        description: '%material-icon-theme.hidesExplorerArrows.description%'
       material-icon-theme.languages.associations:
         default: {}
         type: object
-        description: Map language IDs to file icons.
+        description: '%material-icon-theme.languages.associations.description%'
       material-icon-theme.languages.customClones:
         default: []
         type: array
-        description: Derive file icons for language IDs.
+        description: '%material-icon-theme.languages.customClones.description%'
       material-icon-theme.logLevel:
         default: info
         enum:
@@ -82,35 +81,35 @@ contributes:
         - error
         - debug
         type: string
-        description: Choose the diagnostic level for icon settings.
+        description: '%material-icon-theme.logLevel.description%'
       material-icon-theme.opacity:
         default: 1
         maximum: 1
         minimum: 0
         type: number
-        description: Set icon opacity from 0 to 1.
+        description: '%material-icon-theme.opacity.description%'
       material-icon-theme.rootFolders.associations:
         default: {}
         type: object
-        description: Map root folder names to icons.
+        description: '%material-icon-theme.rootFolders.associations.description%'
       material-icon-theme.rootFolders.color:
         default: '#90a4ae'
         type: string
-        description: 'Default root folder color in #RRGGBB format.'
+        description: '%material-icon-theme.rootFolders.color.description%'
       material-icon-theme.saturation:
         default: 1
         maximum: 1
         minimum: 0
         type: number
-        description: Set icon saturation from 0 to 1.
+        description: '%material-icon-theme.saturation.description%'
       material-icon-theme.grayscale:
         type: boolean
         default: false
-        description: Show icons in grayscale without changing saturation settings.
+        description: '%material-icon-theme.grayscale.description%'
       material-icon-theme.contrast:
         type: number
         minimum: 0
         maximum: 2
         default: 1
-        description: Adjust icon contrast from 0 to 2. Use 1 for the original contrast.
+        description: '%material-icon-theme.contrast.description%'
   iconThemes: []

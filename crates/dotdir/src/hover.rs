@@ -465,10 +465,10 @@ impl DotDir {
             .enumerate()
             .map(|(index, diagnostic)| {
                 let severity = match diagnostic.severity {
-                    DiagnosticSeverity::Error => "Error",
-                    DiagnosticSeverity::Warning => "Warning",
-                    DiagnosticSeverity::Info => "Information",
-                    DiagnosticSeverity::Hint => "Hint",
+                    DiagnosticSeverity::Error => tr_static!("hover-hover-popup-error"),
+                    DiagnosticSeverity::Warning => tr_static!("hover-hover-popup-warning"),
+                    DiagnosticSeverity::Info => tr_static!("hover-hover-popup-information"),
+                    DiagnosticSeverity::Hint => tr_static!("hover-hover-popup-hint"),
                 };
                 div()
                     .id(("hover-diagnostic", index))

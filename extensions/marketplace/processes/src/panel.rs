@@ -93,21 +93,32 @@ fn actions(p: &Info, host: u32) -> Vec<ListingAction> {
             confirmation,
         });
     };
-    add("details", "view", "View Process Information", None);
+    add(
+        "details",
+        "view",
+        tr_static!("panel-actions-view-process-information"),
+        None,
+    );
     if p.exe.is_some() {
-        add("reveal", "open", "Reveal Executable", None);
+        add(
+            "reveal",
+            "open",
+            tr_static!("panel-actions-reveal-executable"),
+            None,
+        );
     }
     if p.id.allowed(host) {
         for (command, force) in [("trash", cfg!(windows)), ("delete-permanently", true)] {
             let verb = if force {
-                "Force terminate"
+                tr_static!("panel-actions-force-terminate")
             } else {
-                "Terminate"
+                tr_static!("panel-actions-terminate")
             };
-            let question = format!(
-                "{verb} {} (PID {})? Unsaved work may be lost.",
-                label(&p.name),
-                p.id.pid
+            let question = crate::tr!(
+                "panel-actions-pid-unsaved-work-may-be",
+                verb = verb.to_string(),
+                name = (label(&p.name)).to_string(),
+                pid = p.id.pid.to_string()
             );
             add(
                 if command == "trash" {
@@ -116,7 +127,7 @@ fn actions(p: &Info, host: u32) -> Vec<ListingAction> {
                     "force"
                 },
                 command,
-                &format!("{verb} process…"),
+                &crate::tr!("panel-actions-process", verb = verb.to_string()),
                 Some(question),
             );
         }
@@ -127,17 +138,17 @@ fn actions(p: &Info, host: u32) -> Vec<ListingAction> {
 fn snapshot(samples: &[Info], host: u32) -> VirtualPanel {
     let ids: HashMap<_, _> = samples.iter().map(|p| (p.id.pid, p.id)).collect();
     let columns = [
-        ("Process", 33),
+        (tr_static!("panel-snapshot-process"), 33),
         ("PID", 11),
         ("CPU", 11),
-        ("Memory", 16),
-        ("User", 15),
-        ("Status", 14),
-        ("Parent PID", 12),
-        ("Uptime", 15),
-        ("Virtual", 16),
-        ("Read", 16),
-        ("Written", 16),
+        (tr_static!("panel-snapshot-memory"), 16),
+        (tr_static!("panel-snapshot-user"), 15),
+        (tr_static!("panel-snapshot-status"), 14),
+        (tr_static!("panel-snapshot-parent-pid"), 12),
+        (tr_static!("panel-snapshot-uptime"), 15),
+        (tr_static!("panel-snapshot-virtual"), 16),
+        (tr_static!("panel-snapshot-read"), 16),
+        (tr_static!("panel-snapshot-written"), 16),
     ]
     .into_iter()
     .enumerate()
@@ -189,7 +200,7 @@ fn snapshot(samples: &[Info], host: u32) -> VirtualPanel {
     VirtualPanel {
         columns,
         rows,
-        description: "F3 details · Enter reveal executable · Delete terminate".into(),
+        description: tr_static!("panel-snapshot-f3-details-enter-reveal-executable").into(),
         single_selection: true,
         refresh_interval_ms: Some(1000),
         actions: vec![],
@@ -198,22 +209,24 @@ fn snapshot(samples: &[Info], host: u32) -> VirtualPanel {
 }
 
 fn details(p: &Info) -> String {
-    format!(
-        "Process    {}\nPID        {}\nParent PID {}\nUser       {}\nStatus     {}\nCPU        {}\nMemory     {}\nUptime     {} seconds\nVirtual    {}\nRead       {}\nWritten    {}\nExecutable {}",
-        label(&p.name),
-        p.id.pid,
-        p.parent.map_or_else(|| "—".into(), |v| v.to_string()),
-        p.user,
-        p.status,
-        cpu(p),
-        size(p.bytes),
-        p.uptime,
-        size(p.virtual_bytes),
-        size(p.read_bytes),
-        size(p.written_bytes),
-        p.exe
+    crate::tr!(
+        "panel-details-process-pid-parent-pid-user-status",
+        name = (label(&p.name)).to_string(),
+        pid = p.id.pid.to_string(),
+        parent = (p.parent.map_or_else(|| "—".into(), |v| v.to_string())).to_string(),
+        user = p.user.to_string(),
+        status = p.status.to_string(),
+        cpu = (cpu(p)).to_string(),
+        memory = (size(p.bytes)).to_string(),
+        seconds = p.uptime,
+        virtualSize = (size(p.virtual_bytes)).to_string(),
+        read = (size(p.read_bytes)).to_string(),
+        written = (size(p.written_bytes)).to_string(),
+        path = (p
+            .exe
             .as_deref()
-            .map_or_else(|| "—".into(), |v| v.display().to_string())
+            .map_or_else(|| "—".into(), |v| v.display().to_string()))
+        .to_string()
     )
 }
 fn size(n: u64) -> String {

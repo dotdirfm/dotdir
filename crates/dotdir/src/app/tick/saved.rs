@@ -30,7 +30,10 @@ impl DotDir {
                         buffer.save();
                     }
                     d.complete_save(target, version, hash, remote_edit, window, cx);
-                    self.status = format!("Saved {}", d.path.display());
+                    self.status = crate::tr!(
+                        "saved-handle-saved-message-saved",
+                        path = d.path.display().to_string()
+                    );
                     if d.path.archive_member().is_some()
                         && let Some(host) = d.path.host_path().map(Path::to_path_buf)
                     {
@@ -115,7 +118,12 @@ impl DotDir {
     ) {
         if let Some(path) = self.saving_file.take() {
             match result {
-                Ok(()) => self.status = format!("Saved {path}"),
+                Ok(()) => {
+                    self.status = crate::tr!(
+                        "saved-handle-hex-saved-message-saved",
+                        path = path.to_string()
+                    )
+                }
                 Err(error) => self.report_error(
                     tr_static!("saved-handle-hex-saved-message-could-not-save-file"),
                     &error,

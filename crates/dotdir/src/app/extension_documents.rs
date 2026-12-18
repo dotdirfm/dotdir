@@ -175,7 +175,9 @@ impl DotDir {
             return;
         };
         let Some(guest) = self.extensions.iter().find(|e| e.manifest.id == extension) else {
-            return Reply { peer, id }.error("Extension is not loaded");
+            return Reply { peer, id }.error(tr_static!(
+                "extension-documents-handle-guest-service-extension-is-not-loaded"
+            ));
         };
         let allowed = peer
             .upgrade()
@@ -204,7 +206,7 @@ impl DotDir {
         }
         if let Request::DebugSession { session } = request {
             if !self.guest_workspace_trusted() {
-                return Reply { peer, id }.error("Debugging requires a trusted workspace");
+                return Reply { peer, id }.error(tr_static!("guest-debug-trust-required"));
             }
             return self.receive_debug(Reply { peer, id }, session, false, cx);
         }
@@ -327,7 +329,10 @@ impl DotDir {
         window.activate_window();
         let answer = window.prompt(
             PromptLevel::Info,
-            &format!("Open an external link in {id}?"),
+            &crate::tr!(
+                "extension-documents-poll-callback-open-an-external-link-in",
+                id = id.to_string()
+            ),
             Some(tr_static!(
                 "extension-documents-poll-callback-continue-only-if-you-expected-this"
             )),
@@ -377,7 +382,10 @@ impl DotDir {
                     {
                         return;
                     }
-                    this.status = "Extension unavailable for this link".into();
+                    this.status = tr_static!(
+                        "extension-documents-poll-callback-extension-unavailable-for-this-link"
+                    )
+                    .into();
                     cx.notify();
                     return;
                 }
@@ -391,7 +399,10 @@ impl DotDir {
                     )
                     .is_err()
                 {
-                    this.status = "Extension unavailable for this link".into();
+                    this.status = tr_static!(
+                        "extension-documents-poll-callback-extension-unavailable-for-this-link"
+                    )
+                    .into();
                     cx.notify();
                 }
             });
@@ -418,7 +429,7 @@ impl DotDir {
         }
         if let Request::DebugSession { session } = request {
             if self.trusted_peer_root(&reply.peer).is_none() {
-                return reply.error("Debugging requires a trusted workspace");
+                return reply.error(tr_static!("document-debug-trust-required"));
             }
             return self.receive_debug(reply, session, true, cx);
         }
@@ -426,7 +437,7 @@ impl DotDir {
             return self.receive_notebook(reply, notebook, true, window, cx);
         }
         if matches!(request, Request::Watch { .. }) {
-            return reply.error("Document watch is not available on this host");
+            return reply.error(tr_static!("document-watch-unavailable"));
         }
         let context = {
             let mut service = ContextKeys::new(self, window, cx);
@@ -464,7 +475,11 @@ impl DotDir {
             }
             self.edit_text(files, window, cx, move |view, result, cx| {
                 if let Err(e) = &result {
-                    view.report_error("Workspace Edit", e, cx)
+                    view.report_error(
+                        tr_static!("extension-documents-extension-document-request-workspace-edit"),
+                        e,
+                        cx,
+                    )
                 }
                 reply.send(json!(result.is_ok()))
             });
@@ -481,19 +496,23 @@ impl DotDir {
                 .editor_peers()
                 .find(|(p, c)| p.ptr_eq(&reply.peer) && c.project() == Some(root.as_path()))
             else {
-                return reply.error("Workspace changed");
+                return reply.error(tr_static!(
+                    "extension-documents-extension-document-request-workspace-changed"
+                ));
             };
             let trusted = owner.trusted_root().is_some();
             let mut seen = std::collections::HashSet::new();
             for folder in &mut folders {
                 let Ok(path) = folder.path.canonicalize() else {
-                    return reply.error("Folder unavailable");
+                    return reply.error(tr_static!(
+                        "extension-documents-extension-document-request-folder-unavailable"
+                    ));
                 };
                 if !path.is_dir()
                     || !seen.insert(path.clone())
                     || trusted && !self.settings.trusts(&path)
                 {
-                    return reply.error("Duplicate or unavailable workspace folder");
+                    return reply.error(tr_static!("workspace-folder-duplicate-or-unavailable"));
                 }
                 folder.path = path;
             }
@@ -595,7 +614,7 @@ impl DotDir {
                     self.extension_document_id(original),
                     self.extension_document_id(modified),
                 ) else {
-                    return reply.error("Open both text documents before comparing");
+                    return reply.error(tr_static!("compare-open-documents-first"));
                 };
                 if let Some(old) = self
                     .extension_documents
@@ -603,7 +622,9 @@ impl DotDir {
                     .take()
                     .and_then(|c| c.waiting)
                 {
-                    old.error("Comparison replaced")
+                    old.error(tr_static!(
+                        "extension-documents-extension-document-request-comparison-replaced"
+                    ))
                 }
                 self.extension_documents.comparison = Some(Comparison {
                     ids: [a, b],
@@ -746,7 +767,9 @@ impl DotDir {
                 } => self
                     .open_extension_document(uri, content, language, encoding, reply, window, cx),
                 Request::Edit { .. } | Request::Save { .. } => reply.send(Value::Null),
-                _ => reply.error("Document is no longer open"),
+                _ => reply.error(tr_static!(
+                    "extension-documents-extension-document-request-document-is-no-longer-open"
+                )),
             }
             return;
         };
@@ -787,7 +810,7 @@ impl DotDir {
                         .languages()
                         .contains(&language)
                 {
-                    return reply.error("Unknown language identifier");
+                    return reply.error(tr_static!("document-unknown-language"));
                 }
                 if self.documents[&id].editor_language() != language {
                     let doc = self.documents.get_mut(&id).unwrap();
@@ -830,10 +853,10 @@ impl DotDir {
                     return self.opened_for_extension(id, reply, cx);
                 }
                 if doc.untitled.is_some() {
-                    return reply.error("Cannot reopen an untitled document");
+                    return reply.error(tr_static!("document-cannot-reopen-untitled"));
                 }
                 if doc.dirty() || doc.saving() {
-                    return reply.error("Save or discard edits before changing encoding");
+                    return reply.error(tr_static!("document-encoding-pending-edits"));
                 }
                 self.open_extension_document(uri, None, None, Some(name), reply, window, cx)
             }
@@ -985,7 +1008,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let Ok(url) = Url::parse(&uri) else {
-            return reply.error("Invalid document URI");
+            return reply.error(tr_static!(
+                "extension-documents-open-extension-document-invalid-document-uri"
+            ));
         };
         if url.scheme() == "untitled" {
             let name = url
@@ -993,12 +1018,14 @@ impl DotDir {
                 .rsplit('/')
                 .next()
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Untitled");
+                .unwrap_or(tr_static!(
+                    "extension-documents-open-extension-document-untitled"
+                ));
             let Ok(path) = ProviderPath::root("untitled")
                 .checked_child(&self.id().to_string())
                 .and_then(|p| p.checked_child(name))
             else {
-                return reply.error("Invalid untitled document name");
+                return reply.error(tr_static!("document-invalid-untitled-name"));
             };
             let encoding = encoding.or_else(|| self.resource_encoding(Path::new("")));
             let text = content.unwrap_or_default();
@@ -1030,7 +1057,7 @@ impl DotDir {
             return self.opened_for_extension(id, reply, cx);
         }
         let Ok(path) = url.to_file_path() else {
-            return reply.error("Expected a local file or untitled URI");
+            return reply.error(tr_static!("document-local-or-untitled-required"));
         };
         let explicit = encoding.is_some();
         let encoding = encoding.or_else(|| self.resource_encoding(&path));
@@ -1071,11 +1098,13 @@ impl DotDir {
                             ..
                         } = file
                         else {
-                            return reply.error("Cannot decode document");
+                            return reply.error(tr_static!(
+                                "extension-documents-open-extension-document-cannot-decode-document"
+                            ));
                         };
                         let doc = this.documents.get_mut(&id).unwrap();
                         if doc.dirty() || doc.saving() {
-                            return reply.error("Document changed while reopening");
+                            return reply.error(tr_static!("document-changed-reopening"));
                         }
                         doc.codec = codec;
                         doc.last_disk_revision = disk_revision;
@@ -1103,7 +1132,9 @@ impl DotDir {
                         forced_text,
                     } = file
                     else {
-                        return reply.error("Expected a text file");
+                        return reply.error(tr_static!(
+                            "extension-documents-open-extension-document-expected-a-text-file"
+                        ));
                     };
                     let id = this.create_text_document(
                         codec,
@@ -1160,7 +1191,13 @@ impl DotDir {
                     Ok(Ok(Some(path))) => path,
                     other => {
                         if let Ok(Err(error)) = other {
-                            this.report_error("Save As", &error, cx)
+                            this.report_error(
+                                tr_static!(
+                                    "extension-documents-choose-document-destination-save-as"
+                                ),
+                                &error,
+                                cx,
+                            )
                         }
                         if let Some(reply) = reply {
                             reply.send(Value::Null)
@@ -1174,7 +1211,7 @@ impl DotDir {
                     .values()
                     .any(|d| d.id != id && !d.readonly && d.path == target);
                 if occupied {
-                    this.status = "That file is already open for editing.".into();
+                    this.status = tr_static!("save-as-destination-already-open").into();
                 }
                 if occupied || this.documents.get(&id).is_none_or(|d| d.saving()) {
                     if let Some(reply) = reply {
@@ -1399,7 +1436,9 @@ impl DotDir {
                         TabContent::GitDiff(page) => page.title(),
                         TabContent::SourceControl(page) => page.title(),
                         TabContent::References(page) => page.title(),
-                        TabContent::Settings(_) => "Settings".into(),
+                        TabContent::Settings(_) => {
+                            tr_static!("extension-documents-publish-editors-settings").into()
+                        }
                         _ => match &tab.content {
                             TabContent::Directory(d) => d.current().path.label(),
                             TabContent::Document(id) => self
@@ -1410,7 +1449,7 @@ impl DotDir {
                             TabContent::Image { path, .. }
                             | TabContent::Hex { path, .. }
                             | TabContent::Media { path, .. } => path.label(),
-                            _ => "Loading".into(),
+                            _ => tr_static!("extension-documents-publish-editors-loading").into(),
                         },
                     };
                     let mut item = json!({"id":tab.id(),"active":active,"preview":tab.preview,"dirty":false,"label":label});
@@ -1709,7 +1748,7 @@ impl DotDir {
             return;
         };
         if !pair.ids.iter().enumerate().all(|(i,id)|matches!(self.panes[i].tabs.get(self.panes[i].active).map(|t|&t.content),Some(TabContent::Document(d)) if d==id)&&self.documents.contains_key(id)){
- if let Some(reply)=pair.waiting.take(){reply.error("Comparison closed")}
+ if let Some(reply)=pair.waiting.take(){reply.error(tr_static!("extension-documents-refresh-comparison-comparison-closed"))}
  self.extension_documents.comparison=None;return
  }
         let [a, b] = pair.ids.map(|id| &self.documents[&id]);
@@ -1751,7 +1790,11 @@ impl DotDir {
         let label = if pair.info["isStale"] == true {
             "Comparing…".into()
         } else {
-            format!("{} · {} changes", pair.title, changes.len())
+            crate::tr!(
+                "extension-documents-comparison-bar-changes",
+                title = pair.title.to_string(),
+                count = changes.len()
+            )
         };
         let mut row = div()
             .id(("comparison", id))

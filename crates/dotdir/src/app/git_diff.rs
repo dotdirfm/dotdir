@@ -52,15 +52,19 @@ impl Page {
     }
     pub fn title(&self) -> String {
         match &self.query {
-            Comparison::Working(p) => format!("{} · Changes", label(p)),
-            Comparison::Staged { path, .. } => format!("{} · Staged", label(path)),
+            Comparison::Working(p) => {
+                crate::tr!("git-diff-title-changes", name = (label(p)).to_string())
+            }
+            Comparison::Staged { path, .. } => {
+                crate::tr!("git-diff-title-staged", name = (label(path)).to_string())
+            }
             Comparison::Revisions { target, .. } => {
                 let short = if target.len() == 40 && target.bytes().all(|b| b.is_ascii_hexdigit()) {
                     &target[..8]
                 } else {
                     target
                 };
-                format!("History · {short}")
+                crate::tr!("git-diff-title-history", short = short.to_string())
             }
         }
     }

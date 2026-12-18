@@ -1,0 +1,11 @@
+lib-actions-save-as = Сохранить как…
+lib-actions-open = Открыть…
+lib-actions-reveal-original = Показать оригинал
+lib-actions-remove-references = Удалить ссылки
+lib-schema-name = Имя
+lib-schema-kind = Тип
+lib-schema-original-path = Исходный путь
+lib-schema-temp-f5-adds-references-delete = temp://  ·  F5 добавляет ссылки. Delete удаляет только ссылки.
+lib-update-missing = Отсутствует
+lib-update-folder = Папка
+lib-update-file = Файл

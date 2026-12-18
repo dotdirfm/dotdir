@@ -47,7 +47,9 @@ impl Operations {
     fn begin(&mut self, pending: Pending) -> Option<Ticket> {
         if self.busy() {
             if let Pending::Install(_, Some(reply)) = pending {
-                reply.error("Another extension operation is in progress");
+                reply.error(tr_static!(
+                    "operations-begin-another-extension-operation-is-in-progress"
+                ));
             }
             return None;
         }

@@ -262,7 +262,10 @@ impl MediaViewer {
                 }
                 match result {
                     Ok(paths) => this.gallery.update(paths, &this.path),
-                    Err(e) => this.status = format!("Cannot read gallery: {e}"),
+                    Err(e) => {
+                        this.status =
+                            crate::tr!("media-load-gallery-cannot-read-gallery", e = e.to_string())
+                    }
                 }
                 cx.emit(MediaEvent::AvailabilityChanged);
                 cx.notify();
@@ -380,7 +383,10 @@ impl MediaViewer {
                                     false
                                 }
                                 Some(Err(e)) => {
-                                    this.set_error(format!("Cannot play this video: {e}"));
+                                    this.set_error(crate::tr!(
+                                        "media-set-native-cannot-play-this-video",
+                                        e = e.to_string()
+                                    ));
                                     cx.emit(MediaEvent::Changed);
                                     cx.notify();
                                     false

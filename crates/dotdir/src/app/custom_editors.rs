@@ -143,7 +143,13 @@ impl DotDir {
         for (pane, id, unsaved) in closed {
             self.close_tab(pane, id, window, cx);
             if let Some(path) = unsaved {
-                self.error(format!("The extension stopped with unsaved changes in {path}. Reopen the file to recover any provider backup."),cx);
+                self.error(
+                    crate::tr!(
+                        "custom-editors-sync-custom-the-extension-stopped-with-unsaved-changes",
+                        path = path.to_string()
+                    ),
+                    cx,
+                );
             }
         }
     }

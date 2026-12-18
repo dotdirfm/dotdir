@@ -175,12 +175,15 @@ impl DotDir {
                         .needs_node
                         .retain(|id, v| cache.available.get(id).is_some_and(|e| e.version == *v));
                     s.cache.checked = u::now();
-                    s.status = format!("{} updates available", s.cache.available.len());
+                    s.status = crate::tr!(
+                        "update-ui-poll-updates-updates-available",
+                        count = s.cache.available.len()
+                    );
                     if !errors.is_empty() {
-                        s.status.push_str(&format!(
-                            " · {} checks failed. {}",
-                            errors.len(),
-                            errors[0]
+                        s.status.push_str(&crate::tr!(
+                            "update-ui-poll-updates-checks-failed",
+                            count = errors.len(),
+                            error = (errors[0]).to_string()
                         ));
                     }
                     if let Err(e) = self.workspace.save_updates(&s.cache) {
@@ -198,11 +201,18 @@ impl DotDir {
                     let id = s.busy.take().unwrap_or_default();
                     match result {
                         Err(e) => {
-                            s.status = format!("Kept {id}. {e:#}");
+                            s.status = crate::tr!(
+                                "update-ui-poll-updates-kept",
+                                id = id.to_string(),
+                                e = format!("{e:#}")
+                            );
                             self.report_extension_error(s.status.clone());
                         }
                         Ok(p) if !p.job.manual && !prefs.auto(&id, false) => {
-                            s.status = format!("Kept {id}. Automatic updates are off.")
+                            s.status = crate::tr!(
+                                "update-ui-poll-updates-kept-automatic-updates-are-off",
+                                id = id.to_string()
+                            )
                         }
                         Ok(p) if p.ranges.is_some() => {
                             s.cache
@@ -212,11 +222,16 @@ impl DotDir {
                                 self.report_extension_error(e.to_string());
                             }
                             if !p.job.manual && prefs.policy(&id).runtime == Decision::Keep {
-                                s.status =
-                                    format!("Kept {id}. A different Node.js version is required.")
+                                s.status = crate::tr!(
+                                    "update-ui-poll-updates-kept-a-different-node-js-version",
+                                    id = id.to_string()
+                                )
                             } else {
                                 s.prompts.push_back(*p);
-                                s.status = format!("{id} requires Node.js approval");
+                                s.status = crate::tr!(
+                                    "update-ui-poll-updates-requires-node-js-approval",
+                                    id = id.to_string()
+                                );
                             }
                         }
                         Ok(p) => s.ready = Some(*p),
@@ -232,7 +247,11 @@ impl DotDir {
         }
         if let Some(job) = s.begin_next() {
             let id = job.entry.id();
-            s.status = format!("Preparing {id} {}…", job.entry.version);
+            s.status = crate::tr!(
+                "update-ui-poll-updates-preparing",
+                id = id.to_string(),
+                version = job.entry.version.to_string()
+            );
             let tx = s.tx.clone();
             let settings = self.settings.vscode.clone();
             let previous = s
@@ -331,7 +350,11 @@ impl DotDir {
                     s.cache.available.remove(&id);
                     s.cache.needs_node.remove(&id);
                     s.cache.deferred.remove(&id);
-                    s.status = format!("Installed {id} {version}");
+                    s.status = crate::tr!(
+                        "update-ui-poll-updates-installed",
+                        id = id.to_string(),
+                        version = version.to_string()
+                    );
                     if let Err(e) = self.workspace.save_updates(&s.cache) {
                         s.status = e.to_string()
                     }
@@ -345,7 +368,11 @@ impl DotDir {
             Err(e) => {
                 let mut s = shared.borrow_mut();
                 s.revision += 1;
-                s.status = format!("Could not update {id}. {e:#}");
+                s.status = crate::tr!(
+                    "update-ui-poll-updates-could-not-update",
+                    id = id.to_string(),
+                    e = format!("{e:#}")
+                );
             }
         }
         cx.notify();
@@ -367,7 +394,11 @@ impl DotDir {
         };
         let id = p.job.entry.id();
         let remember = std::mem::take(&mut s.remember);
-        s.status = format!("Kept {id} {}", p.from);
+        s.status = crate::tr!(
+            "update-ui-answer-runtime-update-kept",
+            id = id.to_string(),
+            version = p.from.to_string()
+        );
         if choice == Some(Decision::Allow) {
             p.job.allow = true;
             p.job.apply_now = false;
@@ -418,11 +449,17 @@ impl DotDir {
         let requirement = if range.is_empty() {
             String::new()
         } else {
-            format!(" matching {range}")
+            crate::tr!(
+                "update-ui-update-prompt-matching",
+                range = range.to_string()
+            )
         };
-        let message = format!(
-            "Updating {} from {} to {} requires Node.js 22.15 or newer{requirement}. Download a compatible runtime into DotDir?",
-            key.0, p.from, key.1
+        let message = crate::tr!(
+            "update-ui-update-prompt-updating-from-to-requires-node-js-22-15",
+            name = key.0.to_string(),
+            old = p.from.to_string(),
+            new = key.1.to_string(),
+            requirement = requirement.to_string()
         );
         let buttons = div()
             .flex()
@@ -509,9 +546,9 @@ impl DotDir {
                 |a, v, _, cx| a.change_updates(|p| p.automatic = v, cx),
                 cx,
             ))
-            .child(format!(
-                "Check interval in hours ({})",
-                p.interval_hours.max(1)
+            .child(crate::tr!(
+                "update-ui-update-settings-controls-check-interval-in-hours",
+                hours = (p.interval_hours.max(1)).to_string()
             ))
             .child(
                 div()

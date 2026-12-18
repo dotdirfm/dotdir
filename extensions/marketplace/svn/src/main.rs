@@ -1,3 +1,7 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_vcs_api::{
     Capability, Change, File, PROTOCOL_ARG, Request, Response, Revision, Snapshot, native_command,
@@ -222,7 +226,7 @@ fn revisions(xml: &str) -> Result<Vec<Revision>> {
             let summary = child_text(entry, "msg")
                 .and_then(|m| m.lines().next())
                 .filter(|m| !m.is_empty())
-                .unwrap_or("(No commit message)")
+                .unwrap_or(tr_static!("main-revisions-no-commit-message"))
                 .to_owned();
             Ok(Revision {
                 number,

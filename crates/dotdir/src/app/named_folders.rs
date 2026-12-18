@@ -70,7 +70,11 @@ impl DotDir {
             cx,
         )?;
         self.line_state.invalidate();
-        self.status = format!("Saved @{name}  {value}");
+        self.status = crate::tr!(
+            "named-folders-save-alias-saved",
+            name = name.to_string(),
+            value = value.to_string()
+        );
         Ok(())
     }
     pub(crate) fn bookmark_location(&self, value: &str) -> anyhow::Result<Location> {

@@ -121,8 +121,10 @@ impl DotDir {
                 if let Some(path) = changed {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.close_modal(window, cx);
-                        this.status =
-                            format!("Source changed or no longer exists: {}", path.display());
+                        this.status = crate::tr!(
+                            "missing-paths-watch-prompt-source-changed-or-no-longer-exists",
+                            path = path.display().to_string()
+                        );
                         // A whole parent can disappear without a child event.
                         this.refresh_directories(|loc| {
                             loc.local().is_some_and(|p| path.starts_with(p))

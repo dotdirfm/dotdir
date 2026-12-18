@@ -1,0 +1,104 @@
+{
+  "editor.rustProvider.title": {
+    "message": "Rust Provider",
+    "comment": [
+      "Display text for rust configuration · editor.rustProvider.title. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.rustProvider.enumDescriptions.0": {
+    "message": "Use the installed rust-analyzer through this native extension.",
+    "comment": [
+      "Display text for rust configuration · editor.rustProvider.enumDescriptions.0. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.rustProvider.enumDescriptions.1": {
+    "message": "Use an enabled rust-analyzer VS Code extension instead.",
+    "comment": [
+      "Display text for rust configuration · editor.rustProvider.enumDescriptions.1. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.rustProvider.enumDescriptions.2": {
+    "message": "Turn off Rust language services.",
+    "comment": [
+      "Display text for rust configuration · editor.rustProvider.enumDescriptions.2. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.rustProvider.description": {
+    "message": "Choose the language server for Rust. Changes apply to open editors. Workspace overrides require trust.",
+    "comment": [
+      "Display text for rust configuration · editor.rustProvider.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.server.path.title": {
+    "message": "Server Path",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.server.path.title. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.server.path.description": {
+    "message": "Path to the rust-analyzer executable or its directory. Leave unset to find rust-analyzer through rustup, Cargo or PATH.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.server.path.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.check.command.description": {
+    "message": "Command used for diagnostics.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.check.command.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.check.extraArgs.description": {
+    "message": "Extra arguments passed to the check command.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.check.extraArgs.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.cargo.features.description": {
+    "message": "Cargo features to enable, or all.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.cargo.features.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.cargo.allTargets.description": {
+    "message": "Check all targets.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.cargo.allTargets.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.cargo.noDefaultFeatures.description": {
+    "message": "Disable default Cargo features.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.cargo.noDefaultFeatures.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.cargo.extraEnv.description": {
+    "message": "Extra environment variables for Cargo.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.cargo.extraEnv.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.procMacro.enable.description": {
+    "message": "Enable procedural macro expansion.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.procMacro.enable.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.diagnostics.enable.description": {
+    "message": "Enable rust-analyzer diagnostics.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.diagnostics.enable.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.inlayHints.enable.description": {
+    "message": "Show rust-analyzer inlay hints.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.inlayHints.enable.description. Preserve identifiers and code examples."
+    ]
+  },
+  "rust-analyzer.rustfmt.rangeFormatting.enable.description": {
+    "message": "Format only the selection. Requires nightly rustfmt.",
+    "comment": [
+      "Display text for rust configuration · rust-analyzer.rustfmt.rangeFormatting.enable.description. Preserve identifiers and code examples."
+    ]
+  }
+}

@@ -421,7 +421,7 @@ fn history_tracks_parent_renames_binary_and_change_navigation() {
         current
             .lines
             .iter()
-            .any(|l| matches!(l,Line::Note(n) if n.contains("Binary")))
+            .any(|l| matches!(l,Line::Note(n) if n.contains(match dotdir_i18n::locale() { "ru" => "Двоичный", "zh-CN" => "二进制", _=>"Binary" })))
     );
     assert_eq!(current.stops.len(), 4);
     assert!(

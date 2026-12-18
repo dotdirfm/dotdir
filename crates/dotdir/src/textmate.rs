@@ -72,7 +72,10 @@ impl Grammars {
                 .expect("unique language keys");
         }
         let mut registry = builder.build().unwrap_or_else(|err| {
-            report(format!("Cannot load fallback grammars: {err}"));
+            report(crate::tr!(
+                "textmate-from-packages-cannot-load-fallback-grammars",
+                err = err.to_string()
+            ));
             RegistryBuilder::without_bundled_assets()
                 .build()
                 .expect("empty registry")

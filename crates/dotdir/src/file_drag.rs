@@ -124,9 +124,9 @@ impl Render for Preview {
         let mut preview = div();
         if let Some(label) = &self.label {
             let op = if window.modifiers().shift {
-                "Move"
+                tr_static!("file-drag-render-move")
             } else {
-                "Copy"
+                tr_static!("file-drag-render-copy")
             };
             preview = preview
                 .relative()
@@ -190,7 +190,7 @@ impl DotDir {
         let label = if sources.len() == 1 {
             crate::display_name::display_name(&entry.name).into_owned()
         } else {
-            format!("{} items", sources.len())
+            crate::tr!("file-drag-start-file-drag-items", count = sources.len())
         };
         Some((
             Transfer {
@@ -241,7 +241,7 @@ impl DotDir {
                 let label = if entries.len() == 1 {
                     crate::display_name::display_name(&entries[0].0.label()).into_owned()
                 } else {
-                    format!("{} items", entries.len())
+                    crate::tr!("file-drag-collection-drag-items", count = entries.len())
                 };
                 if entries.iter().all(|(p, _)| p.local().is_some()) {
                     let _ = drag.native_paths.set(FileDragPaths::new(
@@ -393,7 +393,11 @@ impl DotDir {
             if let Err(e) =
                 self.drop_files(&transfer.sources, &transfer.directory, dest, moving, w, cx)
             {
-                self.report_error("Could Not Transfer Files", &e, cx);
+                self.report_error(
+                    tr_static!("file-drag-finish-file-drop-could-not-transfer-files"),
+                    &e,
+                    cx,
+                );
             }
         }
     }

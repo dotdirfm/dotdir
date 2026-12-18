@@ -57,10 +57,15 @@ impl Drop for History {
 }
 impl History {
     pub fn title(&self) -> String {
-        format!(
-            "{} History · {}",
-            if self.workspace { "Workspace" } else { "File" },
-            self.path.display()
+        crate::tr!(
+            "timeline-title-history",
+            scope = (if self.workspace {
+                tr_static!("timeline-title-workspace")
+            } else {
+                tr_static!("timeline-title-file")
+            })
+            .to_string(),
+            name = self.path.display().to_string()
         )
     }
     pub fn update(&mut self, peer: Peer, page: Page) {
@@ -86,7 +91,10 @@ impl History {
         for host in &self.hosts {
             for page in host.pages.values() {
                 if page.busy {
-                    body = body.child(format!("Loading {}…", page.label));
+                    body = body.child(crate::tr!(
+                        "timeline-render-loading",
+                        name = page.label.to_string()
+                    ));
                 }
                 if let Some(error) = &page.error {
                     body = body.child(div().text_color(p.error).child(error.clone()));
@@ -181,7 +189,7 @@ impl History {
         for (i, (peer, handle, label)) in more.into_iter().enumerate() {
             body = body.child(app.button(
                 ("timeline-more", i),
-                format!("Load more · {label}"),
+                crate::tr!("timeline-render-load-more", label = label.to_string()),
                 move |_, _, _| {
                     send(
                         &peer,

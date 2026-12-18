@@ -1,0 +1,92 @@
+{
+  "editor.yamlProvider.description": {
+    "message": "Choose the language server for YAML. Changes apply to open editors. Workspace overrides require trust.",
+    "comment": [
+      "Display text for yaml configuration · editor.yamlProvider.description. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.yamlProvider.enumDescriptions.0": {
+    "message": "Use the bundled native YAML language server.",
+    "comment": [
+      "Display text for yaml configuration · editor.yamlProvider.enumDescriptions.0. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.yamlProvider.enumDescriptions.1": {
+    "message": "Use an enabled YAML VS Code extension instead.",
+    "comment": [
+      "Display text for yaml configuration · editor.yamlProvider.enumDescriptions.1. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.yamlProvider.enumDescriptions.2": {
+    "message": "Turn off YAML language services.",
+    "comment": [
+      "Display text for yaml configuration · editor.yamlProvider.enumDescriptions.2. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.yamlProvider.title": {
+    "message": "YAML Provider",
+    "comment": [
+      "Display text for yaml configuration · editor.yamlProvider.title. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.schemas.description": {
+    "message": "Map schema URLs to file globs, for example {\"https://example.com/schema.json\": \"*.yaml\"}.",
+    "comment": [
+      "Display text for yaml configuration · yaml.schemas.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.schemaStore.description": {
+    "message": "Use Schema Store to associate schemas with known YAML files.",
+    "comment": [
+      "Display text for yaml configuration · yaml.schemaStore.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.customTags.description": {
+    "message": "Additional YAML tags to accept, for example !include.",
+    "comment": [
+      "Display text for yaml configuration · yaml.customTags.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.keyOrdering.description": {
+    "message": "Report keys that are not in alphabetical order.",
+    "comment": [
+      "Display text for yaml configuration · yaml.keyOrdering.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.kubernetesVersion.description": {
+    "message": "Kubernetes version used to select Schema Store schemas.",
+    "comment": [
+      "Display text for yaml configuration · yaml.kubernetesVersion.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.formatPrintWidth.description": {
+    "message": "Preferred line width when formatting YAML.",
+    "comment": [
+      "Display text for yaml configuration · yaml.formatPrintWidth.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.formatSingleQuote.description": {
+    "message": "Prefer single quotes when formatting YAML.",
+    "comment": [
+      "Display text for yaml configuration · yaml.formatSingleQuote.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.formatPreserveQuotes.description": {
+    "message": "Keep the original quote style when formatting YAML.",
+    "comment": [
+      "Display text for yaml configuration · yaml.formatPreserveQuotes.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.formatValidation.description": {
+    "message": "Validate the format keyword in schemas.",
+    "comment": [
+      "Display text for yaml configuration · yaml.formatValidation.description. Preserve identifiers and code examples."
+    ]
+  },
+  "yaml.httpProxy.description": {
+    "message": "Proxy URL used to fetch schemas.",
+    "comment": [
+      "Display text for yaml configuration · yaml.httpProxy.description. Preserve identifiers and code examples."
+    ]
+  }
+}

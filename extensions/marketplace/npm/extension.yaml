@@ -6,6 +6,10 @@ version: 1.0.0
 description: Complete package.json and pnpm catalog versions, compare installed and locked dependencies, and review security fixes for npm and pnpm.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities: [language]
 dependencies:
@@ -32,19 +36,19 @@ contributes:
         type: string
         enum: [all, updates, off]
         default: all
-        description: Show inline dependency versions, only changes and warnings, or no hints.
+        description: '%npmDependencies.inlayHints.description%'
       npmDependencies.registry:
         type: boolean
         default: true
         restricted: true
-        description: Request version metadata from the configured npm registries in trusted projects. Turn off to use local data only.
+        description: '%npmDependencies.registry.description%'
       npmDependencies.audit:
         type: boolean
         default: true
         restricted: true
-        description: Check installed and locked direct dependencies with their registry's bulk advisory endpoint.
+        description: '%npmDependencies.audit.description%'
       npmDependencies.osvFallback:
         type: boolean
         default: false
         restricted: true
-        description: If npm audit is unavailable, query OSV for unscoped packages verified on the public npm registry without credentials.
+        description: '%npmDependencies.osvFallback.description%'

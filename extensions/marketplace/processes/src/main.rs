@@ -1,4 +1,9 @@
 //! Native process sampling. Keep one System across samples for CPU deltas.
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 use anyhow::{Context, Result, ensure};
 
 use std::path::PathBuf;

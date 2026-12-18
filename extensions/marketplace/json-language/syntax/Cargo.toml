@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+dotdir-i18n = { path = "../../../../crates/dotdir-i18n" }
 jsonc-parser = "0.34"
 serde_json.workspace = true
 serde.workspace = true

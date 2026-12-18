@@ -18,14 +18,18 @@ impl Outcome {
             return None;
         }
         let reason = match (cancelled, failed, self.failed_edits) {
-            (true, _, true) => "cancelled, import updates incomplete",
-            (_, true, true) => "move and import updates incomplete",
+            (true, _, true) => tr_static!("moves-status-cancelled-import-updates-incomplete"),
+            (_, true, true) => tr_static!("moves-status-move-and-import-updates-incomplete"),
             (_, _, true) => "import updates incomplete",
             (true, _, _) => "cancelled",
-            (_, true, _) => "move incomplete",
+            (_, true, _) => tr_static!("moves-status-move-incomplete"),
             _ => return None,
         };
-        Some(format!("Moved {} • {reason}", self.moved))
+        Some(crate::tr!(
+            "moves-status-moved",
+            path = self.moved.to_string(),
+            reason = reason.to_string()
+        ))
     }
 }
 
@@ -79,7 +83,12 @@ impl Batch {
         for (path, meta) in paths.iter().zip(originals) {
             dotdir_core::replacement::Expected::Existing(&meta)
                 .check(path)
-                .with_context(|| format!("Move source changed: {}", path.display()))?;
+                .with_context(|| {
+                    crate::tr!(
+                        "moves-prepare-move-source-changed",
+                        path = path.display().to_string()
+                    )
+                })?;
         }
         Ok(listening.then(|| Self {
             planned,

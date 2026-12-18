@@ -719,6 +719,13 @@ pub(crate) fn projected_binary(root: &Path, id: &str, version: &str) -> Result<P
     let directory = root.parent().context("Missing extensions directory")?;
     cache_binary(directory, verified)
 }
+/// Native entry points that use a dedicated protocol instead of provider_api::Worker.
+pub(crate) fn worker_command(binary: &Path) -> std::process::Command {
+    let mut command = crate::extension_adapter::background_command(binary);
+    command.env("DOTDIR_LOCALE", dotdir_i18n::locale());
+    command
+}
+
 pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result<PathBuf> {
     Ok(provider_launch(root, id, role)?.0)
 }
@@ -761,6 +768,38 @@ pub(crate) struct Services {
     entries: Vec<(Service, Providers, serde_json::Value)>,
     remotes: std::collections::BTreeMap<String, (RemoteProtocol, Service)>,
 }
+#[test]
+fn manifest_translations_only_change_display_fields() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/marketplace/remote");
+    let msg = crate::vscode_nls::Locale::detect(Some("ru")).manifest(&root);
+    let mut group = serde_json::json!({"fields":[{"id":"%ftp.fields.2.label%", "label":"%ftp.fields.2.label%", "value":"%ftp.fields.2.label%"}]});
+    localize_fields(&mut group, &msg);
+    let field = &group["fields"][0];
+    assert_eq!(field["label"], "Имя пользователя");
+    assert_eq!(field["id"], "%ftp.fields.2.label%");
+    assert_eq!(field["value"], "%ftp.fields.2.label%");
+}
+
+fn localize_fields(value: &mut serde_json::Value, messages: &crate::vscode_nls::ManifestMessages) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, value) in fields {
+                if matches!(key.as_str(), "label" | "title") && value.is_string() {
+                    messages.localize(value);
+                } else {
+                    localize_fields(value, messages);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                localize_fields(item, messages);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Services {
     pub fn from_packages(
         directory: &Path,
@@ -792,8 +831,20 @@ impl Services {
                 id: id.clone(),
                 root: root.clone(),
             };
+            // Localize only presentation fields after validating the signed package.
+            // Never substitute a translated protocol, choice value, path, or command.
+            let mut display = manifest.clone();
+            if let Some(groups) = display.get_mut("contributes") {
+                let messages =
+                    crate::vscode_nls::Locale::detect(Some(dotdir_i18n::locale())).manifest(root);
+                for key in ["virtualPanel", "remoteProtocols", "archiveFormat"] {
+                    if let Some(group) = groups.get_mut(key) {
+                        localize_fields(group, &messages);
+                    }
+                }
+            }
             if roles.contains(Capability::Filesystem)
-                && let Ok(map) = protocols(manifest)
+                && let Ok(map) = protocols(&display)
             {
                 for (scheme, protocol) in map {
                     use std::collections::btree_map::Entry;
@@ -809,7 +860,7 @@ impl Services {
                     }
                 }
             }
-            result.entries.push((service, roles, manifest.clone()));
+            result.entries.push((service, roles, display));
         }
         result
     }
@@ -1336,6 +1387,12 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
         }
         let root = tmp.path().join(name).join("extension");
         fs::create_dir_all(&root)?;
+        if name == "monitor" {
+            fs::write(
+                root.join("package.nls.json"),
+                include_bytes!("../../../extensions/marketplace/processes/package.nls.json"),
+            )?;
+        }
         sign_fixture(&root, &m, &pair)?;
     }
     let enabled = ["example.monitor".into(), "example.storage".into()];

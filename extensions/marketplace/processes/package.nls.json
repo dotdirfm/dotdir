@@ -1,0 +1,8 @@
+{
+  "title": {
+    "message": "Processes",
+    "comment": [
+      "Display text for processes virtualPanel · title. Preserve identifiers and code examples."
+    ]
+  }
+}

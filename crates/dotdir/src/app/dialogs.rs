@@ -22,7 +22,11 @@ impl DotDir {
         let description = if sources.len() == 1 {
             format!("{verb} {}", sources[0].label())
         } else {
-            format!("{verb} {} items", sources.len())
+            crate::tr!(
+                "dialogs-prompt-file-transfer-items",
+                verb = verb.to_string(),
+                count = sources.len()
+            )
         };
         let (mode, key, value) = transfer_defaults(single, moving, &sources, destination.as_ref());
         self.path_input = Some(PathInput::new(

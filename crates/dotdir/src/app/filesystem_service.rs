@@ -48,17 +48,18 @@ impl Files {
     }
 
     fn resolve_path(&self, uri: &str, follow_leaf: bool) -> Result<Option<PathBuf>, String> {
-        let url = url::Url::parse(uri).map_err(|_| "Invalid file URI".to_owned())?;
+        let url = url::Url::parse(uri).map_err(|_| {
+            tr_static!("filesystem-service-resolve-path-invalid-file-uri").to_owned()
+        })?;
         if url.scheme() != "file" {
             return Ok(None);
         }
-        let root = self
-            .root
-            .as_deref()
-            .ok_or_else(|| "No workspace folder is active".to_owned())?;
-        let path = url
-            .to_file_path()
-            .map_err(|_| "Invalid local file URI".to_owned())?;
+        let root = self.root.as_deref().ok_or_else(|| {
+            tr_static!("filesystem-service-resolve-path-no-workspace-folder-is-active").to_owned()
+        })?;
+        let path = url.to_file_path().map_err(|_| {
+            tr_static!("filesystem-service-resolve-path-invalid-local-file-uri").to_owned()
+        })?;
         local::resolve(root, &path, follow_leaf)
             .map(Some)
             .map_err(io_error)
@@ -77,9 +78,15 @@ impl Files {
         let data = self.provider_call(uri, "readFile", json!({}))?;
         let data = STANDARD
             .decode(data.as_str().ok_or("Invalid provider file contents")?)
-            .map_err(|_| "Invalid provider file contents".to_owned())?;
+            .map_err(|_| {
+                tr_static!("filesystem-service-provider-read-invalid-provider-file-contents")
+                    .to_owned()
+            })?;
         if data.len() > limit {
-            return Err(format!("File exceeds the {limit}-byte read limit"));
+            return Err(crate::tr!(
+                "filesystem-service-provider-read-file-exceeds-the-byte-read-limit",
+                limit = limit
+            ));
         }
         Ok(data)
     }
@@ -87,8 +94,9 @@ impl Files {
 
 impl filesystem::Service for Files {
     fn read_text(&mut self, uri: &str, limit: usize) -> Result<String, String> {
-        String::from_utf8(self.read_file(uri, limit)?)
-            .map_err(|_| "File is not valid UTF-8".to_owned())
+        String::from_utf8(self.read_file(uri, limit)?).map_err(|_| {
+            tr_static!("filesystem-service-read-text-file-is-not-valid-utf-8").to_owned()
+        })
     }
 
     fn read_file(&mut self, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -105,7 +113,10 @@ impl filesystem::Service for Files {
     fn write_file(&mut self, uri: &str, data: &[u8]) -> Result<(), String> {
         let _awake = self.begin_write()?;
         if data.len() > MAX_TEXT_LIMIT as usize {
-            return Err(format!("File write exceeds {MAX_TEXT_LIMIT} bytes"));
+            return Err(crate::tr!(
+                "filesystem-service-write-file-file-write-exceeds-bytes",
+                MAX_TEXT_LIMIT = MAX_TEXT_LIMIT
+            ));
         }
         match self.local_path(uri)? {
             Some(path) => local::write(&path, data).map_err(io_error),
@@ -208,7 +219,10 @@ impl filesystem::Service for Files {
                 )?;
                 Ok(())
             }
-            _ => Err("Cannot transfer between local and provider files".into()),
+            _ => Err(tr_static!(
+                "filesystem-service-rename-cannot-transfer-between-local-and-provider"
+            )
+            .into()),
         }
     }
 
@@ -226,7 +240,10 @@ impl filesystem::Service for Files {
                 )?;
                 Ok(())
             }
-            _ => Err("Cannot transfer between local and provider files".into()),
+            _ => Err(tr_static!(
+                "filesystem-service-copy-cannot-transfer-between-local-and-provider"
+            )
+            .into()),
         }
     }
 }
@@ -236,7 +253,7 @@ impl Files {
         if self.trusted {
             Ok(crate::power::file_operation())
         } else {
-            Err("Workspace is not trusted".into())
+            Err(tr_static!("filesystem-service-begin-write-workspace-is-not-trusted").into())
         }
     }
 
@@ -250,7 +267,7 @@ impl Files {
         if source.is_some() == target.is_some() {
             Ok((source, target))
         } else {
-            Err("Cannot transfer between local and provider files".into())
+            Err(tr_static!("filesystem-cross-provider-transfer").into())
         }
     }
 }
@@ -263,7 +280,10 @@ fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         .read_to_end(&mut data)
         .map_err(io_error)?;
     if data.len() > limit {
-        return Err(format!("File exceeds the {limit}-byte read limit"));
+        return Err(crate::tr!(
+            "filesystem-service-read-local-file-exceeds-the-byte-read-limit",
+            limit = limit
+        ));
     }
     Ok(data)
 }
@@ -293,7 +313,10 @@ impl DotDir {
         let lease = peer.clone();
         let task = cx.background_executor().spawn(async move {
             if lease.strong_count() == 0 || crate::policy::current().restricts_packages() {
-                return Some(Err("Extension access revoked".into()));
+                return Some(Err(tr_static!(
+                    "filesystem-service-guest-filesystem-request-extension-access-revoked"
+                )
+                .into()));
             }
             let mut files = Files::new(filesystems, root, trusted);
             filesystem::dispatch(&mut files, &request)
@@ -303,7 +326,7 @@ impl DotDir {
             match task.await {
                 Some(Ok(value)) => reply.send(value),
                 Some(Err(error)) => reply.error(error),
-                None => reply.error("Unsupported filesystem request"),
+                None => reply.error(tr_static!("filesystem-unsupported-request")),
             }
         })
         .detach();
@@ -382,7 +405,9 @@ mod tests {
             untrusted
                 .write_text(&uri(&root.join("a.txt")), "x")
                 .unwrap_err()
-                .contains("not trusted")
+                .contains(tr_static!(
+                    "filesystem-service-begin-write-workspace-is-not-trusted"
+                ))
         );
     }
 
@@ -397,7 +422,10 @@ mod tests {
             files
                 .read_text(&uri(&path), 4)
                 .unwrap_err()
-                .contains("read limit")
+                .contains(&crate::tr!(
+                    "filesystem-service-read-local-file-exceeds-the-byte-read-limit",
+                    limit = 4
+                ))
         );
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert!(
@@ -535,7 +563,9 @@ mod tests {
             files
                 .rename(&uri(&source), "fixture://bucket/a.txt", true)
                 .unwrap_err()
-                .contains("between local and provider")
+                .contains(tr_static!(
+                    "filesystem-service-rename-cannot-transfer-between-local-and-provider"
+                ))
         );
     }
 }

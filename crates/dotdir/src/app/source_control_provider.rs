@@ -60,7 +60,7 @@ pub(in crate::app) fn invoke(
     )?;
     let bytes = serde_json::to_vec(request)?;
     let output = dotdir_vcs_api::run(
-        crate::extension_adapter::background_command(&exe)
+        crate::native_package::worker_command(&exe)
             .arg(PROTOCOL_ARG)
             .arg(root),
         Some(&bytes),
@@ -162,7 +162,7 @@ impl DotDir {
                     }
                     Some(Err(error)) => {
                         state.snapshot = None;
-                        state.notice = format!("Could not refresh changes. {error}");
+                        state.notice = crate::tr!("vcs-provider-refresh-failed", error = error.to_string());
                     }
                     _ => {}
                 }
@@ -172,7 +172,7 @@ impl DotDir {
                     Ok(Response::Text { text }) => match request {
                         Request::Diff { path } => state.details = Some((path, text)),
                         Request::Revision { revision } => {
-                            state.details = Some((format!("Revision r{revision}"), text))
+                            state.details = Some((crate::tr!("source-control-provider-run-external-source-control-revision-r", revision = revision.to_string()), text))
                         }
                         request => {
                             state.history = None;
@@ -224,7 +224,10 @@ impl DotDir {
     ) -> AnyElement {
         let p = self.palette;
         let id = page.id;
-        let title = format!("Source Control · {}", state.provider.label);
+        let title = crate::tr!(
+            "source-control-provider-render-external-source-control-source-control",
+            name = state.provider.label.to_string()
+        );
         let reference = state
             .snapshot
             .as_ref()
@@ -363,8 +366,9 @@ impl DotDir {
                 div()
                     .p_2()
                     .bg(p.secondary)
-                    .child(format!(
-                        "Revert changes to {path}? Local edits to this path can be lost."
+                    .child(crate::tr!(
+                        "vcs-provider-revert-confirm",
+                        path = path.to_string()
                     ))
                     .child(
                         div()
@@ -466,7 +470,7 @@ impl DotDir {
                         div()
                             .text_size(px(11.))
                             .text_color(p.muted)
-                            .child(format!("Commit all versioned changes · {shortcut}")),
+                            .child(crate::tr!("vcs-provider-commit-all", shortcut = shortcut.to_string())),
                     ),
             );
         }

@@ -1,0 +1,8 @@
+{
+  "creation.fields.0.label": "压缩",
+  "creation.fields.0.kind.choice.0.label": "仅存储",
+  "creation.fields.0.kind.choice.1.label": "LZMA2 快速",
+  "creation.fields.0.kind.choice.2.label": "LZMA2 标准",
+  "creation.fields.0.kind.choice.3.label": "LZMA2 最大",
+  "creation.fields.1.label": "密码（AES-256，可选）"
+}

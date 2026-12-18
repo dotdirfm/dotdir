@@ -334,7 +334,10 @@ mod platform {
                         Some(Err(error
                             .map(|e| e.localizedDescription().to_string())
                             .unwrap_or_else(|| {
-                                "This media format or codec is not supported by macOS".into()
+                                tr_static!(
+                                    "media-native-playback-status-this-media-format-or-codec-is"
+                                )
+                                .into()
                             })))
                     }
                     _ => None,

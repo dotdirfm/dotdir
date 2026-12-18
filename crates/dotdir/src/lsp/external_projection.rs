@@ -35,7 +35,7 @@ impl External {
             crate::native_package::hash(&self.binary)? == self.digest,
             "Projection executable changed"
         );
-        let mut child = crate::extension_adapter::background_command(&self.binary)
+        let mut child = crate::native_package::worker_command(&self.binary)
             .arg("--dotdir-project-v1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -112,8 +112,12 @@ impl Provider for External {
         path: &Path,
         text: &str,
     ) -> std::result::Result<(Vec<Output>, Metadata), String> {
-        self.run(path, text)
-            .map_err(|e| format!("Native projection failed: {e:#}"))
+        self.run(path, text).map_err(|e| {
+            crate::tr!(
+                "external-projection-project-with-metadata-native-projection-failed",
+                e = format!("{e:#}")
+            )
+        })
     }
 }
 

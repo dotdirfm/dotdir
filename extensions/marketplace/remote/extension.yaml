@@ -6,6 +6,10 @@ version: 1.1.5
 description: Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - filesystem
@@ -15,71 +19,71 @@ contributes:
       label: FTP / FTPS
       fields:
       - id: endpoint
-        label: Server URL (ftps:// or ftp://)
+        label: '%ftp.fields.0.label%'
         required: true
         schemes:
         - ftps
         - ftp
       - id: root
-        label: Root folder (optional)
+        label: '%ftp.fields.1.label%'
       - id: user
-        label: Username
+        label: '%ftp.fields.2.label%'
       - id: password
-        label: Password
+        label: '%ftp.fields.3.label%'
         secret: true
     webdav:
       label: WebDAV
       fields:
       - id: endpoint
-        label: Server URL (https:// or http://)
+        label: '%webdav.fields.0.label%'
         required: true
         schemes:
         - https
         - http
       - id: root
-        label: Root folder (optional)
+        label: '%webdav.fields.1.label%'
       - id: user
-        label: Username
+        label: '%webdav.fields.2.label%'
       - id: password
-        label: Password
+        label: '%webdav.fields.3.label%'
         secret: true
     smb:
       label: SMB
       fields:
       - id: endpoint
-        label: Server URL (smb://)
+        label: '%smb.fields.0.label%'
         required: true
         schemes:
         - smb
       - id: share
-        label: Share
+        label: '%smb.fields.1.label%'
         required: true
       - id: root
-        label: Root folder (optional)
+        label: '%smb.fields.2.label%'
       - id: user
-        label: Username
+        label: '%smb.fields.3.label%'
       - id: password
-        label: Password
+        label: '%smb.fields.4.label%'
         secret: true
     s3:
       label: S3
       fields:
       - id: endpoint
-        label: S3 endpoint (optional for AWS)
+        label: '%s3.fields.0.label%'
         schemes:
         - https
         - http
       - id: share
-        label: Bucket
+        label: '%s3.fields.1.label%'
         required: true
       - id: region
-        label: Region
+        label: '%s3.fields.2.label%'
       - id: awsProfile
-        label: AWS profile (optional)
+        label: '%s3.fields.3.label%'
       - id: root
-        label: Root folder (optional)
+        label: '%s3.fields.4.label%'
       - id: user
-        label: Access key ID
+        label: '%s3.fields.5.label%'
       - id: password
-        label: Secret access key
+        label: '%s3.fields.6.label%'
         secret: true

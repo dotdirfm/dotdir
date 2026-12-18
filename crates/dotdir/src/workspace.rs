@@ -425,7 +425,7 @@ impl Workspace {
             &settings_path.with_file_name("extensions"),
             &settings.vscode.enabled,
         ) {
-            logs.source("dotdir", "Archives")
+            logs.source("dotdir", tr_static!("workspace-load-archives"))
                 .error(&format!("{error:#}"));
         }
         let (palette, committed_color, icon_theme) = Self::load_appearance(&settings, &logs, cx);
@@ -442,7 +442,7 @@ impl Workspace {
                     )
                 });
         if let Err(error) = initialize_trust(&mut db, &mut settings, crate::model::trust_now()) {
-            logs.source("dotdir", "Workspace Trust")
+            logs.source("dotdir", tr_static!("workspace-load-workspace-trust"))
                 .error(&format!("{error:#}"));
         }
         if let Ok(identity) = db.host_identity() {
@@ -599,8 +599,10 @@ impl Workspace {
                 .and_then(|source| match ImportedTheme::load(source) {
                     Ok(theme) => Some(theme),
                     Err(error) => {
-                        logs.source("dotdir", "DotDir")
-                            .error(&format!("Color theme: {error:#}"));
+                        logs.source("dotdir", "DotDir").error(&crate::tr!(
+                            "workspace-load-appearance-color-theme",
+                            error = format!("{error:#}")
+                        ));
                         None
                     }
                 });
@@ -612,8 +614,10 @@ impl Workspace {
             match IconTheme::load(path, settings.icon_theme_id.as_deref()) {
                 Ok(theme) => Some(Arc::new(theme)),
                 Err(error) => {
-                    logs.source("dotdir", "DotDir")
-                        .error(&format!("Icon theme: {error:#}"));
+                    logs.source("dotdir", "DotDir").error(&crate::tr!(
+                        "workspace-load-appearance-icon-theme",
+                        error = format!("{error:#}")
+                    ));
                     None
                 }
             }
@@ -779,7 +783,10 @@ impl Workspace {
             Err(error) => {
                 state
                     .logs
-                    .source("dotdir", "Workspace Trust")
+                    .source(
+                        "dotdir",
+                        tr_static!("workspace-reload-settings-file-workspace-trust"),
+                    )
                     .error(&format!("Loading trusted folders: {error:#}"));
                 state.shared.settings.trust_state()
             }

@@ -1,0 +1,7 @@
+{
+  "editor.jsonProvider.description": "Выберите языковой сервер для JSON5. Изменения применяются к открытым редакторам. Для переопределения в рабочей области требуется доверие.",
+  "editor.jsonProvider.enumDescriptions.0": "Использовать встроенный языковой сервер JSON5.",
+  "editor.jsonProvider.enumDescriptions.1": "Использовать включённое расширение JSON5 для VS Code.",
+  "editor.jsonProvider.enumDescriptions.2": "Отключить языковые службы JSON5.",
+  "editor.jsonProvider.title": "Поставщик JSON"
+}

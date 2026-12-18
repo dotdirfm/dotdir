@@ -3974,3 +3974,1574 @@ shell-busy = The current terminal is busy or has no confirmed shell prompt. Its 
 
 # F3 failed to read the deleted file from the current Git commit.
 deleted-preview-unavailable = Cannot preview this deletion. Git must have a committed text version of 4 MB or less.
+
+# App · VSCODE RUNNING.
+app-vscode-running-running-vs-code-extension = Running VS Code extension…
+
+# App · OPERATION CANCELLED.
+operation-cancelled-retained = Operation cancelled. Completed changes are retained.
+
+# App · language title.
+app-language-title-plain-text = Plain Text
+
+# App · language title.
+app-language-title-json-with-comments = JSON with Comments
+
+# App · pick file language.
+app-pick-file-language-automatic = Automatic
+
+# Search engine · ENCODINGS.
+search-engine-encodings-automatic = Automatic
+
+# Presets · schema.
+presets-schema-automatic = Automatic
+
+# App · pick file language.
+app-pick-file-language-use-language-detection = Use language detection
+
+# App · pick file language.
+app-pick-file-language-select-language = Select Language
+
+# App · pick file language.
+app-pick-file-language-select-language-for-this-file = Select Language for This File
+
+# App · pick file language.
+app-pick-file-language-search-languages = Search languages
+
+# Extension documents · handle guest service.
+extension-documents-handle-guest-service-extension-is-not-loaded = Extension is not loaded
+
+# Extension documents · handle guest service.
+guest-debug-trust-required = Debugging requires a trusted workspace
+
+# Extension documents · extension document request.
+document-debug-trust-required = Debugging requires a trusted workspace
+
+# Extension documents · poll callback.
+extension-documents-poll-callback-extension-unavailable-for-this-link = Extension unavailable for this link
+
+# Extension documents · extension document request.
+document-watch-unavailable = Document watch is not available on this host
+
+# Extension documents · extension document request.
+extension-documents-extension-document-request-workspace-edit = Workspace Edit
+
+# Extension host · handle vscode.
+extension-host-handle-vscode-workspace-edit = Workspace Edit
+
+# Extension documents · extension document request.
+extension-documents-extension-document-request-workspace-changed = Workspace changed
+
+# Extension documents · extension document request.
+extension-documents-extension-document-request-folder-unavailable = Folder unavailable
+
+# Extension documents · extension document request.
+workspace-folder-duplicate-or-unavailable = Duplicate or unavailable workspace folder
+
+# Extension documents · extension document request.
+compare-open-documents-first = Open both text documents before comparing
+
+# Extension documents · extension document request.
+extension-documents-extension-document-request-comparison-replaced = Comparison replaced
+
+# Extension documents · extension document request.
+extension-documents-extension-document-request-document-is-no-longer-open = Document is no longer open
+
+# Extension documents · extension document request.
+document-unknown-language = Unknown language identifier
+
+# Extension documents · extension document request.
+document-cannot-reopen-untitled = Cannot reopen an untitled document
+
+# Extension documents · extension document request.
+document-encoding-pending-edits = Save or discard edits before changing encoding
+
+# Extension documents · open extension document.
+extension-documents-open-extension-document-invalid-document-uri = Invalid document URI
+
+# Extension documents · open extension document.
+extension-documents-open-extension-document-untitled = Untitled
+
+# Extension documents · open extension document.
+document-invalid-untitled-name = Invalid untitled document name
+
+# Extension documents · open extension document.
+document-local-or-untitled-required = Expected a local file or untitled URI
+
+# Extension documents · open extension document.
+extension-documents-open-extension-document-cannot-decode-document = Cannot decode document
+
+# Extension documents · open extension document.
+document-changed-reopening = Document changed while reopening
+
+# Extension documents · open extension document.
+extension-documents-open-extension-document-expected-a-text-file = Expected a text file
+
+# Extension documents · choose document destination.
+extension-documents-choose-document-destination-save-as = Save As
+
+# Extension documents · choose document destination.
+save-as-destination-already-open = That file is already open for editing.
+
+# Extension documents · publish editors.
+extension-documents-publish-editors-settings = Settings
+
+# Open vsx features · features.
+open-vsx-features-features-settings = Settings
+
+# Extension documents · publish editors.
+extension-documents-publish-editors-loading = Loading
+
+# Extension documents · refresh comparison.
+extension-documents-refresh-comparison-comparison-closed = Comparison closed
+
+# Extension host · report extension error.
+extension-host-report-extension-error-dotdir-extensions = DotDir extensions
+
+# Marketplace · render marketplace.
+marketplace-render-marketplace-dotdir-extensions = DotDir extensions
+
+# Extension host · toggle vscode extension.
+extension-settings-update-failed = Could Not Update Extension Settings
+
+# Extension host · invoke vscode.
+extension-host-invoke-vscode-select-a-local-file-first = Select a local file first
+
+# Extension host · report vscode error.
+extension-host-report-vscode-error-vs-code-commands = VS Code commands
+
+# Extension host · handle vscode.
+extension-host-handle-vscode-vs-code-commands = VS Code commands
+
+# Extension host · report vscode error.
+extension-host-report-vscode-error-vs-code-extension = VS Code Extension
+
+# Extension host · handle extension window.
+extension-host-handle-extension-window-no-active-language-host = No active language host
+
+# Extension host · handle extension window.
+extension-document-no-owner = Document request has no enabled owner in this host
+
+# Extension host · handle vscode.
+extension-host-handle-vscode-user-settings = User Settings
+
+# Extension host · handle vscode.
+extension-host-handle-vscode-workspace-settings = Workspace Settings
+
+# Extension host · handle vscode.
+extension-host-handle-vscode-vs-code-extension-edit-rejected-because = VS Code extension edit rejected because the buffer changed or the edit was invalid
+
+# Extension terminals · editor title.
+extension-terminals-editor-title-terminal = Terminal
+
+# Extension terminals · terminal event.
+extension-terminal-trust-required = Extension terminals require a trusted workspace
+
+# Extension terminals · terminal event.
+extension-terminals-terminal-event-extension = Extension
+
+# Extension terminals · pick shell.
+extension-terminals-pick-shell-system-default = System Default
+
+# Extension terminals · pick shell.
+extension-terminals-pick-shell-default-shell = Default Shell
+
+# Extension terminals · pick shell.
+extension-terminals-pick-shell-select-default-shell = Select Default Shell
+
+# Extension terminals · pick shell.
+extension-terminals-pick-shell-new-terminal = New Terminal
+
+# Extension terminals · pick shell.
+extension-terminals-pick-shell-search-shells-by-name-or-path = Search shells by name or path
+
+# Extension terminals · provider response.
+extension-terminals-provider-response-open-link = Open link
+
+# File rules · action.
+file-rules-action-select = Select
+
+# File rules · action.
+file-rules-action-unselect = Unselect
+
+# File rules · group form.
+file-rules-group-form-choose-preset = Choose preset
+
+# File rules · group form.
+file-rules-group-form-define-reusable-presets-in-settings = Define reusable presets in Settings → Sort Groups.
+
+# File rules · group form.
+file-rules-group-form-file-masks-blank-matches-all-separate = File masks (blank matches all, separate with ; or ,)
+
+# File rules · group form.
+file-rules-group-form-exclude-masks = Exclude masks
+
+# File rules · group form.
+file-rules-group-form-match-case = Match case
+
+# File rules · group form.
+file-rules-group-form-type = Type
+
+# File rules · group form.
+file-rules-group-form-hidden = Hidden
+
+# File rules · group form.
+file-rules-group-form-read-only = Read-only
+
+# File rules · group form.
+file-rules-group-form-executable = Executable
+
+# File rules · group form.
+file-rules-group-form-minimum-bytes = Minimum bytes
+
+# File rules · group form.
+file-rules-group-form-maximum-bytes = Maximum bytes
+
+# Filesystem service · resolve path.
+filesystem-service-resolve-path-invalid-file-uri = Invalid file URI
+
+# Filesystem service · resolve path.
+filesystem-service-resolve-path-no-workspace-folder-is-active = No workspace folder is active
+
+# Filesystem service · resolve path.
+filesystem-service-resolve-path-invalid-local-file-uri = Invalid local file URI
+
+# Filesystem service · provider read.
+filesystem-service-provider-read-invalid-provider-file-contents = Invalid provider file contents
+
+# Filesystem service · read text.
+filesystem-service-read-text-file-is-not-valid-utf-8 = File is not valid UTF-8
+
+# Filesystem service · rename.
+filesystem-service-rename-cannot-transfer-between-local-and-provider = Cannot transfer between local and provider files
+
+# Filesystem service · copy.
+filesystem-service-copy-cannot-transfer-between-local-and-provider = Cannot transfer between local and provider files
+
+# Filesystem service · transfer paths.
+filesystem-cross-provider-transfer = Cannot transfer between local and provider files
+
+# Filesystem service · begin write.
+filesystem-service-begin-write-workspace-is-not-trusted = Workspace is not trusted
+
+# Filesystem service · guest filesystem request.
+filesystem-service-guest-filesystem-request-extension-access-revoked = Extension access revoked
+
+# Filesystem service · guest filesystem request.
+filesystem-unsupported-request = Unsupported filesystem request
+
+# Search engine · MODES.
+search-engine-modes-text = Text
+
+# Search engine · MODES.
+search-engine-modes-regular-expression = Regular expression
+
+# Search engine · MODES.
+search-engine-modes-hex-bytes = Hex bytes
+
+# Search engine · ENCODINGS.
+search-engine-encodings-try-common-encodings = Try common encodings
+
+# Search engine · publish.
+search-engine-publish-stopped = Stopped
+
+# Search engine · publish.
+search-engine-publish-first-10-000-matches = First 10,000 matches
+
+# Search engine · publish.
+search-engine-publish-complete = Complete
+
+# Search engine · publish.
+search-engine-publish-searching = Searching…
+
+# Text search · MASK HELP.
+text-search-mask-help-separate-masks-with-or = Separate masks with ; or , and quote names containing either. Use ↑ ↓ for history and Shift+Delete to remove an entry.
+
+# Text search · EXCLUDE HELP.
+text-search-exclude-help-use-masks-such-as-target-log-or = Use masks such as target;*.log or src/generated/**. Matching folders are skipped.
+
+# Text search · CONTENT HELP.
+text-search-content-help-leave-empty-to-search-by-name = Leave empty to search by name. Use ↑ ↓ for history and Shift+Delete to remove an entry.
+
+# Lsp messages · handle lsp notice.
+lsp-messages-handle-lsp-notice-the-document-changed-open-code-actions = The document changed. Open Code Actions again.
+
+# Lsp messages · handle lsp notice.
+lsp-messages-handle-lsp-notice-code-action = Code Action
+
+# Lsp messages · handle lsp notice.
+lsp-messages-handle-lsp-notice-could-not-update-imports = Could Not Update Imports
+
+# Downloads · market response.
+downloads-market-response-dotdir-marketplace = DotDir marketplace
+
+# Manifest · read extension.
+manifest-read-extension-view = View
+
+# Manifest · read extension.
+manifest-read-extension-chat = Chat
+
+# Manifest · read extension.
+manifest-read-extension-tasks = Tasks
+
+# Manifest · read extension.
+manifest-read-extension-open-with = Open With
+
+# File drag · render.
+file-drag-render-move = Move
+
+# File drag · render.
+file-drag-render-copy = Copy
+
+# File drag · finish file drop.
+file-drag-finish-file-drop-could-not-transfer-files = Could Not Transfer Files
+
+# Git client · call.
+git-client-call-repository-scan-failed = Repository scan failed
+
+# Git client · call.
+git-client-call-repository-read-failed = Repository read failed
+
+# Git client · call.
+git-client-call-repository-operation-interrupted-outcome-unknown-refresh = Repository operation interrupted. Outcome unknown. Refresh before retrying
+
+# Hex view · INTEGER WIDTHS.
+hex-view-integer-widths-1-byte = 1 byte
+
+# Hex view · INTEGER WIDTHS.
+hex-view-integer-widths-2-bytes = 2 bytes
+
+# Hex view · INTEGER WIDTHS.
+hex-view-integer-widths-4-bytes = 4 bytes
+
+# Hex view · INTEGER WIDTHS.
+hex-view-integer-widths-8-bytes = 8 bytes
+
+# Hover · hover popup.
+hover-hover-popup-error = Error
+
+# Hover · hover popup.
+hover-hover-popup-warning = Warning
+
+# Hover · hover popup.
+hover-hover-popup-information = Information
+
+# Hover · hover popup.
+hover-hover-popup-hint = Hint
+
+# Lsp · response result.
+lsp-response-result-language-server-request-failed = Language server request failed
+
+# Responses · handle message.
+responses-handle-message-host-service-unavailable = Host service unavailable
+
+# Responses · handle message.
+responses-handle-message-extension-activation-failed = Extension activation failed
+
+# Marketplace · render market detail.
+marketplace-render-market-detail-pre-release = { " " } ·  Pre-release
+
+# Media mpv · render.
+media-mpv-render-play = Play
+
+# Media mpv · render.
+media-mpv-render-pause = Pause
+
+# Media mpv · render.
+media-mpv-render-loading-video = Loading video…
+
+# Media mpv · render.
+media-mpv-render-volume = Volume
+
+# Media native · playback status.
+media-native-playback-status-this-media-format-or-codec-is = This media format or codec is not supported by macOS
+
+# Native language · external.
+native-language-external-language-services-disabled = Language services disabled
+
+# Operations · begin.
+operations-begin-another-extension-operation-is-in-progress = Another extension operation is in progress
+
+# Open vsx features · services.
+open-vsx-features-services-invalid-native-declaration = Invalid native declaration
+
+# Open vsx features · services.
+open-vsx-features-services-extension-adapter = Extension adapter
+
+# Open vsx features · services.
+open-vsx-features-services-vs-code-browser = VS Code · Browser
+
+# Open vsx features · words.
+open-vsx-features-words-tree-sitter-grammars = Tree-sitter Grammars
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-read-and-write = Read and write
+
+# Open vsx features · features.
+open-vsx-features-features-read-and-write = Read and write
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-read-and-create = Read and create
+
+# Open vsx features · features.
+open-vsx-features-features-read-and-create = Read and create
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-read-only = Read only
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-videos = Videos
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-additional-mpv-formats = Additional mpv formats
+
+# Open vsx features · bundled.
+open-vsx-features-bundled-virtual-panel = Virtual panel
+
+# Open vsx features · features.
+open-vsx-features-features-virtual-panels = Virtual Panels
+
+# Open vsx features · features.
+open-vsx-features-features-shell-prompts = Shell Prompts
+
+# Open vsx features · features.
+open-vsx-features-features-themes = Themes
+
+# Open vsx features · features.
+open-vsx-features-features-color-themes = Color Themes
+
+# Open vsx features · features.
+open-vsx-features-features-file-icon-themes = File Icon Themes
+
+# Open vsx features · features.
+open-vsx-features-features-product-icon-themes = Product Icon Themes
+
+# Open vsx features · features.
+open-vsx-features-features-extension-host = Extension Host
+
+# Open vsx features · features.
+open-vsx-features-features-source-control = Source control
+
+# Open vsx features · features.
+open-vsx-features-features-read-only-archive = Read-only archive
+
+# Open vsx features · features.
+open-vsx-features-features-compatibility = Compatibility
+
+# Moves · status.
+moves-status-cancelled-import-updates-incomplete = cancelled, import updates incomplete
+
+# Moves · status.
+moves-status-move-and-import-updates-incomplete = move and import updates incomplete
+
+# Moves · status.
+moves-status-move-incomplete = move incomplete
+
+# Policy · report.
+policy-report-no-approved-archives = no approved archives
+
+# Policy · report.
+policy-report-not-configured = not configured
+
+# Policy · report.
+policy-report-organization-registry = organization registry
+
+# Policy · report.
+policy-report-user-preference = user preference
+
+# Policy · approval summary.
+policy-approval-summary-no-extension-approval-list-is-configured = No extension approval list is configured. Workspace Trust still applies.
+
+# Policy · approval summary.
+policy-approval-summary-managed-by-your-organization-machine-rules = Managed by your organization. Machine rules override User settings.
+
+# Policy · approval summary.
+policy-approval-summary-no-machine-approval-list-using-extensions-allowed = No machine approval list. Using extensions.allowed in User settings.
+
+# Policy · approval summary.
+policy-approval-summary-allowed-extensions = Allowed Extensions
+
+# Policy · approval summary.
+policy-approval-summary-all-versions = all versions
+
+# Policy · approval summary.
+policy-approval-summary-stable-releases = stable releases
+
+# Policy · approval summary.
+policy-approval-summary-unmatched-extensions-are-blocked = Unmatched extensions are blocked.
+
+# Quick actions · prepaint.
+quick-actions-prepaint-code-actions = Code Actions
+
+# System open · launch.
+system-open-launch-invalid-folder-path = Invalid folder path
+
+# System open · launch.
+system-open-launch-finder-could-not-display-this-folder = Finder could not display this folder
+
+# System open · menu actions.
+system-open-menu-actions-open-in-new-tab = Open in New Tab
+
+# System open · menu actions.
+system-open-menu-actions-open-in-new-tab-in-opposite = Open in New Tab in Opposite Panel
+
+# System open · menu actions.
+system-open-menu-actions-launch-application = Launch Application
+
+# System open · menu actions.
+system-open-menu-actions-file-manager = File Manager
+
+# System open · menu actions.
+system-open-menu-actions-open-with-default-application = Open with Default Application
+
+# System open · menu actions.
+system-open-menu-actions-run-in-terminal = Run in Terminal
+
+# System open · menu actions.
+system-open-menu-actions-source-in-current-shell = Source in Current Shell
+
+# Presets · schema.
+presets-schema-shell-default = Shell default
+
+# Presets · schema.
+presets-schema-custom-template = Custom template
+
+# Presets · schema.
+presets-schema-inherit-the-shared-preset-or-use = Inherit the shared preset, or use existing custom templates and shell defaults.
+
+# Presets · schema.
+presets-schema-use-the-integration-s-own-prompt-even = Use the integration's own prompt, even when a shared preset is selected.
+
+# Presets · schema.
+presets-schema-use-the-matching-shell-prompt-templates = Use the matching Shell Prompt Templates entry, falling back to the shell default.
+
+# Presets · schema.
+presets-schema-shell-prompt-presets = Shell Prompt Presets
+
+# Presets · schema.
+presets-schema-choose-a-prompt-for-all-shells = Choose a prompt for all shells (*) or override individual shells. Automatic inherits the shared choice. For your own design, select Custom template and edit Shell Prompt Templates.
+
+# Presets · schema.
+presets-schema-all-shells = All shells
+
+# Progress · label.
+progress-label-running = Running
+
+# Ui · close with marker.
+ui-close-with-marker-close-tab = Close tab
+
+# Ui · file suggestion.
+ui-file-suggestion-add-highlighting = Add highlighting
+
+# Ui · file suggestion.
+ui-file-suggestion-add-pdf-support = Add PDF support
+
+# Ui · file suggestion.
+ui-file-suggestion-add-sqlite-support = Add SQLite support
+
+# Ui · file suggestion.
+ui-file-suggestion-hide-for-this-window = Hide for this window
+
+# Workspace · load.
+workspace-load-archives = Archives
+
+# Workspace · load.
+workspace-load-workspace-trust = Workspace Trust
+
+# Workspace · reload settings file.
+workspace-reload-settings-file-workspace-trust = Workspace Trust
+
+# Node ui · node detail.
+node-ui-node-detail-system = System
+
+# Node ui · runtime row.
+node-ui-runtime-row-system = System
+
+# Node ui · runtime row.
+node-ui-runtime-row-preferred = { " " }  ·   Preferred
+
+# Node ui · runtime row.
+node-ui-runtime-row-incompatible = { " " }  ·   Incompatible
+
+# Reviews · review panel.
+reviews-review-panel-resolved = Resolved
+
+# Reviews · review panel.
+reviews-review-panel-unresolved = Unresolved
+
+# Timeline · title.
+timeline-title-workspace = Workspace
+
+# Timeline · title.
+timeline-title-file = File
+
+# Webview tabs · restore message.
+webview-tabs-restore-message-the-extension = the extension
+
+# Marketplace · market install controls.
+marketplace-market-install-controls-manage = Manage
+
+# Marketplace · market install controls.
+marketplace-market-install-controls-find = Find
+
+# Panel menu · confirm unmount.
+panel-menu-confirm-unmount-windows-may-eject-the-entire-device = { " " }Windows may eject the entire device.
+
+# System open · menu actions.
+system-open-menu-actions-current-folder = Current Folder
+
+# System open · menu actions.
+system-open-menu-actions-folder = Folder
+
+# Dialogs · render modal.
+dialogs-render-modal-unknown-process = Unknown process
+
+# Settings · icon theme controls.
+settings-icon-theme-controls-built-in = Built-in
+
+# Appearance · label. $name is the display name.
+appearance-label-monospace = Monospace ({ $name })
+
+# Appearance · preview highlighted theme. $error is the underlying error.
+appearance-preview-highlighted-theme-cannot-preview-theme = Cannot preview theme: { $error }
+
+# Custom editors · sync custom. $path is the affected path.
+custom-editors-sync-custom-the-extension-stopped-with-unsaved-changes = The extension stopped with unsaved changes in { $path }. Reopen the file to recover any provider backup.
+
+# Desktop update ui · poll desktop update. $log is the log file location.
+desktop-update-ui-poll-desktop-update-dotdir-did-not-restart-into-the = DotDir did not restart into the expected version. See { $log } or download the installer from dotdir.dev.
+
+# Desktop update ui · poll desktop update. $version is the version number.
+desktop-update-ui-poll-desktop-update-dotdir-is-ready-restart-to-install = DotDir { $version } is ready. Restart to install the update.
+
+# Desktop update ui · poll desktop update. $version is the version number.
+desktop-update-ui-poll-desktop-update-dotdir-is-available = DotDir { $version } is available.
+
+# Desktop update ui · poll desktop update. $version is the version number.
+desktop-update-manual-install = DotDir { $version } is available. Local builds require manual installation.
+
+# Dialogs · prompt file transfer. $verb is the action label. $count is the number of entries.
+dialogs-prompt-file-transfer-items = { $verb } { $count } items
+
+# Extension documents · poll callback. $id is the extension identifier.
+extension-documents-poll-callback-open-an-external-link-in = Open an external link in { $id }?
+
+# Extension documents · comparison bar. $title is the displayed title. $count is the number of entries.
+extension-documents-comparison-bar-changes = { $title } · { $count } changes
+
+# Extension host · apply inventory. $error is the underlying error.
+extension-host-apply-inventory-cannot-load-archive-providers = Cannot load archive providers: { $error }
+
+# Extension host · apply inventory. $error is the underlying error.
+extension-host-apply-inventory-cannot-load-syntax-parsers = Cannot load syntax parsers: { $error }
+
+# Extension host · install inventory. $path is the affected path.
+extension-host-install-inventory-invalid-extension-manifest-in = Invalid extension manifest in { $path }
+
+# Extension host · handle vscode. $error is the underlying error.
+extension-host-handle-vscode-workspace-edit-rejected = Workspace edit rejected: { $error }
+
+# Extension terminals · restore shells. $e is the underlying error.
+extension-terminals-restore-shells-could-not-reopen-terminal = Could not reopen terminal: { $e }
+
+# Extension terminals · pick shell. $path is the affected path.
+extension-terminals-pick-shell-current-default = { $path } · current default
+
+# File rules · group form. $number is the sequence number. $label is the display label.
+file-rules-group-form-group = Group { $number } · { $label }
+
+# Filesystem service · provider read. $limit is the maximum number of bytes.
+filesystem-service-provider-read-file-exceeds-the-byte-read-limit = File exceeds the { $limit }-byte read limit
+
+# Filesystem service · read local. $limit is the maximum number of bytes.
+filesystem-service-read-local-file-exceeds-the-byte-read-limit = File exceeds the { $limit }-byte read limit
+
+# Filesystem service · write file. $MAX_TEXT_LIMIT is the write limit in bytes.
+filesystem-service-write-file-file-write-exceeds-bytes = File write exceeds { $MAX_TEXT_LIMIT } bytes
+
+# Git diff · title. $name is the display name.
+git-diff-title-changes = { $name } · Changes
+
+# Git diff · title. $name is the display name.
+git-diff-title-staged = { $name } · Staged
+
+# Git diff · title. $short is the abbreviated commit hash.
+git-diff-title-history = History · { $short }
+
+# Language setup · enable language server. $name is the display name.
+language-setup-enable-language-server-unavailable-in-restricted-mode = { $name } unavailable in Restricted Mode
+
+# Language setup · enable language server. $name is the display name.
+language-setup-enable-language-server-requires-workspace-trust = { $name } requires workspace trust
+
+# Missing paths · watch prompt. $path is the affected path.
+missing-paths-watch-prompt-source-changed-or-no-longer-exists = Source changed or no longer exists: { $path }
+
+# Named folders · save alias. $name is the display name. $value is the displayed value.
+named-folders-save-alias-saved = Saved @{ $name }  { $value }
+
+# Node ui · run node job. $path is the affected path.
+node-ui-run-node-job-node-js-is-available-at = Node.js is available at { $path }
+
+# Node ui · remove node. $version is the version number.
+node-ui-remove-node-removed-node-js = Removed Node.js { $version }
+
+# Node ui · runtime row. $assigned is the number of assigned extensions. $status is the current status text.
+node-ui-runtime-row-assigned = { $assigned } assigned  ·  { $status }
+
+# Node ui · render node dialog. $name is the display name. $version is the version number.
+node-ui-render-node-dialog-requires-node-js = { $name } requires Node.js { $version }
+
+# Node ui · render node dialog. $version is the version number.
+node-ui-render-node-dialog-selected-node-js = Selected Node.js { $version }
+
+# Node ui · render node dialog. $version is the version number.
+node-ui-render-node-dialog-version = Version   { $version }   ▾
+
+# Notebooks · book modal. $n is the displayed number. $language is the cell language.
+notebooks-book-modal-edit = { $n } · { $language } · Edit
+
+# Notebooks · book modal. $n is the displayed number.
+notebooks-book-modal-cancel-cell = Cancel cell { $n }
+
+# Notebooks · book modal. $n is the displayed number.
+notebooks-book-modal-run-cell = Run cell { $n }
+
+# Notebooks · book modal. $n is the displayed number.
+notebooks-book-modal-open-rendered-output-for-cell = Open rendered output for cell { $n }
+
+# Opening · request system open. $shown is the displayed filename.
+opening-request-system-open-open-with-the-system = Open “{ $shown }” with the system?
+
+# Opening · launch system. $e is the underlying error.
+opening-launch-system-could-not-open-item = Could not open item: { $e }
+
+# Opening · open file into. $name is the display name.
+opening-open-file-into-opening = Opening { $name }…
+
+# Project settings · native language command. $name is the display name.
+project-settings-native-language-command-restart-requested = { $name } restart requested
+
+# Project settings · native language command. $name is the display name. $pid is the process identifier. $status is the current status text. $count is the number of entries. $detail is additional status text.
+project-settings-native-language-command-open = { $name } #{ $pid } · { $status } · { $count } open · { $detail }
+
+# Recovery · restore drafts. $count is the number of entries.
+recovery-restore-drafts-unsaved-drafts-restored = Unsaved drafts restored: { $count }
+
+# Reference panels · store collection. $e is the underlying error.
+collection-save-failed = Could not save collection. References remain in the temporary panel. { $e }
+
+# Reference panels · forget collection. $name is the display name.
+reference-panels-forget-collection-enter-to-remove-the = Enter “{ $name }” to remove the saved list. Open panels keep their references. Original files are unchanged.
+
+# References · title. $query is the search term.
+references-title-search = Search · { $query }
+
+# References · title. $name is the display name.
+references-title-references-detail = References · { $name }
+
+# References · show references. $column is the cursor column.
+references-show-references-column = Column { $column }
+
+# Repository menu · render repository menu. $branch is the local branch. $remote is the Git remote. $target is the target of this operation.
+repository-menu-render-repository-menu-push-to = Push { $branch } to { $remote }/{ $target }?
+
+# Repository menu · render repository menu. $index is the stash index. $label is the display label.
+repository-menu-render-repository-menu-permanently-drop-stash = Permanently drop stash #{ $index } ({ $label })?
+
+# Run · run. $count is the number of entries. $path is the affected path.
+run-run-item-s-selected-in = { $count } item(s) selected in { $path }
+
+# Run · run. $count is the number of entries.
+run-run-paths-copied = { $count } paths copied
+
+# File ops · run file operation. $count is the number of entries. $path is the affected path.
+file-ops-run-file-operation-item-s-from = { $count } item(s) from { $path }
+
+# File ops · run file operation. $description is the selected items.
+file-ops-run-file-operation-selected-entries-will-be-permanently-removed = { $description }
+    Selected entries will be permanently removed from the archive.
+
+# File ops · run file operation. $description is the selected items.
+file-ops-run-file-operation-selected-entries-and-their-contents-will = { $description }
+    Selected entries and their contents will be deleted from the server.
+
+# File ops · run file operation. $target is the target of this operation.
+file-ops-run-file-operation-permanently-delete-this-bypasses-the = Permanently delete { $target }? This bypasses the Trash. Selected folders and their contents will be removed.
+
+# Search engine · publish. $state is the current search state. $checked is the number of items examined. $skipped is the number of skipped entries.
+search-engine-publish-checked-skipped = { $state } · { $checked } checked · { $skipped } skipped
+
+# Search engine · item. $path is the affected path.
+search-engine-item-nested-archive-limit = { $path } · nested archive limit
+
+# Settings page · render settings page. $source is the origin shown to the user.
+settings-page-render-settings-page-default-from = Default from { $source }
+
+# Settings page · render settings page. $mode is the current mode.
+settings-page-render-settings-page-locked-by-organization-policy-detail = Locked by organization policy ({ $mode })
+
+# Settings page · render settings page. $remaining is the number still hidden.
+settings-page-render-settings-page-show-more-remaining = Show more ({ $remaining } remaining)
+
+# Source control · render source control. $path is the affected path.
+source-control-render-source-control-move-to-trash-detail = Move { $path } to Trash?
+
+# Source control · render source control. $path is the affected path.
+source-control-render-source-control-discard-unstaged-changes-to-this = Discard unstaged changes to { $path }? This restores the index version and cannot be undone.
+
+# Source control · render source history. $error is the underlying error.
+source-control-render-source-history-could-not-load-history = Could not load history. { $error }
+
+# Source control · source row. $tooltip is the original tooltip.
+source-control-source-row-git-actions-use-the-saved-file = { $tooltip }
+    Git actions use the saved file.
+
+# Source control provider · run external source control. $error is the underlying error.
+vcs-provider-refresh-failed = Could not refresh changes. { $error }
+
+# Source control provider · run external source control. $revision is the revision number.
+source-control-provider-run-external-source-control-revision-r = Revision r{ $revision }
+
+# Source control provider · render external source control. $name is the display name.
+source-control-provider-render-external-source-control-source-control = Source Control · { $name }
+
+# Source control provider · render external source control. $path is the affected path.
+vcs-provider-revert-confirm = Revert changes to { $path }? Local edits to this path can be lost.
+
+# Source control provider · render external source control. $shortcut is the keyboard shortcut.
+vcs-provider-commit-all = Commit all versioned changes · { $shortcut }
+
+# Symbol commands · commit. $path is the affected path.
+symbol-commands-commit-could-not-edit = Could not edit { $path }
+
+# Symbol commands · request symbol. $count is the number of entries.
+symbol-commands-request-symbol-renamed-symbol-in-file-s = Renamed symbol in { $count } file(s)
+
+# Symbol commands · open symbol target. $path is the affected path.
+symbol-commands-open-symbol-target-cannot-open = Cannot open { $path }
+
+# Vscode theme · discover. $path is the affected path.
+vscode-theme-discover-cannot-open = Cannot open { $path }
+
+# Vscode theme · theme path. $path is the affected path.
+vscode-theme-theme-path-cannot-open = Cannot open { $path }
+
+# Symbol commands · show symbol locations. $kind is the item type.
+symbol-commands-show-symbol-locations-no-found = No { $kind } found
+
+# Symbol commands · show symbol locations. $kind is the item type.
+symbol-commands-show-symbol-locations-filter = Filter { $kind }
+
+# Plan · label. $first is the first item in the range. $last is the last edit number.
+plan-label-edits = edits { $first }–{ $last }
+
+# Plan · label. $first is the first item in the range. $label is the display label.
+plan-label-edit = edit { $first } ({ $label })
+
+# Plan · text. $path is the affected path.
+plan-text-does-not-exist = { $path } does not exist
+
+# Plan · prepare. $number is the sequence number.
+plan-prepare-non-local-target-at-step = Non-local target at step { $number }
+
+# Plan · prepare. $number is the sequence number.
+plan-prepare-step-failed-preflight-no-changes-applied = Step { $number } failed preflight. No changes applied
+
+# Plan · text. $label is the display label. $buffers is the affected editor count.
+plan-text-in-editor-s = { $label } in { $buffers } editor(s)
+
+# Plan · failure. $message is the original message. $e is the underlying error.
+plan-failure-rollback-skipped = { $message } (rollback skipped: { $e })
+
+# Text search · begin search. $query is the search term.
+text-search-begin-search-replace = Replace · { $query }
+
+# Text search · replacement preview. $path is the affected path. $lineNumber is the line in the document.
+text-search-replacement-preview-line = { $path } · line { $lineNumber }
+
+# Text search · replacement preview. $n is the displayed number.
+text-search-replacement-preview-apply-replacements-closed-files-will-be = Apply { $n } replacements? Closed files will be saved.
+
+# Text search · apply replacements. $e is the underlying error.
+text-search-apply-replacements-replacement-failed-refresh-the-results = Replacement failed. { $e }. Refresh the results before retrying.
+
+# Tick · process messages. $name is the display name. $version is the version number.
+tick-process-messages-file-icons = File icons: { $name } { $version }
+
+# Tick · process messages. $error is the underlying error.
+tick-process-messages-icon-theme = Icon theme: { $error }
+
+# Workspace · load appearance. $error is the underlying error.
+workspace-load-appearance-icon-theme = Icon theme: { $error }
+
+# Tick · process messages. $name is the display name.
+tick-process-messages-color-theme = Color theme: { $name }
+
+# Tick · process messages. $error is the underlying error.
+tick-process-messages-color-theme-error = Color theme: { $error }
+
+# Workspace · load appearance. $error is the underlying error.
+workspace-load-appearance-color-theme = Color theme: { $error }
+
+# Tick · tick. $message is the original message.
+tick-tick-retrying-window-recovery-checkpoint = Retrying window recovery checkpoint: { $message }
+
+# Tick · tick. $error is the underlying error.
+tick-tick-window-recovery-unavailable = Window recovery unavailable: { $error }
+
+# Tick · tick. $name is the display name.
+tick-tick-failed = { $name } Failed
+
+# Saved · handle saved message. $path is the affected path.
+saved-handle-saved-message-saved = Saved { $path }
+
+# Saved · handle hex saved message. $path is the affected path.
+saved-handle-hex-saved-message-saved = Saved { $path }
+
+# Timeline · title. $scope is the affected scope. $name is the display name.
+timeline-title-history = { $scope } History · { $name }
+
+# Timeline · render. $name is the display name.
+timeline-render-loading = Loading { $name }…
+
+# Timeline · render. $label is the display label.
+timeline-render-load-more = Load more · { $label }
+
+# Update ui · poll updates. $count is the number of entries.
+update-ui-poll-updates-updates-available = { $count } updates available
+
+# Update ui · poll updates. $count is the number of entries. $error is the underlying error.
+update-ui-poll-updates-checks-failed = { " " }· { $count } checks failed. { $error }
+
+# Update ui · poll updates. $id is the extension identifier. $e is the underlying error.
+update-ui-poll-updates-kept = Kept { $id }. { $e }
+
+# Update ui · poll updates. $id is the extension identifier.
+update-ui-poll-updates-kept-automatic-updates-are-off = Kept { $id }. Automatic updates are off.
+
+# Update ui · poll updates. $id is the extension identifier.
+update-ui-poll-updates-kept-a-different-node-js-version = Kept { $id }. A different Node.js version is required.
+
+# Update ui · poll updates. $id is the extension identifier.
+update-ui-poll-updates-requires-node-js-approval = { $id } requires Node.js approval
+
+# Update ui · poll updates. $id is the extension identifier. $version is the version number.
+update-ui-poll-updates-preparing = Preparing { $id } { $version }…
+
+# Update ui · poll updates. $id is the extension identifier. $version is the version number.
+update-ui-poll-updates-installed = Installed { $id } { $version }
+
+# Update ui · poll updates. $id is the extension identifier. $e is the underlying error.
+update-ui-poll-updates-could-not-update = Could not update { $id }. { $e }
+
+# Update ui · answer runtime update. $id is the extension identifier. $version is the version number.
+update-ui-answer-runtime-update-kept = Kept { $id } { $version }
+
+# Update ui · update prompt. $range is the requested version range.
+update-ui-update-prompt-matching = { " " }matching { $range }
+
+# Update ui · update prompt. $name is the display name. $old is the previous version or provider. $new is the requested version. $requirement is the required runtime constraint.
+update-ui-update-prompt-updating-from-to-requires-node-js-22-15 = Updating { $name } from { $old } to { $new } requires Node.js 22.15 or newer{ $requirement }. Download a compatible runtime into DotDir?
+
+# Update ui · update settings controls. $hours is the current interval in hours.
+update-ui-update-settings-controls-check-interval-in-hours = Check interval in hours ({ $hours })
+
+# Webview tabs · restore message. $name is the display name. $provider is the required extension.
+webview-tabs-restore-message-could-not-restore-check-that = Could not restore { $name }. Check that { $provider } is enabled and available in this workspace.
+
+# Webview tabs · restore message. $name is the display name.
+webview-tabs-restore-message-restoring = Restoring { $name }…
+
+# Window lifecycle · request close tab. $name is the display name.
+window-lifecycle-request-close-tab-discard-changes-to = Discard changes to { $name }?
+
+# Window lifecycle · open new window. $error is the underlying error.
+window-lifecycle-open-new-window-could-not-open-a-window = Could not open a window: { $error }
+
+# Workspace trust · render workspace trust. $source is the origin shown to the user.
+workspace-trust-render-workspace-trust-trust-is-inherited-from = Trust is inherited from { $source }
+
+# Workspace trust · render workspace trust. $scope is the affected scope.
+workspace-trust-render-workspace-trust-applies-to-and-its-subfolders-a = Applies to { $scope } and its subfolders. A definition can point to another project. Its extensions and project tools may run without another prompt. New grants leave this option off.
+
+# Workspace trust · render workspace trust. $key is the relevant configuration key.
+workspace-trust-render-workspace-trust-workspace-values-ignored-for = Workspace values ignored for { $key }
+
+# Workspace trust · render workspace trust. $name is the display name.
+workspace-trust-render-workspace-trust-added-from-removing-this-grant = Added from { $name }. Removing this grant also turns off automatic trust there.
+
+# Desktop update · check at. $first is the first item in the range.
+desktop-update-check-at-mirror-failed-github-fallback = Mirror failed ({ $first }), GitHub fallback failed
+
+# Display name · launch risk. $extension is the actual file extension.
+display-name-launch-risk-its-real-file-type-is = Its real file type is .{ $extension }, which the system runs as a program, script, installer or link.
+
+# Host · optional packages. $id is the extension identifier.
+host-optional-packages-is-unavailable-in-this-workspace = { $id } is unavailable in this workspace
+
+# Host · start. $ranges is the requested version ranges.
+host-start-no-installed-node-js-matches-22-15-and = No installed Node.js matches >=22.15 and { $ranges }. Open Manage Node.js Runtimes.
+
+# Host · select extension. $id is the extension identifier.
+host-select-extension-extension-is-unavailable-in-this-workspace = Extension { $id } is unavailable in this workspace
+
+# Host · run. $name is the display name.
+host-run-running = Running { $name }
+
+# Host · start. $runtime is the selected runtime.
+host-start-starting-the-vs-code-host-with = Starting the VS Code host with { $runtime }
+
+# Manifest · discover inventory. $error is the underlying error.
+manifest-discover-inventory-invalid-command-declarations = Invalid command declarations: { $error }
+
+# Manifest · discover inventory. $old is the previous version or provider. $ext is the filename extension. $id is the extension identifier.
+manifest-discover-inventory-viewer-for-overridden-by = { $old }: viewer for { $ext } overridden by { $id }
+
+# Manifest · read extension. $label is the display label.
+manifest-read-extension-chat-with = Chat with { $label }…
+
+# Manifest · read extension. $label is the display label.
+manifest-read-extension-inspect-definitions = Inspect { $label } Definitions…
+
+# Manifest · read extension. $kind is the item type.
+manifest-read-extension-run-task = Run { $kind } Task…
+
+# Manifest · restricted description. $id is the extension identifier.
+manifest-restricted-description-requires-which-is-disabled-in = Requires { $id }, which is disabled in Restricted Mode.
+
+# Extension install · install dependencies. $id is the extension identifier. $dependency is the required extension.
+extension-install-install-dependencies-requires = { $id } requires { $dependency }
+
+# Extension install · ensure dependency. $name is the display name.
+extension-install-ensure-dependency-no-compatible-release-for = No compatible release for { $name }
+
+# Extension inventory · approved with stage. $id is the extension identifier.
+extension-inventory-approved-with-stage-is-blocked-by-extension-policy = { $id } is blocked by extension policy
+
+# Extension inventory · approved with stage. $id is the extension identifier. $reason is the explanation from the dependency check.
+extension-inventory-approved-with-stage-requires = { $id } requires { $reason }
+
+# File drag · start file drag. $count is the number of entries.
+file-drag-start-file-drag-items = { $count } items
+
+# File drag · collection drag. $count is the number of entries.
+file-drag-collection-drag-items = { $count } items
+
+# Folder sizes · update. $path is the affected path.
+folder-sizes-update-scan = Scan { $path }
+
+# Folder sizes · scan local. $path is the affected path.
+folder-sizes-scan-local-read = Read { $path }
+
+# Git client · call. $context is the operation that timed out. $seconds is the duration in seconds.
+git-client-call-s-limit = { $context } ({ $seconds }s limit)
+
+# Hex file · save. $rollback is the rollback error.
+hex-file-save-save-failed-and-could-not-restore = Save failed and could not restore the affected bytes: { $rollback }
+
+# Hex view · render byte inspector. $hex is the hexadecimal representation. $value is the displayed value.
+hex-view-render-byte-inspector-byte-0x-dec = Byte 0x{ $hex } · { $value } dec
+
+# Hex view · render byte inspector. $hex is the hexadecimal representation. $value is the displayed value.
+hex-view-render-byte-inspector-0x-dec = 0x{ $hex } · { $value } dec
+
+# Hex view · render. $count is the number of entries.
+hex-view-render-modified-bytes-f2-to-save = { $count } modified bytes · F2 to save
+
+# Icon theme · confined file. $path is the affected path.
+icon-theme-confined-file-missing-theme-asset = Missing theme asset: { $path }
+
+# Keystrokes · render presentation keystroke. $label is the display label.
+keystrokes-render-presentation-keystroke-keystroke = Keystroke { $label }
+
+# Lsp · status. $name is the display name.
+lsp-status-starting = Starting { $name }…
+
+# Lsp · status. $name is the display name.
+lsp-status-1-diagnostic = { $name } · 1 diagnostic
+
+# Lsp · status. $name is the display name. $count is the number of entries.
+lsp-status-diagnostics = { $name } · { $count } diagnostics
+
+# External projection · project with metadata. $e is the underlying error.
+external-projection-project-with-metadata-native-projection-failed = Native projection failed: { $e }
+
+# Projection · map diagnostics. $error is the underlying error.
+projection-map-diagnostics-virtual-document = Virtual document: { $error }
+
+# Responses · handle message. $method is the unsupported request name.
+responses-handle-message-dotdir-does-not-support = DotDir does not support { $method }
+
+# Responses · handle message. $error is the underlying error.
+responses-handle-message-could-not-prepare-import-updates = Could not prepare import updates: { $error }
+
+# Marketplace · extension marketplace. $requester is the requesting extension. $version is the version number. $id is the extension identifier.
+marketplace-extension-marketplace-requested-version-of-installing-it = { $requester } requested version { $version } of { $id }. Installing it can also install dependencies and allow extension code to run with your permissions.
+
+# Marketplace · extension marketplace. $id is the extension identifier.
+marketplace-extension-marketplace-install-detail = Install { $id }?
+
+# Marketplace · confirm extension uninstall. $id is the extension identifier. $list is the affected extensions.
+marketplace-uninstall-dependents = These installed extensions require { $id } and may stop working:
+
+    { $list }
+
+# Marketplace · confirm extension uninstall. $count is the number of entries.
+marketplace-confirm-extension-uninstall-and-more = { "" }
+    …and { $count } more
+
+# Marketplace · confirm extension uninstall. $id is the extension identifier.
+marketplace-confirm-extension-uninstall-uninstall-detail = Uninstall { $id }?
+
+# Marketplace · runtime install hint. $source is the origin shown to the user.
+marketplace-runtime-download-hint = Install with runtime reuses installed tools. If needed, it downloads the signed VS Code adapter from the marketplace and Node.js from { $source }.
+
+# Marketplace · handle marketplace. $id is the extension identifier.
+marketplace-handle-marketplace-uninstalled = Uninstalled { $id }
+
+# Marketplace · handle marketplace. $id is the extension identifier. $version is the version number.
+marketplace-handle-marketplace-installed = Installed { $id } { $version }
+
+# Marketplace · handle marketplace. $message is the original message.
+marketplace-handle-marketplace-extension-install = Extension install: { $message }
+
+# Marketplace · handle marketplace. $message is the original message.
+marketplace-handle-marketplace-extension-package-install = Extension package install: { $message }
+
+# Marketplace · render marketplace. $installed is the installed version or count. $bundled is the number of bundled extensions.
+marketplace-render-marketplace-installed-bundled = { $installed } installed · { $bundled } bundled
+
+# Marketplace · render marketplace. $count is the number of entries.
+marketplace-render-marketplace-results = { $count } results
+
+# Marketplace · render marketplace. $count is the number of entries.
+marketplace-render-marketplace-updates-available = Updates Available ({ $count })
+
+# Marketplace · render market detail. $target is the target of this operation.
+marketplace-render-market-detail-platform = Platform  { $target }
+
+# Marketplace · render market detail. $version is the version number.
+marketplace-render-market-detail-installed-version = Installed version  { $version }
+
+# Marketplace · market install controls. $reason is the explanation from the dependency check.
+marketplace-market-install-controls-installed-extension-blocked = Installed extension blocked. { $reason }
+
+# Marketplace · market install controls. $version is the version number.
+marketplace-market-install-controls-update-to = Update to { $version }
+
+# Marketplace · market install controls. $version is the version number.
+marketplace-market-install-controls-installed = Installed { $version }
+
+# Media · load gallery. $e is the underlying error.
+media-load-gallery-cannot-read-gallery = Cannot read gallery: { $e }
+
+# Media · set native. $e is the underlying error.
+media-set-native-cannot-play-this-video = Cannot play this video: { $e }
+
+# Mounts · run. $name is the display name.
+mounts-run-starting = Starting { $name }
+
+# Native language · run. $name is the display name.
+native-language-run-cannot-run = Cannot run { $name }
+
+# Native package · verify with id. $target is the target of this operation.
+native-package-verify-with-id-no-provider-binary-for = No provider binary for { $target }
+
+# Native package · from packages. $id is the extension identifier. $name is the display name. $other is the existing provider.
+native-package-from-packages-already-registered-by = { $id }: { $name } already registered by { $other }
+
+# Node runtime · matches. $s is the supplied version range.
+node-runtime-matches-invalid-engines-node-range = Invalid engines.node range { $s }
+
+# Node runtime · choose. $s is the supplied version range.
+node-runtime-choose-invalid-engines-node-range = Invalid engines.node range { $s }
+
+# Node runtime · choose. $ranges is the requested version ranges.
+node-runtime-choose-conflicting-node-js-requirements-dotdir-needs-22-15 = Conflicting Node.js requirements. DotDir needs >=22.15 and the extension group requires { $ranges }
+
+# Node runtime · resolve. $ranges is the requested version ranges.
+node-runtime-resolve-no-installed-node-js-matches-22-15-and = No installed Node.js matches >=22.15 and { $ranges }. Open Manage Node.js Runtimes.
+
+# Open vsx features · features. $target is the target of this operation.
+open-vsx-features-features-dotdir-advertises-within-the-requested = DotDir advertises { $target }, within the requested range. Individual APIs may vary.
+
+# Open vsx features · features. $target is the target of this operation.
+open-vsx-features-features-version-mismatch-dotdir-advertises-this = Version mismatch. DotDir advertises { $target }. This extension may use unavailable APIs.
+
+# Open vsx features · features. $target is the target of this operation.
+open-vsx-features-features-could-not-interpret-this-requirement-dotdir = Could not interpret this requirement. DotDir advertises { $target }.
+
+# Operations · remove quarantine. $path is the affected path.
+operations-remove-quarantine-removing-quarantine-from = Removing quarantine from { $path }
+
+# Operations · create entry. $path is the affected path.
+operations-create-entry-creating = Creating { $path }
+
+# Operations · transfer. $path is the affected path.
+operations-transfer-creating = Creating { $path }
+
+# Operations · update progress. $done is the completed file count. $total is the total number of files.
+operations-update-progress-files = { $done } / { $total } files
+
+# Moves · status. $path is the affected path. $reason is the explanation from the dependency check.
+moves-status-moved = Moved { $path } • { $reason }
+
+# Moves · prepare. $path is the affected path.
+moves-prepare-move-source-changed = Move source changed: { $path }
+
+# Panel menu · confirm unmount. $name is the display name. $warning is the optional platform warning.
+panel-menu-confirm-unmount-unmount-close-files-on-this = Unmount { $name }? Close files on this drive first. No files will be deleted.{ $warning }
+
+# Panel menu · confirm unmount. $name is the display name. $e is the underlying error.
+panel-menu-confirm-unmount-could-not-unmount = Could not unmount { $name }: { $e }
+
+# Panels · panel item. $kind is the item type. $bytes is the file size in bytes. $modified is the last modification time. $mode is the current mode.
+panels-panel-item-bytes-mode = { $kind }; { $bytes } bytes; { $modified }; mode { $mode }
+
+# Policy · report. $count is the number of entries.
+policy-report-approved-archives = { $count } approved archives
+
+# Policy · report. $summary is the approval list summary. $local is the local installation policy. $catalogs is the marketplace access policy. $pins is the archive verification policy. $updates is the extension update policy. $node is the runtime download policy. $desktop is the application update policy. $source is the origin shown to the user. $status is the current status text. $age is seconds since the last check.
+policy-report-local-vsix-installation-marketplaces-package-integrity = { $summary }
+
+    Local VSIX installation: { $local }
+    Marketplaces: { $catalogs }
+    Package integrity: { $pins }
+    Extension updates: { $updates }
+    Node.js downloads: { $node }
+    Application updates: { $desktop }
+    Machine source: { $source }
+    Last machine check { $status }, { $age }s ago. Rechecked every 15 seconds. Reopen to refresh.
+
+# Policy · approval summary. $source is the origin shown to the user.
+policy-approval-summary-extensions-are-blocked-because-the-approval = { $source }
+
+    Extensions are blocked because the approval list could not be read. Check permissions and JSON syntax at the source.
+
+# Policy · verify digest. $key is the relevant configuration key.
+policy-verify-digest-no-administrator-approved-sha-256-for = No administrator-approved SHA-256 for { $key }
+
+# Remote connections · secret label. $field is the form field label.
+remote-connections-secret-label-new-optional = New { $field } (optional)
+
+# Remote connections · render remote connections. $name is the display name.
+remote-connections-render-remote-connections-provider-unavailable = { $name } · Provider unavailable
+
+# State db · connection. $path is the affected path.
+state-db-connection-opening = Opening { $path }
+
+# System open · menu actions. $folder is the selected folder. $manager is the system file manager.
+system-open-menu-actions-open-in = Open { $folder } in { $manager }
+
+# Progress · label. $n is the displayed number.
+progress-label-running-n = Running · { $n }%
+
+# Progress · label. $n is the displayed number.
+progress-label-error = Error · { $n }%
+
+# Progress · label. $n is the displayed number.
+progress-label-warning = Warning · { $n }%
+
+# Textmate · from packages. $err is the underlying error.
+textmate-from-packages-cannot-load-fallback-grammars = Cannot load fallback grammars: { $err }
+
+# Ui · file suggestion. $first is the first item in the range. $rest is the remainder of the name.
+ui-file-suggestion-add-support = Add { $first }{ $rest } support
+
+# Ui · file suggestion. $id is the extension identifier.
+ui-file-suggestion-review-in-extensions-right-click-for-alternatives = Review { $id } in Extensions. Right-click for alternatives and dismissal.
+
+# Ui · file suggestion. $package is the package identifier.
+ui-file-suggestion-view = View { $package }
+
+# Ui · file suggestion. $id is the extension identifier.
+ui-file-suggestion-don-t-suggest-again = Don’t suggest { $id } again
+
+# Dialogs · render modal. $name is the display name.
+dialogs-render-modal-group = { $name } Group
+
+# Dialogs · render modal. $name is the display name. $pid is the process identifier. $path is the affected path.
+dialogs-render-modal-pid-unsaved-work-in-this-process = { $name }
+    PID { $pid }
+
+    Unsaved work in this process may be lost. DotDir will retry the operation on { $path } after the process exits.
+
+# Dialogs · render modal. $suffixes is the supported filename extensions.
+dialogs-render-modal-archive-extension = Archive extension · { $suffixes }
+
+# Dialogs · render modal. $name is the display name. $patterns is the number of file patterns.
+dialogs-render-modal-file-patterns = { $name } · { $patterns } file patterns
+
+# Settings · native settings. $source is the origin shown to the user.
+settings-native-settings-distribution-source = Distribution source  { $source }
+
+# Settings · icon theme controls. $name is the display name.
+settings-icon-theme-controls-file-icons = File icons: { $name }
+
+# Terminal panel · render terminal. $title is the displayed title. $code is the process exit code.
+terminal-panel-render-terminal-exited-with-code = { $title } — Exited with code { $code }
+
+# Updates · runtime ranges. $d is the missing dependency.
+updates-runtime-ranges-missing-dependency = Missing dependency { $d }
+
+# Viewer presentation · render. $title is the displayed title.
+viewer-presentation-render-viewer-presentation = Viewer presentation, { $title }
+
+# Virtual panel · render listing. $count is the number of entries. $detail is additional status text.
+virtual-panel-render-listing-items = { $count } items  ·  { $detail }
+
+# Virtual panel · render listing. $count is the number of entries. $marked is the number of marked entries.
+virtual-panel-render-listing-items-marked = { $count } items · { $marked } marked
+
+# Virtual panel · render listing. $marked is the number of marked entries. $detail is additional status text.
+virtual-panel-render-listing-marked = { $marked } marked · { $detail }
+
+# Vscode theme · read json. $path is the affected path.
+vscode-theme-read-json-cannot-read = Cannot read { $path }
+
+# Vscode theme · read json. $path is the affected path.
+vscode-theme-read-json-invalid-json-theme-data-in = Invalid JSON theme data in { $path }
+
+# Settings help for REPLACEMENT HELP. Preserve literal examples and placeholders.
+replace-help = { "Leave empty to delete matches. Regex supports $1, ${name}, $$ and \\n. Archives, BOM and non-UTF-8 disk matches are read-only." }
+
+# Settings help for builtin. Preserve literal examples and placeholders.
+prompt-help = { "Customize the command line and terminal transcript. Leave blank for the shell extension default. `*` applies to all shells unless overridden. Try `{time:%H:%M}`, `{date}`, `{vcs}`, `{if:error}exit {exit}{end}` or `{duration}`. Use `{user}`, `{host}`, `{shell}`, `{path}`, `{shortPath}` (home as ~), or `{folder}`. Set colors with `{fg:cyan}`, `{bg:#234567}` and `{reset}`. A space follows automatically. Example: `{fg:green}{user}@{host}{reset} {fg:cyan}{folder}>`" }
+
+# Settings help for builtin. Preserve literal examples and placeholders.
+file-groups-help = { "Ordered file groups and selection presets. First matching top or bottom group wins. Use preset for selection only. Example: [{\"name\":\"Sources\",\"masks\":\"*.rs;*.ts\",\"position\":\"top\"}]" }
+
+# Confirm closing a window. $count is the number of terminals with work.
+terminal-close-work = { $count ->
+        [one] 1 terminal has
+       *[other] { $count } terminals have
+    } running or pending work. Closing may interrupt it. Commands will not resume after restart. Continue?
+
+# Name search summary. $count selects the plural and $shown includes grouping separators.
+search-items-total = { $shown } { $count ->
+        [one] item
+       *[other] items
+    }
+
+# Content search summary. $count and $files select plurals. $shown and $fileTotal are their grouped values.
+search-results-total = { $shown } { $count ->
+        [one] result
+       *[other] results
+    } in { $fileTotal } { $files ->
+        [one] file
+       *[other] files
+    }
+
+# Button to remove a diff hunk from the index.
+git-hunk-unstage = Unstage hunk
+
+# Button to stage a diff hunk.
+git-hunk-stage = Stage hunk
+
+# Workspace edit rollback. $label identifies the failed step, $error describes it, $restored counts restored files, $remaining lists earlier effects.
+edit-plan-failed = Failed at { $label }: { $error }. Restored { $restored } file(s). Prior effects remaining: { $remaining }
+
+# No earlier edits remain after rollback.
+edit-plan-no-effects = none
+
+# Marketplace name for dotdirfm.astro before installation.
+listing-astro-name = Astro for .dir
+
+# Marketplace description for dotdirfm.astro before installation.
+listing-astro-description = Astro syntax highlighting and native TypeScript navigation, completion and diagnostics. No Node.js required.
+
+# Marketplace name for dotdirfm.dmg before installation.
+listing-dmg-name = DMG Images
+
+# Marketplace description for dotdirfm.dmg before installation.
+listing-dmg-description = Browse Apple disk images as read-only folders using 7-Zip.
+
+# Marketplace name for dotdirfm.font before installation.
+listing-font-name = Font Viewer
+
+# Marketplace description for dotdirfm.font before installation.
+listing-font-description = Open ttf, otf, ttc, otc, woff, woff2 files in the Font Viewer with F3.
+
+# Marketplace description for dotdirfm.git before installation.
+listing-git-description = Show repository status, inspect changes and manage commits.
+
+# Marketplace name for dotdirfm.iso before installation.
+listing-iso-name = ISO Images
+
+# Marketplace description for dotdirfm.iso before installation.
+listing-iso-description = Browse ISO 9660 images as read-only folders.
+
+# Marketplace name for dotdirfm.json-language before installation.
+listing-json-language-name = JSON Language Service
+
+# Marketplace description for dotdirfm.json-language before installation.
+listing-json-language-description = Validate JSON, JSONC and JSON Lines against schemas and provide completions and hover information.
+
+# Marketplace name for dotdirfm.json before installation.
+listing-json-name = JSON and JSON5
+
+# Marketplace description for dotdirfm.json before installation.
+listing-json-description = JSON5 completion, hover, diagnostics, outline and semantic tokens, plus JSON and JSONC schema support from JSON Language Service.
+
+# Marketplace name for dotdirfm.material-icons before installation.
+listing-material-icons-name = Material Icons for DotDir
+
+# Marketplace description for dotdirfm.material-icons before installation.
+listing-material-icons-description = Unofficial Material Icon Theme port with framework packs, custom colors and file associations.
+
+# Marketplace name for dotdirfm.npm before installation.
+listing-npm-name = npm Dependency Manager
+
+# Marketplace description for dotdirfm.npm before installation.
+listing-npm-description = Complete package.json and pnpm catalog versions, compare installed and locked dependencies, and review security fixes for npm and pnpm.
+
+# Marketplace name for dotdirfm.pdf before installation.
+listing-pdf-name = PDF Viewer
+
+# Marketplace description for dotdirfm.pdf before installation.
+listing-pdf-description = Open pdf files in the PDF Viewer with F3.
+
+# Marketplace name for dotdirfm.processes before installation.
+listing-processes-name = Processes
+
+# Marketplace description for dotdirfm.processes before installation.
+listing-processes-description = Inspect running processes, CPU and memory usage, and terminate selected processes.
+
+# Marketplace name for dotdirfm.remote before installation.
+listing-remote-name = Remote Connections
+
+# Marketplace description for dotdirfm.remote before installation.
+listing-remote-description = Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.
+
+# Marketplace name for dotdirfm.rust before installation.
+listing-rust-name = Rust for .dir
+
+# Marketplace description for dotdirfm.rust before installation.
+listing-rust-description = Rust navigation, diagnostics, completion and semantic highlighting with the installed rust-analyzer. Native syntax highlighting comes from Tree-sitter Languages.
+
+# Marketplace name for dotdirfm.sevenz before installation.
+listing-sevenz-name = 7-Zip Archives
+
+# Marketplace description for dotdirfm.sevenz before installation.
+listing-sevenz-description = Browse, create and edit 7-Zip archives as folders.
+
+# Marketplace name for dotdirfm.sqlite before installation.
+listing-sqlite-name = SQLite Browser
+
+# Marketplace description for dotdirfm.sqlite before installation.
+listing-sqlite-description = Open db, db3, sqlite, sqlite3 files in the SQLite Browser with F3.
+
+# Marketplace name for dotdirfm.svelte before installation.
+listing-svelte-name = Svelte for .dir
+
+# Marketplace description for dotdirfm.svelte before installation.
+listing-svelte-description = Navigate Svelte scripts, runes, components and template expressions with native TypeScript. No Node.js required.
+
+# Marketplace name for dotdirfm.svn before installation.
+listing-svn-name = Subversion for DotDir
+
+# Marketplace description for dotdirfm.svn before installation.
+listing-svn-description = Subversion working copy status, diffs, history, update and commit in DotDir. Requires the svn command-line client.
+
+# Marketplace name for dotdirfm.tar before installation.
+listing-tar-name = TAR Archives
+
+# Marketplace description for dotdirfm.tar before installation.
+listing-tar-description = Browse TAR archives, including compressed archives.
+
+# Marketplace name for dotdirfm.textmate before installation.
+listing-textmate-name = TextMate Languages
+
+# Marketplace description for dotdirfm.textmate before installation.
+listing-textmate-description = Syntax highlighting for over 250 languages, including XML, C#, SQL, Ruby and JSX.
+
+# Marketplace description for dotdirfm.toml before installation.
+listing-toml-description = TOML validation, schema completion, hover, formatting and navigation with a bundled native language server.
+
+# Marketplace name for dotdirfm.tree-sitter before installation.
+listing-tree-sitter-name = Tree-sitter Languages
+
+# Marketplace description for dotdirfm.tree-sitter before installation.
+listing-tree-sitter-description = Native syntax highlighting and structural parsing.
+
+# Marketplace name for dotdirfm.typescript before installation.
+listing-typescript-name = TypeScript and JavaScript for .dir
+
+# Marketplace description for dotdirfm.typescript before installation.
+listing-typescript-description = Native language intelligence for TypeScript, JavaScript, JSX and projected documents. No Node.js required.
+
+# Marketplace name for dotdirfm.vscode-adapter before installation.
+listing-vscode-adapter-name = VS Code Compatibility
+
+# Marketplace description for dotdirfm.vscode-adapter before installation.
+listing-vscode-adapter-description = Runs VS Code extensions in supervised Node.js sessions.
+
+# Marketplace name for dotdirfm.vue before installation.
+listing-vue-name = Vue for .dir
+
+# Marketplace description for dotdirfm.vue before installation.
+listing-vue-description = Navigate Vue scripts, props, components and template expressions with native TypeScript. No Node.js required.
+
+# Marketplace description for dotdirfm.yaml before installation.
+listing-yaml-description = YAML validation, schema completion, hover, formatting and navigation with a bundled native language server.
+
+# Marketplace name for dotdirfm.zip before installation.
+listing-zip-name = ZIP Archives
+
+# Marketplace description for dotdirfm.zip before installation.
+listing-zip-description = Browse and create ZIP archives.
+
+# Shell prompt picker label for the built-in Minimal preset.
+prompt-minimal-label = Minimal
+
+# Shell prompt picker description for the built-in Minimal preset.
+prompt-minimal-description = Just the folder and an arrow. The arrow turns red after a failed command.
+
+# Shell prompt picker label for the built-in Classic preset.
+prompt-classic-label = Classic
+
+# Shell prompt picker description for the built-in Classic preset.
+prompt-classic-description = User, host and home-relative path.
+
+# Shell prompt picker description for the built-in Robby preset.
+prompt-robby-description = An Oh My Zsh-inspired arrow, folder, branch and dirty marker.
+
+# Shell prompt picker label for the built-in Worktree preset.
+prompt-worktree-label = Worktree
+
+# Shell prompt picker description for the built-in Worktree preset.
+prompt-worktree-description = Path, branch, staged, unstaged, untracked and conflicting files, plus incoming and outgoing commits.
+
+# Shell prompt picker label for the built-in Clock preset.
+prompt-clock-label = Clock
+
+# Shell prompt picker description for the built-in Clock preset.
+prompt-clock-description = Local time, folder and the previous command duration.
+
+# Shell prompt picker label for the built-in Blocks preset.
+prompt-blocks-label = Blocks
+
+# Shell prompt picker description for the built-in Blocks preset.
+prompt-blocks-description = Colored segments for the shell, folder and branch. No special font required.
+
+# Value in the organization policy report.
+policy-status-allowed = allowed
+
+# Value in the organization policy report.
+policy-status-blocked = blocked
+
+# Value in the organization policy report.
+policy-status-successful = successful
+
+# Value in the organization policy report.
+policy-status-failed = failed
+
+# Value in the organization policy report.
+policy-status-offline = offline
+
+# Value in the organization policy report.
+policy-status-restricted = restricted
+
+# Value in the organization policy report.
+policy-status-default = default

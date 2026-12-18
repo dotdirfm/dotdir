@@ -140,8 +140,12 @@ impl FolderSizes {
                                 old.stale = true;
                                 old.watch = None;
                             }
-                            return Err(error)
-                                .with_context(|| format!("Scan {}", scan.path.display()));
+                            return Err(error).with_context(|| {
+                                crate::tr!(
+                                    "folder-sizes-update-scan",
+                                    path = scan.path.display().to_string()
+                                )
+                            });
                         }
                     }
                 }
@@ -237,13 +241,26 @@ fn scan_local(
     let mut pending = vec![path.to_path_buf()];
     while let Some(path) = pending.pop() {
         ensure!(!cancel.is_cancelled(), "Scan cancelled");
-        for entry in fs::read_dir(&path).with_context(|| format!("Read {}", path.display()))? {
+        for entry in fs::read_dir(&path).with_context(|| {
+            crate::tr!(
+                "folder-sizes-scan-local-read",
+                path = path.display().to_string()
+            )
+        })? {
             ensure!(!cancel.is_cancelled(), "Scan cancelled");
-            let entry = entry.with_context(|| format!("Read {}", path.display()))?;
+            let entry = entry.with_context(|| {
+                crate::tr!(
+                    "folder-sizes-scan-local-read",
+                    path = path.display().to_string()
+                )
+            })?;
             // DirEntry::metadata does not follow symbolic links.
-            let metadata = entry
-                .metadata()
-                .with_context(|| format!("Read {}", entry.path().display()))?;
+            let metadata = entry.metadata().with_context(|| {
+                crate::tr!(
+                    "folder-sizes-scan-local-read",
+                    path = entry.path().display().to_string()
+                )
+            })?;
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;

@@ -644,106 +644,133 @@ pub fn report() -> String {
     };
     let managed = machine.policy.allowed.is_some();
     let user = USER.read().unwrap();
-    let local = if machine.policy.distribution.allow_local == Some(false) {
-        "blocked"
+    let local_blocked = machine.policy.distribution.allow_local == Some(false);
+    let local = if local_blocked {
+        tr_static!("policy-status-blocked")
     } else {
-        "allowed"
+        tr_static!("policy-status-allowed")
     };
     let age = LAST_CHECK.read().unwrap().elapsed().as_secs();
     let status = if machine.error.is_some() {
-        "failed"
+        tr_static!("policy-status-failed")
     } else {
-        "successful"
+        tr_static!("policy-status-successful")
     };
     let distribution = &machine.policy.distribution;
     let pins = distribution
         .extension_package_hashes
         .as_ref()
-        .map(|m| format!("{} approved archives", m.len()))
+        .map(|m| crate::tr!("policy-report-approved-archives", count = m.len()))
         .unwrap_or_else(|| {
-            if local == "blocked" {
-                "no approved archives".into()
+            if local_blocked {
+                tr_static!("policy-report-no-approved-archives").into()
             } else {
-                "not configured".into()
+                tr_static!("policy-report-not-configured").into()
             }
         });
     let catalogs = if distribution.marketplace.is_some() {
-        "organization registry"
+        tr_static!("policy-report-organization-registry")
     } else if distribution
         .allowed_marketplaces
         .as_ref()
         .is_some_and(Vec::is_empty)
     {
-        "offline"
+        tr_static!("policy-status-offline")
     } else if distribution.allowed_marketplaces.is_some() {
-        "restricted"
+        tr_static!("policy-status-restricted")
     } else {
-        "default"
+        tr_static!("policy-status-default")
     };
     let updates = if distribution.extensions().is_ok() {
-        "allowed"
+        tr_static!("policy-status-allowed")
     } else {
-        "blocked"
+        tr_static!("policy-status-blocked")
     };
     let node = if distribution.node().is_ok() {
-        "allowed"
+        tr_static!("policy-status-allowed")
     } else {
-        "blocked"
+        tr_static!("policy-status-blocked")
     };
     let desktop = distribution
         .update_mode
         .map(UpdateMode::name)
-        .unwrap_or("user preference");
+        .unwrap_or(tr_static!("policy-report-user-preference"));
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
-    format!(
-        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nPackage integrity: {pins}\nExtension updates: {updates}\nNode.js downloads: {node}\nApplication updates: {desktop}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
+    crate::tr!(
+        "policy-report-local-vsix-installation-marketplaces-package-integrity",
+        summary = summary.to_string(),
+        local = local.to_string(),
+        catalogs = catalogs.to_string(),
+        pins = pins.to_string(),
+        updates = updates.to_string(),
+        node = node.to_string(),
+        desktop = desktop.to_string(),
+        source = source.to_string(),
+        status = status.to_string(),
+        age = age
     )
 }
 
 fn approval_summary(snapshot: &Snapshot, managed: bool) -> String {
     let Some(rules) = &snapshot.policy.allowed else {
-        return "No extension approval list is configured. Workspace Trust still applies.".into();
+        return tr_static!("policy-approval-summary-no-extension-approval-list-is-configured")
+            .into();
     };
     let source = if managed {
-        "Managed by your organization. Machine rules override User settings."
+        tr_static!("policy-approval-summary-managed-by-your-organization-machine-rules")
     } else {
-        "No machine approval list. Using extensions.allowed in User settings."
+        tr_static!("policy-approval-summary-no-machine-approval-list-using-extensions-allowed")
     };
     // Parser errors can contain arbitrary input. Never copy them into diagnostics.
     if snapshot.error.is_some() {
-        return format!(
-            "{source}\n\nExtensions are blocked because the approval list could not be read. Check permissions and JSON syntax at the source."
+        return crate::tr!(
+            "policy-approval-summary-extensions-are-blocked-because-the-approval",
+            source = source.to_string()
         );
     }
     let mut lines = vec![
         source.to_owned(),
         String::new(),
-        "Allowed Extensions".into(),
+        tr_static!("policy-approval-summary-allowed-extensions").into(),
     ];
     for (id, rule) in &rules.0 {
         let value = match rule {
-            Rule::Allow(true) => "all versions".into(),
+            Rule::Allow(true) => tr_static!("policy-approval-summary-all-versions").into(),
             Rule::Allow(false) => "blocked".into(),
-            Rule::Channel(_) => "stable releases".into(),
+            Rule::Channel(_) => tr_static!("policy-approval-summary-stable-releases").into(),
             Rule::Versions(v) => v.join(", "),
         };
         lines.push(format!("{id} — {value}"));
     }
     if !rules.0.contains_key("*") {
-        lines.push("Unmatched extensions are blocked.".into());
+        lines.push(tr_static!("policy-approval-summary-unmatched-extensions-are-blocked").into());
     }
     lines.join("\n")
 }
 
 #[test]
 fn organization_report_distinguishes_sources_and_redacts_errors() {
-    assert!(approval_summary(&Snapshot::default(), false).contains("No extension"));
+    assert!(
+        approval_summary(&Snapshot::default(), false).contains(tr_static!(
+            "policy-approval-summary-no-extension-approval-list-is-configured"
+        ))
+    );
     let s = Snapshot::load(from_string(r#"{"sample.tool":["1.0.0"]}"#));
-    assert!(approval_summary(&s, true).contains("Machine rules override"));
-    assert!(approval_summary(&s, false).contains("User settings"));
+    assert!(approval_summary(&s, true).contains(tr_static!(
+        "policy-approval-summary-managed-by-your-organization-machine-rules"
+    )));
+    assert!(approval_summary(&s, false).contains(tr_static!(
+        "policy-approval-summary-no-machine-approval-list-using-extensions-allowed"
+    )));
     assert!(approval_summary(&s, true).contains("sample.tool — 1.0.0"));
     let message = approval_summary(&Snapshot::load(Err(anyhow::anyhow!("secret"))), true);
-    assert!(message.contains("blocked") && !message.contains("secret"));
+    assert!(
+        message.contains(&crate::tr!(
+            "policy-approval-summary-extensions-are-blocked-because-the-approval",
+            source =
+                tr_static!("policy-approval-summary-managed-by-your-organization-machine-rules")
+        )) && !message.contains("secret")
+    );
 }
 
 impl Snapshot {
@@ -793,7 +820,12 @@ impl Snapshot {
             .extension_package_hashes
             .as_ref()
             .and_then(|hashes| hashes.get(&key))
-            .with_context(|| format!("No administrator-approved SHA-256 for {key}"))?;
+            .with_context(|| {
+                crate::tr!(
+                    "policy-verify-digest-no-administrator-approved-sha-256-for",
+                    key = key.to_string()
+                )
+            })?;
         ensure!(
             expected.eq_ignore_ascii_case(digest),
             "Package SHA-256 differs from organization policy for {key}"

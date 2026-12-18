@@ -107,7 +107,14 @@ fn catalogs_and_call_sites() {
         .parent()
         .unwrap();
     for base in ["crates", "extensions/marketplace", "extensions/embedded"] {
-        for dir in fs::read_dir(root.join(base)).unwrap().flatten() {
+        // Native extensions may own nested crates, such as the JSON syntax library.
+        for dir in walkdir::WalkDir::new(root.join(base))
+            .min_depth(1)
+            .max_depth(2)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        {
             let locales = dir.path().join("locales");
             if !locales.is_dir() {
                 continue;

@@ -10,16 +10,24 @@ const FILE_LIMIT: u64 = 64 << 20;
 const ARCHIVE_BUDGET: u64 = 512 << 20;
 const MEMBER_LIMIT: usize = 250_000;
 pub const LIMIT: usize = 10_000;
-pub const MODES: [&str; 3] = ["Text", "Regular expression", "Hex bytes"];
-pub const ENCODINGS: [&str; 7] = [
-    "Automatic",
-    "UTF-8",
-    "UTF-16LE",
-    "UTF-16BE",
-    "Windows-1252",
-    "Windows-1251",
-    "Try common encodings",
-];
+pub static MODES: std::sync::LazyLock<[&str; 3]> = std::sync::LazyLock::new(|| {
+    [
+        tr_static!("search-engine-modes-text"),
+        tr_static!("search-engine-modes-regular-expression"),
+        tr_static!("search-engine-modes-hex-bytes"),
+    ]
+});
+pub static ENCODINGS: std::sync::LazyLock<[&str; 7]> = std::sync::LazyLock::new(|| {
+    [
+        tr_static!("search-engine-encodings-automatic"),
+        "UTF-8",
+        "UTF-16LE",
+        "UTF-16BE",
+        "Windows-1252",
+        "Windows-1251",
+        tr_static!("search-engine-encodings-try-common-encodings"),
+    ]
+});
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -267,17 +275,19 @@ impl Worker<'_> {
     }
     fn publish(&self, done: bool) {
         let state = if self.cancel.is_cancelled() {
-            "Stopped"
+            tr_static!("search-engine-publish-stopped")
         } else if self.at_limit() {
-            "First 10,000 matches"
+            tr_static!("search-engine-publish-first-10-000-matches")
         } else if done {
-            "Complete"
+            tr_static!("search-engine-publish-complete")
         } else {
-            "Searching…"
+            tr_static!("search-engine-publish-searching")
         };
-        let summary = format!(
-            "{state} · {} checked · {} skipped",
-            self.visited, self.skipped
+        let summary = crate::tr!(
+            "search-engine-publish-checked-skipped",
+            state = state.to_string(),
+            checked = self.visited,
+            skipped = self.skipped
         );
         let _ = self.send.send_blocking(Batch {
             groups: self.groups.take(),
@@ -452,7 +462,10 @@ impl Worker<'_> {
             && let Some(format) = format
         {
             if size > self.budget || size > FILE_LIMIT {
-                self.skip(format!("{} · nested archive limit", path.input_path()));
+                self.skip(crate::tr!(
+                    "search-engine-item-nested-archive-limit",
+                    path = path.input_path().to_string()
+                ));
                 return;
             }
             self.budget -= size;
@@ -1088,7 +1101,10 @@ mod tests {
             assert!(b.total >= previous);
             paths.extend(b.paths);
             if b.done {
-                assert!(b.summary.starts_with("Complete"));
+                assert!(
+                    b.summary
+                        .starts_with(tr_static!("search-engine-publish-complete"))
+                );
                 assert!(previous > 0, "expected a live update before completion");
                 return (b.total, paths);
             }
@@ -1180,7 +1196,11 @@ mod tests {
         let token = CancelToken::new();
         token.cancel();
         let (g, b) = search(q(), Default::default(), token);
-        assert!(g.is_empty() && b.summary.contains("Stopped"));
+        assert!(
+            g.is_empty()
+                && b.summary
+                    .contains(tr_static!("search-engine-publish-stopped"))
+        );
     }
 
     #[::core::prelude::v1::test]

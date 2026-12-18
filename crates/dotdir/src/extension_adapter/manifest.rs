@@ -374,9 +374,13 @@ pub(crate) fn discover_inventory(
                 match ActionManifest::deserialize(groups) {
                     Ok(actions) => actions,
                     Err(error) => {
-                        catalog
-                            .policy_blocks
-                            .insert(id.clone(), format!("Invalid command declarations: {error}"));
+                        catalog.policy_blocks.insert(
+                            id.clone(),
+                            crate::tr!(
+                                "manifest-discover-inventory-invalid-command-declarations",
+                                error = error.to_string()
+                            ),
+                        );
                         continue;
                     }
                 }
@@ -406,7 +410,12 @@ pub(crate) fn discover_inventory(
                     ext.trim_start_matches('.').to_ascii_lowercase(),
                     (id.clone(), root.clone(), label.into()),
                 ) {
-                    diagnostics.push(format!("{old}: viewer for {ext} overridden by {id}"));
+                    diagnostics.push(crate::tr!(
+                        "manifest-discover-inventory-viewer-for-overridden-by",
+                        old = old.to_string(),
+                        ext = ext.to_string(),
+                        id = id.to_string()
+                    ));
                 }
             }
         }
@@ -556,7 +565,7 @@ fn read_extension(
             manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.view.{id}"),
                 title: name.into(),
-                category: Some("View".into()),
+                category: Some(tr_static!("manifest-read-extension-view").into()),
                 enablement: None,
             });
         }
@@ -573,8 +582,11 @@ fn read_extension(
                 .unwrap_or(id);
             manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.chat.{id}"),
-                title: format!("Chat with {label}…"),
-                category: Some("Chat".into()),
+                title: crate::tr!(
+                    "manifest-read-extension-chat-with",
+                    label = label.to_string()
+                ),
+                category: Some(tr_static!("manifest-read-extension-chat").into()),
                 enablement: None,
             });
         }
@@ -588,7 +600,10 @@ fn read_extension(
             let label = provider["label"].as_str().unwrap_or(id);
             manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.mcp.{id}"),
-                title: format!("Inspect {label} Definitions…"),
+                title: crate::tr!(
+                    "manifest-read-extension-inspect-definitions",
+                    label = label.to_string()
+                ),
                 category: Some("MCP".into()),
                 enablement: None,
             });
@@ -602,8 +617,8 @@ fn read_extension(
         if let Some(kind) = definition["type"].as_str() {
             manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.task.{kind}"),
-                title: format!("Run {kind} Task…"),
-                category: Some("Tasks".into()),
+                title: crate::tr!("manifest-read-extension-run-task", kind = kind.to_string()),
+                category: Some(tr_static!("manifest-read-extension-tasks").into()),
                 enablement: None,
             });
         }
@@ -619,7 +634,7 @@ fn read_extension(
             manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.custom.{kind}"),
                 title: name.into(),
-                category: Some("Open With".into()),
+                category: Some(tr_static!("manifest-read-extension-open-with").into()),
                 enablement: None,
             });
         }
@@ -784,7 +799,12 @@ impl Extension {
     pub fn restricted_description(&self) -> Option<String> {
         self.blocked_dependency
             .as_ref()
-            .map(|id| format!("Requires {id}, which is disabled in Restricted Mode."))
+            .map(|id| {
+                crate::tr!(
+                    "manifest-restricted-description-requires-which-is-disabled-in",
+                    id = id.to_string()
+                )
+            })
             .or_else(|| self.trust.description.clone())
     }
 

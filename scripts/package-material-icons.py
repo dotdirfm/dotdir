@@ -115,6 +115,8 @@ def stage(folder, update_review=False):
     (folder / "extension.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True))
     (folder / "LICENSE.txt").write_bytes(license_text)
     (folder / "provenance.json").write_bytes(encoded(dict(**upstream, integrity=dependency["integrity"])))
+    for bundle in SOURCE.glob("package.nls*.json"):
+        shutil.copyfile(bundle, folder / bundle.name)
     for name in ("README.md", "icon.png", "NOTICE.txt", "LICENSE-APACHE.txt"):
         shutil.copyfile(SOURCE / name, folder / name)
 

@@ -1,4 +1,7 @@
 //! Shared native and freestanding guest JSON syntax. All offsets are UTF-8 bytes.
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 use jsonc_parser::{CollectOptions, ParseOptions, ast::Value as Ast, common::Ranged};
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +84,10 @@ pub fn duplicates(value: &Ast<'_>) -> Vec<Issue> {
                         diagnostics.push(Issue {
                             start: property.name.start(),
                             end: property.name.end(),
-                            message: format!("Duplicate object key \"{name}\"."),
+                            message: crate::tr!(
+                                "lib-walk-duplicate-object-key",
+                                name = name.to_string()
+                            ),
                         });
                     }
                     walk(&property.value, diagnostics);

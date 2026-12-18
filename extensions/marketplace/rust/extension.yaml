@@ -7,6 +7,10 @@ description: Rust navigation, diagnostics, completion and semantic highlighting 
   rust-analyzer. Native syntax highlighting comes from Tree-sitter Languages.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - language
@@ -41,7 +45,7 @@ contributes:
   configuration:
     properties:
       editor.rustProvider:
-        title: Rust Provider
+        title: '%editor.rustProvider.title%'
         type: string
         scope: language-overridable
         restricted: true
@@ -52,60 +56,58 @@ contributes:
         - external
         - disabled
         enumDescriptions:
-        - Use the installed rust-analyzer through this native extension.
-        - Use an enabled rust-analyzer VS Code extension instead.
-        - Turn off Rust language services.
-        description: Choose the language server for Rust. Changes apply to open editors.
-          Workspace overrides require trust.
+        - '%editor.rustProvider.enumDescriptions.0%'
+        - '%editor.rustProvider.enumDescriptions.1%'
+        - '%editor.rustProvider.enumDescriptions.2%'
+        description: '%editor.rustProvider.description%'
       rust-analyzer.server.path:
-        title: Server Path
+        title: '%rust-analyzer.server.path.title%'
         type: [string, "null"]
         default: null
         restricted: true
-        description: Path to the rust-analyzer executable or its directory. Leave unset
-          to find rust-analyzer through rustup, Cargo or PATH.
+        description: '%rust-analyzer.server.path.description%'
       rust-analyzer.check.command:
         type: string
         enum:
         - check
         - clippy
         default: check
-        description: Command used for diagnostics.
+        description: '%rust-analyzer.check.command.description%'
       rust-analyzer.check.extraArgs:
         type: array
         items:
           type: string
         default: []
-        description: Extra arguments passed to the check command.
+        description: '%rust-analyzer.check.extraArgs.description%'
       rust-analyzer.cargo.features:
         type: [array, string]
         default: []
-        description: Cargo features to enable, or all.
+        description: '%rust-analyzer.cargo.features.description%'
       rust-analyzer.cargo.allTargets:
         type: boolean
         default: true
-        description: Check all targets.
+        description: '%rust-analyzer.cargo.allTargets.description%'
       rust-analyzer.cargo.noDefaultFeatures:
         type: boolean
         default: false
-        description: Disable default Cargo features.
+        description: '%rust-analyzer.cargo.noDefaultFeatures.description%'
       rust-analyzer.cargo.extraEnv:
         type: object
         default: {}
-        description: Extra environment variables for Cargo.
+        description: '%rust-analyzer.cargo.extraEnv.description%'
       rust-analyzer.procMacro.enable:
         type: boolean
         default: true
-        description: Enable procedural macro expansion.
+        description: '%rust-analyzer.procMacro.enable.description%'
       rust-analyzer.diagnostics.enable:
         type: boolean
         default: true
-        description: Enable rust-analyzer diagnostics.
+        description: '%rust-analyzer.diagnostics.enable.description%'
       rust-analyzer.inlayHints.enable:
         type: boolean
         default: true
-        description: Show rust-analyzer inlay hints.
+        description: '%rust-analyzer.inlayHints.enable.description%'
       rust-analyzer.rustfmt.rangeFormatting.enable:
         type: boolean
         default: false
-        description: Format only the selection. Requires nightly rustfmt.
+        description: '%rust-analyzer.rustfmt.rangeFormatting.enable.description%'

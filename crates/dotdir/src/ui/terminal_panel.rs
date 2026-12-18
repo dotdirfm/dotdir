@@ -616,7 +616,11 @@ impl DotDir {
             let title = if let Some(status) = progress {
                 format!("{title} — {}", status.label())
             } else if let Some(code) = t.unread_exit {
-                format!("{title} — Exited with code {code}")
+                crate::tr!(
+                    "terminal-panel-render-terminal-exited-with-code",
+                    title = title.to_string(),
+                    code = code.to_string()
+                )
             } else if closed {
                 format!("{title} (exited)")
             } else {

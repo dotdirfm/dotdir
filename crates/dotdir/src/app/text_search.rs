@@ -271,11 +271,12 @@ impl DotDir {
                 m
             })
             .on_open_change(track("find-encoding"));
-        const MASK_HELP: &str = "Separate masks with ; or , and quote names containing either. Use ↑ ↓ for history and Shift+Delete to remove an entry.";
-        const EXCLUDE_HELP: &str =
-            "Use masks such as target;*.log or src/generated/**. Matching folders are skipped.";
-        const CONTENT_HELP: &str = "Leave empty to search by name. Use ↑ ↓ for history and Shift+Delete to remove an entry.";
-        const REPLACEMENT_HELP: &str = r"Leave empty to delete matches. Regex supports $1, ${name}, $$ and \n. Archives, BOM and non-UTF-8 disk matches are read-only.";
+        let mask_help: &str = tr_static!("text-search-mask-help-separate-masks-with-or");
+        let exclude_help: &str =
+            tr_static!("text-search-exclude-help-use-masks-such-as-target-log-or");
+        let content_help: &str =
+            tr_static!("text-search-content-help-leave-empty-to-search-by-name");
+        let replacement_help: &str = tr_static!("replace-help");
         let hint = |id: &'static str, title: &'static str, help: &'static str| {
             div().flex().items_center().gap_1().child(title).child(
                 div()
@@ -337,7 +338,7 @@ impl DotDir {
             .child(hint(
                 "mask-help",
                 tr_static!("text-search-find-form-file-masks"),
-                MASK_HELP,
+                mask_help,
             ))
             .child(
                 Input::new(&self.find.mask).suffix(
@@ -359,7 +360,7 @@ impl DotDir {
             .child(hint(
                 "exclude-help",
                 tr_static!("text-search-find-form-exclude-paths"),
-                EXCLUDE_HELP,
+                exclude_help,
             ))
             .child(Input::new(&self.find.exclude))
             .child(check!(
@@ -419,7 +420,7 @@ impl DotDir {
             .child(hint(
                 "content-help",
                 tr_static!("text-search-find-form-containing-optional"),
-                CONTENT_HELP,
+                content_help,
             ))
             .child(
                 div()
@@ -446,7 +447,7 @@ impl DotDir {
                 .child(hint(
                     "replacement-help",
                     tr_static!("text-search-find-form-replace-with"),
-                    REPLACEMENT_HELP,
+                    replacement_help,
                 ))
                 .child(
                     Input::new(&self.find.replacement).suffix(toggles().child(toggle(
@@ -618,7 +619,10 @@ impl DotDir {
         let page = Page {
             id,
             symbol: if status.query.replacement.is_some() {
-                format!("Replace · {}", status.query.label)
+                crate::tr!(
+                    "text-search-begin-search-replace",
+                    query = status.query.label.to_string()
+                )
             } else {
                 status.query.label.clone()
             },
@@ -838,10 +842,10 @@ impl DotDir {
             let h = &g.hits[j];
             let r = h.replacement.as_ref()?;
             box_ = box_
-                .child(format!(
-                    "{} · line {}",
-                    g.path.input_path(),
-                    h.position.line + 1
+                .child(crate::tr!(
+                    "text-search-replacement-preview-line",
+                    path = g.path.input_path().to_string(),
+                    lineNumber = h.position.line + 1
                 ))
                 .child(
                     div()
@@ -872,8 +876,9 @@ impl DotDir {
         if !page.pending.is_empty() {
             let n = page.pending.len();
             buttons = buttons
-                .child(format!(
-                    "Apply {n} replacements? Closed files will be saved."
+                .child(crate::tr!(
+                    "text-search-replacement-preview-apply-replacements-closed-files-will-be",
+                    n = n
                 ))
                 .child(self.primary_button(
                     "apply-replacements",
@@ -997,7 +1002,10 @@ impl DotDir {
                              cx: &mut Context<Self>| match result {
             Ok(_) => view.refresh_search(id, cx),
             Err(e) => view.error(
-                format!("Replacement failed. {e:#}. Refresh the results before retrying."),
+                crate::tr!(
+                    "text-search-apply-replacements-replacement-failed-refresh-the-results",
+                    e = format!("{e:#}")
+                ),
                 cx,
             ),
         };

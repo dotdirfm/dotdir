@@ -1,0 +1,116 @@
+{
+  "material-icon-theme.activeIconPack.description": {
+    "message": "Choose a framework pack to override the selected file icon theme variant.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.activeIconPack.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.enableLogging.description": {
+    "message": "Log when icon settings are loaded.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.enableLogging.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.files.associations.description": {
+    "message": "Map filenames or wildcard patterns to icon IDs.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.files.associations.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.files.color.description": {
+    "message": "Default file color in #RRGGBB format.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.files.color.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.files.customClones.description": {
+    "message": "Derive file icons from existing icons and assign names or extensions.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.files.customClones.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.folders.associations.description": {
+    "message": "Map folder names to icons.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.folders.associations.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.folders.color.description": {
+    "message": "Default folder color in #RRGGBB format.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.folders.color.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.folders.customClones.description": {
+    "message": "Derive folder icons from existing icons.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.folders.customClones.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.folders.theme.description": {
+    "message": "Use specific folder icons, a common icon or no folder icons.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.folders.theme.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.hidesExplorerArrows.description": {
+    "message": "Hide folder arrows in Columns view.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.hidesExplorerArrows.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.languages.associations.description": {
+    "message": "Map language IDs to file icons.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.languages.associations.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.languages.customClones.description": {
+    "message": "Derive file icons for language IDs.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.languages.customClones.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.logLevel.description": {
+    "message": "Choose the diagnostic level for icon settings.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.logLevel.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.opacity.description": {
+    "message": "Set icon opacity from 0 to 1.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.opacity.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.rootFolders.associations.description": {
+    "message": "Map root folder names to icons.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.rootFolders.associations.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.rootFolders.color.description": {
+    "message": "Default root folder color in #RRGGBB format.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.rootFolders.color.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.saturation.description": {
+    "message": "Set icon saturation from 0 to 1.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.saturation.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.grayscale.description": {
+    "message": "Show icons in grayscale without changing saturation settings.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.grayscale.description. Preserve identifiers and code examples."
+    ]
+  },
+  "material-icon-theme.contrast.description": {
+    "message": "Adjust icon contrast from 0 to 2. Use 1 for the original contrast.",
+    "comment": [
+      "Display text for material-icons configuration · material-icon-theme.contrast.description. Preserve identifiers and code examples."
+    ]
+  }
+}

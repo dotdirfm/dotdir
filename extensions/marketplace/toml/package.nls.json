@@ -1,0 +1,68 @@
+{
+  "editor.tomlProvider.description": {
+    "message": "Choose the language server for TOML. Changes apply to open editors. Workspace overrides require trust.",
+    "comment": [
+      "Display text for toml configuration · editor.tomlProvider.description. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.tomlProvider.enumDescriptions.0": {
+    "message": "Use the bundled native TOML language server.",
+    "comment": [
+      "Display text for toml configuration · editor.tomlProvider.enumDescriptions.0. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.tomlProvider.enumDescriptions.1": {
+    "message": "Use an enabled TOML VS Code extension instead.",
+    "comment": [
+      "Display text for toml configuration · editor.tomlProvider.enumDescriptions.1. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.tomlProvider.enumDescriptions.2": {
+    "message": "Turn off TOML language services.",
+    "comment": [
+      "Display text for toml configuration · editor.tomlProvider.enumDescriptions.2. Preserve identifiers and code examples."
+    ]
+  },
+  "editor.tomlProvider.title": {
+    "message": "TOML Provider",
+    "comment": [
+      "Display text for toml configuration · editor.tomlProvider.title. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.schema.enabled.description": {
+    "message": "Validate TOML documents against associated schemas.",
+    "comment": [
+      "Display text for toml configuration · toml.schema.enabled.description. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.schema.associations.description": {
+    "message": "Map file patterns to schema URLs, for example {\"Cargo.toml\": \"https://json.schemastore.org/cargo.json\"}.",
+    "comment": [
+      "Display text for toml configuration · toml.schema.associations.description. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.schema.links.description": {
+    "message": "Show schema links in the editor.",
+    "comment": [
+      "Display text for toml configuration · toml.schema.links.description. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.completion.maxKeys.description": {
+    "message": "Maximum number of schema keys suggested while typing.",
+    "comment": [
+      "Display text for toml configuration · toml.completion.maxKeys.description. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.syntax.semanticTokens.description": {
+    "message": "Provide semantic tokens for TOML syntax.",
+    "comment": [
+      "Display text for toml configuration · toml.syntax.semanticTokens.description. Preserve identifiers and code examples."
+    ]
+  },
+  "toml.taplo.configFile.enabled.description": {
+    "message": "Read .taplo.toml and taplo.toml configuration files from the project.",
+    "comment": [
+      "Display text for toml configuration · toml.taplo.configFile.enabled.description. Preserve identifiers and code examples."
+    ]
+  }
+}

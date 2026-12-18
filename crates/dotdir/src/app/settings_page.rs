@@ -686,7 +686,12 @@ impl DotDir {
                 self.config_catalog
                     .sources
                     .get(key)
-                    .map(|source| format!("Default from {source}"))
+                    .map(|source| {
+                        crate::tr!(
+                            "settings-page-render-settings-page-default-from",
+                            source = source.to_string()
+                        )
+                    })
                     .unwrap_or_else(|| {
                         tr_static!("settings-page-render-settings-page-no-default").into()
                     })
@@ -723,7 +728,10 @@ impl DotDir {
             if key == "update.mode"
                 && let Some(mode) = crate::policy::desktop_mode()
             {
-                body = body.child(row.child(format!("Locked by organization policy ({mode})")));
+                body = body.child(row.child(crate::tr!(
+                    "settings-page-render-settings-page-locked-by-organization-policy-detail",
+                    mode = mode.to_string()
+                )));
                 continue;
             }
             if key == "extensions.allowed"
@@ -772,7 +780,10 @@ impl DotDir {
         if count > page.limit {
             body = body.child(self.button(
                 ("more-settings", id as usize),
-                format!("Show more ({} remaining)", count - page.limit),
+                crate::tr!(
+                    "settings-page-render-settings-page-show-more-remaining",
+                    remaining = count - page.limit
+                ),
                 move |this, _, cx| {
                     if let Some(page) = this.settings_page_mut(id) {
                         page.limit += 60;

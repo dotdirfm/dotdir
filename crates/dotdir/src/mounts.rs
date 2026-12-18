@@ -71,10 +71,12 @@ pub(crate) fn mounted_roots() -> Vec<Drive> {
 }
 
 fn run(cmd: &mut Command) -> Result<String> {
-    let output = cmd
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("Starting {:?}", cmd.get_program()))?;
+    let output = cmd.stdin(Stdio::null()).output().with_context(|| {
+        crate::tr!(
+            "mounts-run-starting",
+            name = format!("{:?}", cmd.get_program())
+        )
+    })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     ensure!(

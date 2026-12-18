@@ -195,7 +195,144 @@ impl Entry {
     }
 
     pub fn title(&self) -> &str {
-        self.display_name.as_deref().unwrap_or(&self.name)
+        let title = self.display_name.as_deref().unwrap_or(&self.name);
+        if self.namespace != "dotdirfm" {
+            return title;
+        }
+        match (self.name.as_str(), title) {
+            ("astro", "Astro for .dir") => tr_static!("listing-astro-name"),
+            ("dmg", "DMG Images") => tr_static!("listing-dmg-name"),
+            ("font", "Font Viewer") => tr_static!("listing-font-name"),
+            ("iso", "ISO Images") => tr_static!("listing-iso-name"),
+            ("json-language", "JSON Language Service") => tr_static!("listing-json-language-name"),
+            ("json", "JSON and JSON5") => tr_static!("listing-json-name"),
+            ("material-icons", "Material Icons for DotDir") => {
+                tr_static!("listing-material-icons-name")
+            }
+            ("npm", "npm Dependency Manager") => tr_static!("listing-npm-name"),
+            ("pdf", "PDF Viewer") => tr_static!("listing-pdf-name"),
+            ("processes", "Processes") => tr_static!("listing-processes-name"),
+            ("remote", "Remote Connections") => tr_static!("listing-remote-name"),
+            ("rust", "Rust for .dir") => tr_static!("listing-rust-name"),
+            ("sevenz", "7-Zip Archives") => tr_static!("listing-sevenz-name"),
+            ("sqlite", "SQLite Browser") => tr_static!("listing-sqlite-name"),
+            ("svelte", "Svelte for .dir") => tr_static!("listing-svelte-name"),
+            ("svn", "Subversion for DotDir") => tr_static!("listing-svn-name"),
+            ("tar", "TAR Archives") => tr_static!("listing-tar-name"),
+            ("textmate", "TextMate Languages") => tr_static!("listing-textmate-name"),
+            ("tree-sitter", "Tree-sitter Languages") => tr_static!("listing-tree-sitter-name"),
+            ("typescript", "TypeScript and JavaScript for .dir") => {
+                tr_static!("listing-typescript-name")
+            }
+            ("vscode-adapter", "VS Code Compatibility") => {
+                tr_static!("listing-vscode-adapter-name")
+            }
+            ("vue", "Vue for .dir") => tr_static!("listing-vue-name"),
+            ("zip", "ZIP Archives") => tr_static!("listing-zip-name"),
+            _ => title,
+        }
+    }
+
+    // Registry search results arrive before package.nls files are available.
+    // Keep newer descriptions and third-party text exactly as supplied.
+    pub fn summary(&self) -> Option<&str> {
+        let text = self.description.as_deref()?;
+        if self.namespace != "dotdirfm" {
+            return Some(text);
+        }
+        Some(match (self.name.as_str(), text) {
+            (
+                "astro",
+                "Astro syntax highlighting and native TypeScript navigation, completion and diagnostics. No Node.js required.",
+            ) => tr_static!("listing-astro-description"),
+            ("dmg", "Browse Apple disk images as read-only folders using 7-Zip.") => {
+                tr_static!("listing-dmg-description")
+            }
+            ("font", "Open ttf, otf, ttc, otc, woff, woff2 files in the Font Viewer with F3.") => {
+                tr_static!("listing-font-description")
+            }
+            ("git", "Show repository status, inspect changes and manage commits.") => {
+                tr_static!("listing-git-description")
+            }
+            ("iso", "Browse ISO 9660 images as read-only folders.") => {
+                tr_static!("listing-iso-description")
+            }
+            (
+                "json-language",
+                "Validate JSON, JSONC and JSON Lines against schemas and provide completions and hover information.",
+            ) => tr_static!("listing-json-language-description"),
+            (
+                "json",
+                "JSON5 completion, hover, diagnostics, outline and semantic tokens, plus JSON and JSONC schema support from JSON Language Service.",
+            ) => tr_static!("listing-json-description"),
+            (
+                "material-icons",
+                "Unofficial Material Icon Theme port with framework packs, custom colors and file associations.",
+            ) => tr_static!("listing-material-icons-description"),
+            (
+                "npm",
+                "Complete package.json and pnpm catalog versions, compare installed and locked dependencies, and review security fixes for npm and pnpm.",
+            ) => tr_static!("listing-npm-description"),
+            ("pdf", "Open pdf files in the PDF Viewer with F3.") => {
+                tr_static!("listing-pdf-description")
+            }
+            (
+                "processes",
+                "Inspect running processes, CPU and memory usage, and terminate selected processes.",
+            ) => tr_static!("listing-processes-description"),
+            ("remote", "Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.") => {
+                tr_static!("listing-remote-description")
+            }
+            (
+                "rust",
+                "Rust navigation, diagnostics, completion and semantic highlighting with the installed rust-analyzer. Native syntax highlighting comes from Tree-sitter Languages.",
+            ) => tr_static!("listing-rust-description"),
+            ("sevenz", "Browse, create and edit 7-Zip archives as folders.") => {
+                tr_static!("listing-sevenz-description")
+            }
+            ("sqlite", "Open db, db3, sqlite, sqlite3 files in the SQLite Browser with F3.") => {
+                tr_static!("listing-sqlite-description")
+            }
+            (
+                "svelte",
+                "Navigate Svelte scripts, runes, components and template expressions with native TypeScript. No Node.js required.",
+            ) => tr_static!("listing-svelte-description"),
+            (
+                "svn",
+                "Subversion working copy status, diffs, history, update and commit in DotDir. Requires the svn command-line client.",
+            ) => tr_static!("listing-svn-description"),
+            ("tar", "Browse TAR archives, including compressed archives.") => {
+                tr_static!("listing-tar-description")
+            }
+            (
+                "textmate",
+                "Syntax highlighting for over 250 languages, including XML, C#, SQL, Ruby and JSX.",
+            ) => tr_static!("listing-textmate-description"),
+            (
+                "toml",
+                "TOML validation, schema completion, hover, formatting and navigation with a bundled native language server.",
+            ) => tr_static!("listing-toml-description"),
+            ("tree-sitter", "Native syntax highlighting and structural parsing.") => {
+                tr_static!("listing-tree-sitter-description")
+            }
+            (
+                "typescript",
+                "Native language intelligence for TypeScript, JavaScript, JSX and projected documents. No Node.js required.",
+            ) => tr_static!("listing-typescript-description"),
+            ("vscode-adapter", "Runs VS Code extensions in supervised Node.js sessions.") => {
+                tr_static!("listing-vscode-adapter-description")
+            }
+            (
+                "vue",
+                "Navigate Vue scripts, props, components and template expressions with native TypeScript. No Node.js required.",
+            ) => tr_static!("listing-vue-description"),
+            (
+                "yaml",
+                "YAML validation, schema completion, hover, formatting and navigation with a bundled native language server.",
+            ) => tr_static!("listing-yaml-description"),
+            ("zip", "Browse and create ZIP archives.") => tr_static!("listing-zip-description"),
+            _ => text,
+        })
     }
 
     pub fn page_url(&self) -> String {

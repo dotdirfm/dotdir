@@ -235,7 +235,10 @@ impl DotDir {
                     .child(trusted_card),
             );
             if let Some(root) = source.filter(|root| *root != folder) {
-                editor = editor.child(format!("Trust is inherited from {}", folder_label(root)));
+                editor = editor.child(crate::tr!(
+                    "workspace-trust-render-workspace-trust-trust-is-inherited-from",
+                    source = (folder_label(root)).to_string()
+                ));
             }
             if let Some(root) = source {
                 let enabled = self
@@ -261,8 +264,9 @@ impl DotDir {
                     },
                     cx,
                 );
-                let warning = format!(
-                    "Applies to {scope} and its subfolders. A definition can point to another project. Its extensions and project tools may run without another prompt. New grants leave this option off."
+                let warning = crate::tr!(
+                    "workspace-trust-render-workspace-trust-applies-to-and-its-subfolders-a",
+                    scope = scope.to_string()
                 );
                 editor = editor.child(toggle).child(div().text_sm().child(warning));
             }
@@ -390,9 +394,9 @@ impl DotDir {
                 row = row.child(div().text_sm().child(reason));
             }
             if !extension.restricted_settings().is_empty() {
-                row = row.child(div().text_sm().text_color(p.muted).child(format!(
-                    "Workspace values ignored for {}",
-                    extension.restricted_settings().join(", ")
+                row = row.child(div().text_sm().text_color(p.muted).child(crate::tr!(
+                    "workspace-trust-render-workspace-trust-workspace-values-ignored-for",
+                    key = (extension.restricted_settings().join(", ")).to_string()
                 )));
             }
             affected = affected.child(row);
@@ -442,7 +446,7 @@ impl DotDir {
                             })
                             .child(folder_label(&root)).when_some(origin,|row,origin|{
                                 let name=folder_label(origin);
-                                let note=format!("Added from {name}. Removing this grant also turns off automatic trust there.");
+                                let note=crate::tr!("workspace-trust-render-workspace-trust-added-from-removing-this-grant", name = name.to_string());
                                 row.child(div().text_sm().text_color(p.muted).child(note))
                             }),
                     )

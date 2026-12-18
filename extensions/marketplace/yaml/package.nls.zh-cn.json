@@ -1,0 +1,17 @@
+{
+  "editor.yamlProvider.description": "选择 YAML 的语言服务器。更改将应用于已打开的编辑器。工作区需受信任才能覆盖此设置。",
+  "editor.yamlProvider.enumDescriptions.0": "使用内置的原生 YAML 语言服务器。",
+  "editor.yamlProvider.enumDescriptions.1": "改用已启用的 YAML VS Code 扩展。",
+  "editor.yamlProvider.enumDescriptions.2": "关闭 YAML 语言服务。",
+  "editor.yamlProvider.title": "YAML 提供程序",
+  "yaml.schemas.description": "将架构 URL 映射到文件模式，例如 {\"https://example.com/schema.json\": \"*.yaml\"}。",
+  "yaml.schemaStore.description": "使用 Schema Store 将架构与已知 YAML 文件关联。",
+  "yaml.customTags.description": "其他允许的 YAML 标签，例如 !include。",
+  "yaml.keyOrdering.description": "报告未按字母顺序排列的键。",
+  "yaml.kubernetesVersion.description": "选择 Schema Store 架构时使用的 Kubernetes 版本。",
+  "yaml.formatPrintWidth.description": "格式化 YAML 时的首选行宽。",
+  "yaml.formatSingleQuote.description": "格式化 YAML 时优先使用单引号。",
+  "yaml.formatPreserveQuotes.description": "格式化 YAML 时保留原始引号样式。",
+  "yaml.formatValidation.description": "验证架构中的 format 关键字。",
+  "yaml.httpProxy.description": "获取架构时使用的代理 URL。"
+}

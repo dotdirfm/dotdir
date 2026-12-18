@@ -132,7 +132,12 @@ impl DiskEdit {
                     failed.display(),
                     failures.join(", ")
                 );
-                return Err(error).with_context(|| format!("Could not edit {}", failed.display()));
+                return Err(error).with_context(|| {
+                    crate::tr!(
+                        "symbol-commands-commit-could-not-edit",
+                        path = failed.display().to_string()
+                    )
+                });
             }
         }
         Ok(())
@@ -365,7 +370,7 @@ impl DotDir {
                                 cx,
                                 |view, result, cx| match result {
                                     Ok(count) => {
-                                        view.status = format!("Renamed symbol in {count} file(s)")
+                                        view.status = crate::tr!("symbol-commands-request-symbol-renamed-symbol-in-file-s", count = count)
                                     }
                                     Err(error) => view.report_error(
                                         tr_static!("symbol-commands-request-symbol-rename-symbol"),
@@ -448,7 +453,10 @@ impl DotDir {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                this.status = format!("Cannot open {}", target.uri.as_str());
+                this.status = crate::tr!(
+                    "symbol-commands-open-symbol-target-cannot-open",
+                    path = target.uri.as_str().to_string()
+                );
                 cx.notify();
             });
         })
@@ -479,7 +487,10 @@ impl DotDir {
             _ => unreachable!(),
         };
         if locations.is_empty() {
-            self.status = format!("No {} found", title.to_lowercase());
+            self.status = crate::tr!(
+                "symbol-commands-show-symbol-locations-no-found",
+                kind = title.to_lowercase().to_string()
+            );
             return;
         }
         if let [target] = locations.as_slice() {
@@ -514,7 +525,10 @@ impl DotDir {
             Modal::QuickPick {
                 request: extension_adapter::QuickPick {
                     title: Some(format!("{title} ({})", locations.len())),
-                    place_holder: Some(format!("Filter {}", title.to_lowercase())),
+                    place_holder: Some(crate::tr!(
+                        "symbol-commands-show-symbol-locations-filter",
+                        kind = title.to_lowercase().to_string()
+                    )),
                     items,
                     match_on_description: false,
                     match_on_detail: true,

@@ -1,4 +1,8 @@
 //! An ordered set of host file references. Never interpret display paths as files.
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 pub mod collections;
 use dotdir_provider_api::panel::{
     ListingAction, ListingColumn, VirtualPanel,
@@ -8,26 +12,44 @@ use std::collections::HashSet;
 
 pub struct TemporaryPanel;
 
-const ACTIONS: &[(&str, &str, Action)] = &[
-    ("save", "Save As…", Action::SaveAs),
-    ("open", "Open…", Action::OpenCollection),
-    ("reveal", "Reveal original", Action::Reveal),
-    ("remove", "Remove references", Action::RemoveReferences),
-];
+fn actions() -> [(&'static str, &'static str, Action); 4] {
+    [
+        ("save", tr_static!("lib-actions-save-as"), Action::SaveAs),
+        (
+            "open",
+            tr_static!("lib-actions-open"),
+            Action::OpenCollection,
+        ),
+        (
+            "reveal",
+            tr_static!("lib-actions-reveal-original"),
+            Action::Reveal,
+        ),
+        (
+            "remove",
+            tr_static!("lib-actions-remove-references"),
+            Action::RemoveReferences,
+        ),
+    ]
+}
 
 impl ReferencePanel for TemporaryPanel {
     fn schema(&self) -> VirtualPanel {
         VirtualPanel {
-            columns: [("Name", 32), ("Kind", 16), ("Original path", 52)]
-                .into_iter()
-                .map(|(label, width)| ListingColumn {
-                    label: label.into(),
-                    width,
-                    hidden: false,
-                })
-                .collect(),
-            description: "temp://  ·  F5 adds references. Delete removes references only.".into(),
-            actions: ACTIONS
+            columns: [
+                (tr_static!("lib-schema-name"), 32),
+                (tr_static!("lib-schema-kind"), 16),
+                (tr_static!("lib-schema-original-path"), 52),
+            ]
+            .into_iter()
+            .map(|(label, width)| ListingColumn {
+                label: label.into(),
+                width,
+                hidden: false,
+            })
+            .collect(),
+            description: tr_static!("lib-schema-temp-f5-adds-references-delete").into(),
+            actions: actions()
                 .iter()
                 .map(|&(id, label, _)| ListingAction {
                     id: id.into(),
@@ -44,7 +66,7 @@ impl ReferencePanel for TemporaryPanel {
     }
 
     fn action(&self, id: &str) -> Option<Action> {
-        ACTIONS.iter().find(|a| a.0 == id).map(|a| a.2)
+        actions().iter().find(|a| a.0 == id).map(|a| a.2)
     }
 
     fn update(&self, mut current: Vec<Row>, edit: Edit) -> Vec<Row> {
@@ -65,11 +87,11 @@ impl ReferencePanel for TemporaryPanel {
                 continue;
             }
             let kind = if entry.missing {
-                "Missing"
+                tr_static!("lib-update-missing")
             } else if entry.directory {
-                "Folder"
+                tr_static!("lib-update-folder")
             } else {
-                "File"
+                tr_static!("lib-update-file")
             };
             current.push(Row {
                 handle: entry.handle,
@@ -102,7 +124,11 @@ mod tests {
         let rows = p.update(rows, Edit::Add(vec![file(2), file(3)]));
         assert_eq!(
             rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(),
-            ["File", "Missing", "Folder"]
+            [
+                tr_static!("lib-update-file"),
+                tr_static!("lib-update-missing"),
+                tr_static!("lib-update-folder")
+            ]
         );
         let rows = p.update(rows, Edit::Remove([Handle(2)].into()));
         assert_eq!(

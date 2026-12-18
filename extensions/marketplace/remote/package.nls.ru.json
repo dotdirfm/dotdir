@@ -1,0 +1,22 @@
+{
+  "ftp.fields.0.label": "URL сервера (ftps:// или ftp://)",
+  "ftp.fields.1.label": "Корневая папка (необязательно)",
+  "ftp.fields.2.label": "Имя пользователя",
+  "ftp.fields.3.label": "Пароль",
+  "webdav.fields.0.label": "URL сервера (https:// или http://)",
+  "webdav.fields.1.label": "Корневая папка (необязательно)",
+  "webdav.fields.2.label": "Имя пользователя",
+  "webdav.fields.3.label": "Пароль",
+  "smb.fields.0.label": "URL сервера (smb://)",
+  "smb.fields.1.label": "Общий ресурс",
+  "smb.fields.2.label": "Корневая папка (необязательно)",
+  "smb.fields.3.label": "Имя пользователя",
+  "smb.fields.4.label": "Пароль",
+  "s3.fields.0.label": "Адрес S3 (для AWS необязательно)",
+  "s3.fields.1.label": "Бакет",
+  "s3.fields.2.label": "Регион",
+  "s3.fields.3.label": "Профиль AWS (необязательно)",
+  "s3.fields.4.label": "Корневая папка (необязательно)",
+  "s3.fields.5.label": "Идентификатор ключа доступа",
+  "s3.fields.6.label": "Секретный ключ доступа"
+}

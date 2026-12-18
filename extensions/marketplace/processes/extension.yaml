@@ -7,9 +7,13 @@ description: Inspect running processes, CPU and memory usage, and terminate sele
   processes.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - panel
 contributes:
   virtualPanel:
-    title: Processes
+    title: '%title%'

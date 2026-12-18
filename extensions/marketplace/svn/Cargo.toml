@@ -4,6 +4,7 @@ version = "1.0.3"
 edition.workspace = true
 
 [dependencies]
+dotdir-i18n = { path = "../../../crates/dotdir-i18n" }
 anyhow.workspace = true
 dotdir-vcs-api = { path = "../../../crates/dotdir-vcs-api" }
 roxmltree = "0.21"

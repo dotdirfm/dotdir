@@ -1,0 +1,22 @@
+{
+  "ftp.fields.0.label": "服务器 URL（ftps:// 或 ftp://）",
+  "ftp.fields.1.label": "根文件夹（可选）",
+  "ftp.fields.2.label": "用户名",
+  "ftp.fields.3.label": "密码",
+  "webdav.fields.0.label": "服务器 URL（https:// 或 http://）",
+  "webdav.fields.1.label": "根文件夹（可选）",
+  "webdav.fields.2.label": "用户名",
+  "webdav.fields.3.label": "密码",
+  "smb.fields.0.label": "服务器 URL（smb://）",
+  "smb.fields.1.label": "共享资源",
+  "smb.fields.2.label": "根文件夹（可选）",
+  "smb.fields.3.label": "用户名",
+  "smb.fields.4.label": "密码",
+  "s3.fields.0.label": "S3 端点（AWS 可选）",
+  "s3.fields.1.label": "存储桶",
+  "s3.fields.2.label": "区域",
+  "s3.fields.3.label": "AWS 配置文件（可选）",
+  "s3.fields.4.label": "根文件夹（可选）",
+  "s3.fields.5.label": "访问密钥 ID",
+  "s3.fields.6.label": "秘密访问密钥"
+}

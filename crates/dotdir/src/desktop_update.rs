@@ -173,8 +173,12 @@ fn check_at(download: bool, current: &str, cache: &Path, manual: bool) -> Result
             Ok(())
         };
         if let Err(first) = fetch(&format!("{MIRROR}/{tag}/{name}")) {
-            fetch(&format!("{GH}/download/{tag}/{name}"))
-                .with_context(|| format!("Mirror failed ({first}), GitHub fallback failed"))?;
+            fetch(&format!("{GH}/download/{tag}/{name}")).with_context(|| {
+                crate::tr!(
+                    "desktop-update-check-at-mirror-failed-github-fallback",
+                    first = first.to_string()
+                )
+            })?;
         }
     }
     update.file = Some(path);

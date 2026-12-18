@@ -1,0 +1,122 @@
+{
+  "ftp.fields.0.label": {
+    "message": "Server URL (ftps:// or ftp://)",
+    "comment": [
+      "Display text for remote remoteProtocols · ftp.fields.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "ftp.fields.1.label": {
+    "message": "Root folder (optional)",
+    "comment": [
+      "Display text for remote remoteProtocols · ftp.fields.1.label. Preserve identifiers and code examples."
+    ]
+  },
+  "ftp.fields.2.label": {
+    "message": "Username",
+    "comment": [
+      "Display text for remote remoteProtocols · ftp.fields.2.label. Preserve identifiers and code examples."
+    ]
+  },
+  "ftp.fields.3.label": {
+    "message": "Password",
+    "comment": [
+      "Display text for remote remoteProtocols · ftp.fields.3.label. Preserve identifiers and code examples."
+    ]
+  },
+  "webdav.fields.0.label": {
+    "message": "Server URL (https:// or http://)",
+    "comment": [
+      "Display text for remote remoteProtocols · webdav.fields.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "webdav.fields.1.label": {
+    "message": "Root folder (optional)",
+    "comment": [
+      "Display text for remote remoteProtocols · webdav.fields.1.label. Preserve identifiers and code examples."
+    ]
+  },
+  "webdav.fields.2.label": {
+    "message": "Username",
+    "comment": [
+      "Display text for remote remoteProtocols · webdav.fields.2.label. Preserve identifiers and code examples."
+    ]
+  },
+  "webdav.fields.3.label": {
+    "message": "Password",
+    "comment": [
+      "Display text for remote remoteProtocols · webdav.fields.3.label. Preserve identifiers and code examples."
+    ]
+  },
+  "smb.fields.0.label": {
+    "message": "Server URL (smb://)",
+    "comment": [
+      "Display text for remote remoteProtocols · smb.fields.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "smb.fields.1.label": {
+    "message": "Share",
+    "comment": [
+      "Display text for remote remoteProtocols · smb.fields.1.label. Preserve identifiers and code examples."
+    ]
+  },
+  "smb.fields.2.label": {
+    "message": "Root folder (optional)",
+    "comment": [
+      "Display text for remote remoteProtocols · smb.fields.2.label. Preserve identifiers and code examples."
+    ]
+  },
+  "smb.fields.3.label": {
+    "message": "Username",
+    "comment": [
+      "Display text for remote remoteProtocols · smb.fields.3.label. Preserve identifiers and code examples."
+    ]
+  },
+  "smb.fields.4.label": {
+    "message": "Password",
+    "comment": [
+      "Display text for remote remoteProtocols · smb.fields.4.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.0.label": {
+    "message": "S3 endpoint (optional for AWS)",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.1.label": {
+    "message": "Bucket",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.1.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.2.label": {
+    "message": "Region",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.2.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.3.label": {
+    "message": "AWS profile (optional)",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.3.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.4.label": {
+    "message": "Root folder (optional)",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.4.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.5.label": {
+    "message": "Access key ID",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.5.label. Preserve identifiers and code examples."
+    ]
+  },
+  "s3.fields.6.label": {
+    "message": "Secret access key",
+    "comment": [
+      "Display text for remote remoteProtocols · s3.fields.6.label. Preserve identifiers and code examples."
+    ]
+  }
+}

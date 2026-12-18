@@ -52,7 +52,7 @@ pub(crate) async fn market_response(raw: &str) -> Result<Response> {
         builder
     };
     let client = builder
-        .user_agent("DotDir marketplace")
+        .user_agent(tr_static!("downloads-market-response-dotdir-marketplace"))
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(180))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {

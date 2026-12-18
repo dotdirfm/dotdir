@@ -405,10 +405,12 @@ impl IconTheme {
 }
 
 fn confined_file(root: &Path, base: &Path, path: &Path) -> Result<PathBuf> {
-    let resolved = base
-        .join(path)
-        .canonicalize()
-        .with_context(|| format!("Missing theme asset: {}", path.display()))?;
+    let resolved = base.join(path).canonicalize().with_context(|| {
+        crate::tr!(
+            "icon-theme-confined-file-missing-theme-asset",
+            path = path.display().to_string()
+        )
+    })?;
     if !resolved.starts_with(root) || !resolved.is_file() {
         bail!(
             "Theme asset must be a file inside the extension: {}",

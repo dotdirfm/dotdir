@@ -6,6 +6,10 @@ version: 1.2.2
 description: YAML validation, schema completion, hover, formatting and navigation with a bundled native language server.
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - language
@@ -49,59 +53,58 @@ contributes:
     properties:
       editor.yamlProvider:
         default: native
-        description: Choose the language server for YAML. Changes apply to open editors.
-          Workspace overrides require trust.
+        description: '%editor.yamlProvider.description%'
         disallowConfigurationDefault: true
         enum: [native, external, disabled]
         enumDescriptions:
-        - Use the bundled native YAML language server.
-        - Use an enabled YAML VS Code extension instead.
-        - Turn off YAML language services.
+        - '%editor.yamlProvider.enumDescriptions.0%'
+        - '%editor.yamlProvider.enumDescriptions.1%'
+        - '%editor.yamlProvider.enumDescriptions.2%'
         restricted: true
         scope: language-overridable
-        title: YAML Provider
+        title: '%editor.yamlProvider.title%'
         type: string
       yaml.schemas:
         default: {}
-        description: 'Map schema URLs to file globs, for example {"https://example.com/schema.json": "*.yaml"}.'
+        description: '%yaml.schemas.description%'
         type: object
       yaml.schemaStore:
         default: true
-        description: Use Schema Store to associate schemas with known YAML files.
+        description: '%yaml.schemaStore.description%'
         type: boolean
       yaml.customTags:
         default: []
-        description: Additional YAML tags to accept, for example !include.
+        description: '%yaml.customTags.description%'
         items:
           type: string
         type: array
       yaml.keyOrdering:
         default: false
-        description: Report keys that are not in alphabetical order.
+        description: '%yaml.keyOrdering.description%'
         type: boolean
       yaml.kubernetesVersion:
         default: master
-        description: Kubernetes version used to select Schema Store schemas.
+        description: '%yaml.kubernetesVersion.description%'
         type: string
       yaml.formatPrintWidth:
         default: 80
-        description: Preferred line width when formatting YAML.
+        description: '%yaml.formatPrintWidth.description%'
         type: integer
       yaml.formatSingleQuote:
         default: false
-        description: Prefer single quotes when formatting YAML.
+        description: '%yaml.formatSingleQuote.description%'
         type: boolean
       yaml.formatPreserveQuotes:
         default: false
-        description: Keep the original quote style when formatting YAML.
+        description: '%yaml.formatPreserveQuotes.description%'
         type: boolean
       yaml.formatValidation:
         default: true
-        description: Validate the format keyword in schemas.
+        description: '%yaml.formatValidation.description%'
         type: boolean
       yaml.httpProxy:
         default: null
-        description: Proxy URL used to fetch schemas.
+        description: '%yaml.httpProxy.description%'
         type:
         - string
         - 'null'

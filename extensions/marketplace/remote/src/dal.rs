@@ -500,9 +500,9 @@ impl S3Edit {
             let concurrent_write = error.kind() == Conflict && error.is_temporary();
             if !concurrent_write && error.kind() != ConditionNotMatch {
                 let message = if error.kind() == NotFound {
-                    "The S3 object was removed. Your edits are still open."
+                    tr_static!("dal-write-the-s3-object-was-removed-your")
                 } else {
-                    "Could not save the S3 object. Your edits are still open."
+                    tr_static!("dal-write-could-not-save-the-s3-object")
                 };
                 return Err(anyhow::Error::from(error).context(message));
             }

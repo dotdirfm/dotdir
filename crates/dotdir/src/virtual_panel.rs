@@ -1446,13 +1446,17 @@ impl DotDir {
             )
             .child(
                 text(if list.single() {
-                    format!("{} items  ·  {}", list.rows.len(), list.path)
+                    crate::tr!(
+                        "virtual-panel-render-listing-items",
+                        count = list.rows.len(),
+                        detail = list.path.to_string()
+                    )
                 } else if list.guest.is_some() {
                     {
-                        let mut status = format!(
-                            "{} items · {} marked",
-                            list.rows.len(),
-                            list.visible_marks()
+                        let mut status = crate::tr!(
+                            "virtual-panel-render-listing-items-marked",
+                            count = list.rows.len(),
+                            marked = list.visible_marks()
                         );
                         if let Some(path) = list.focused_original() {
                             status.push_str(" · ");
@@ -1463,7 +1467,11 @@ impl DotDir {
                 } else if let Some(row) = list.rows.get(list.cursor)
                     && let Key::File(path) = &row.key
                 {
-                    format!("{} marked · {}", list.visible_marks(), path.display())
+                    crate::tr!(
+                        "virtual-panel-render-listing-marked",
+                        marked = list.visible_marks(),
+                        detail = path.display().to_string()
+                    )
                 } else {
                     tr_static!("virtual-panel-render-listing-no-items").into()
                 })

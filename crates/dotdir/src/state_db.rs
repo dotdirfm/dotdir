@@ -68,7 +68,12 @@ impl StateDb {
                 .mode(0o600)
                 .open(path)?;
         }
-        let db = Connection::open(path).with_context(|| format!("Opening {}", path.display()))?;
+        let db = Connection::open(path).with_context(|| {
+            crate::tr!(
+                "state-db-connection-opening",
+                path = path.display().to_string()
+            )
+        })?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         Ok(db)

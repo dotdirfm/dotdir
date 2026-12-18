@@ -236,8 +236,9 @@ pub(crate) fn launch_risk(name: &str, mode: u32) -> Option<String> {
         .as_deref()
         .filter(|extension| LAUNCHABLE.contains(extension))
     {
-        return Some(format!(
-            "Its real file type is .{extension}, which the system runs as a program, script, installer or link."
+        return Some(crate::tr!(
+            "display-name-launch-risk-its-real-file-type-is",
+            extension = extension.to_string()
         ));
     }
     if cfg!(unix) && mode & 0o111 != 0 {

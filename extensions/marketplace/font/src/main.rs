@@ -1,3 +1,7 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 include!("../../viewer_main.rs");
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tiny_skia::*;
@@ -44,7 +48,7 @@ fn view(path: &std::path::Path, page: usize, request: &Value) -> Result<Value> {
         .into_iter()
         .filter(|n| n.name_id == ttf_parser::name_id::FULL_NAME)
         .find_map(|n| n.to_string())
-        .unwrap_or_else(|| "Font".into());
+        .unwrap_or_else(|| tr_static!("main-view-font").into());
     let mut canvas = Pixmap::new(1600, 1000).unwrap();
     canvas.fill(Color::from_rgba8(249, 247, 240, 255));
     let mut paint = Paint::default();
@@ -67,7 +71,7 @@ fn view(path: &std::path::Path, page: usize, request: &Value) -> Result<Value> {
     let sample = request["sample"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .unwrap_or("The quick brown fox jumps over the lazy dog");
+        .unwrap_or(tr_static!("main-view-the-quick-brown-fox-jumps-over"));
     for (text, size, y) in [
         ("Aa Gg 123", 180., 210.),
         (sample, 60., 345.),

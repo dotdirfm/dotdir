@@ -144,7 +144,11 @@ impl DotDir {
             for (i, c) in data.cells.iter().enumerate() {
                 let n = i + 1;
                 add(
-                    format!("{n} · {} · Edit", c.language),
+                    crate::tr!(
+                        "notebooks-book-modal-edit",
+                        n = n,
+                        language = c.language.to_string()
+                    ),
                     Some(
                         c.text
                             .lines()
@@ -158,9 +162,19 @@ impl DotDir {
                     "edit",
                 );
                 if c.running {
-                    add(format!("Cancel cell {n}"), None, Some(i), "cancel");
+                    add(
+                        crate::tr!("notebooks-book-modal-cancel-cell", n = n),
+                        None,
+                        Some(i),
+                        "cancel",
+                    );
                 } else if c.executable {
-                    add(format!("Run cell {n}"), None, Some(i), "run");
+                    add(
+                        crate::tr!("notebooks-book-modal-run-cell", n = n),
+                        None,
+                        Some(i),
+                        "run",
+                    );
                 }
                 for item in &c.status {
                     let action = item.action.as_ref().map(|id| format!("status:{id}"));
@@ -173,7 +187,7 @@ impl DotDir {
                 }
                 if c.renderable {
                     add(
-                        format!("Open rendered output for cell {n}"),
+                        crate::tr!("notebooks-book-modal-open-rendered-output-for-cell", n = n),
                         None,
                         Some(i),
                         "render",

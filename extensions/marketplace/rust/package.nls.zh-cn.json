@@ -1,0 +1,19 @@
+{
+  "editor.rustProvider.title": "Rust 提供程序",
+  "editor.rustProvider.enumDescriptions.0": "通过此原生扩展使用已安装的 rust-analyzer。",
+  "editor.rustProvider.enumDescriptions.1": "改用已启用的 rust-analyzer VS Code 扩展。",
+  "editor.rustProvider.enumDescriptions.2": "关闭 Rust 语言服务。",
+  "editor.rustProvider.description": "选择 Rust 的语言服务器。更改将应用于已打开的编辑器。工作区需受信任才能覆盖此设置。",
+  "rust-analyzer.server.path.title": "服务器路径",
+  "rust-analyzer.server.path.description": "rust-analyzer 可执行文件或所在目录的路径。留空时通过 rustup、Cargo 或 PATH 查找。",
+  "rust-analyzer.check.command.description": "诊断使用的命令。",
+  "rust-analyzer.check.extraArgs.description": "检查命令的额外参数。",
+  "rust-analyzer.cargo.features.description": "要启用的 Cargo 功能，或填 all 启用全部。",
+  "rust-analyzer.cargo.allTargets.description": "检查所有目标。",
+  "rust-analyzer.cargo.noDefaultFeatures.description": "禁用 Cargo 默认功能。",
+  "rust-analyzer.cargo.extraEnv.description": "Cargo 的额外环境变量。",
+  "rust-analyzer.procMacro.enable.description": "启用过程宏展开。",
+  "rust-analyzer.diagnostics.enable.description": "启用 rust-analyzer 诊断。",
+  "rust-analyzer.inlayHints.enable.description": "显示 rust-analyzer 内嵌提示。",
+  "rust-analyzer.rustfmt.rangeFormatting.enable.description": "仅格式化所选内容。需要 nightly 版 rustfmt。"
+}

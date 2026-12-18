@@ -19,13 +19,15 @@ impl DotDir {
                     text(tr_static!("settings-native-settings-node-js-runtimes"))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(format!(
-                    "Distribution source  {}",
-                    self.settings
+                .child(crate::tr!(
+                    "settings-native-settings-distribution-source",
+                    source = (self
+                        .settings
                         .vscode
                         .node_mirror
                         .as_deref()
-                        .unwrap_or(crate::node_runtime::OFFICIAL)
+                        .unwrap_or(crate::node_runtime::OFFICIAL))
+                    .to_string()
                 ))
                 .child(self.button(
                     "settings-node",
@@ -257,12 +259,14 @@ impl DotDir {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(text(format!(
-                "File icons: {}",
-                self.icon_theme
+            .child(text(crate::tr!(
+                "settings-icon-theme-controls-file-icons",
+                name = (self
+                    .icon_theme
                     .as_ref()
                     .map(|theme| format!("{} {}", theme.name, theme.version))
-                    .unwrap_or_else(|| "Built-in".into())
+                    .unwrap_or_else(|| tr_static!("settings-icon-theme-controls-built-in").into()))
+                .to_string()
             )))
             .child(
                 div()

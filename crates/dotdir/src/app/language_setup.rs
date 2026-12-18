@@ -168,9 +168,9 @@ impl DotDir {
                         self.trust_schedule.request(&root);
                     }
                     if !extension.available(false) {
-                        doc.lsp_status = Some(format!(
-                            "{} unavailable in Restricted Mode",
-                            extension.title
+                        doc.lsp_status = Some(crate::tr!(
+                            "language-setup-enable-language-server-unavailable-in-restricted-mode",
+                            name = extension.title.to_string()
                         ));
                         return;
                     }
@@ -207,8 +207,10 @@ impl DotDir {
                 let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
-                    self.documents.get_mut(&id).unwrap().lsp_status =
-                        Some(format!("{} requires workspace trust", service.title));
+                    self.documents.get_mut(&id).unwrap().lsp_status = Some(crate::tr!(
+                        "language-setup-enable-language-server-requires-workspace-trust",
+                        name = service.title.to_string()
+                    ));
                     self.trust_schedule.request(&root);
                     return;
                 }

@@ -23,7 +23,11 @@ pub(crate) struct Form {
 }
 impl Form {
     pub(crate) fn action(&self) -> &'static str {
-        if self.select { "Select" } else { "Unselect" }
+        if self.select {
+            tr_static!("file-rules-action-select")
+        } else {
+            tr_static!("file-rules-action-unselect")
+        }
     }
 }
 impl DotDir {
@@ -94,7 +98,7 @@ impl DotDir {
             body = body.child(
                 self.dropdown_button("group-presets", cx)
                     .label(if f.rule.name.is_empty() {
-                        "Choose preset".to_owned()
+                        tr_static!("file-rules-group-form-choose-preset").to_owned()
                     } else {
                         f.rule.name.clone()
                     })
@@ -102,7 +106,11 @@ impl DotDir {
                         for (i, r) in presets.clone().into_iter().enumerate() {
                             let owner = owner.clone();
                             let label = if r.name.is_empty() {
-                                format!("Group {} · {}", i + 1, r.masks)
+                                crate::tr!(
+                                    "file-rules-group-form-group",
+                                    number = i + 1,
+                                    label = r.masks.to_string()
+                                )
                             } else {
                                 r.name.clone()
                             };
@@ -135,16 +143,20 @@ impl DotDir {
                     }),
             )
         } else {
-            body = body.child("Define reusable presets in Settings → Sort Groups.")
+            body = body.child(tr_static!(
+                "file-rules-group-form-define-reusable-presets-in-settings"
+            ))
         }
         body = body
-            .child("File masks (blank matches all, separate with ; or ,)")
+            .child(tr_static!(
+                "file-rules-group-form-file-masks-blank-matches-all-separate"
+            ))
             .child(Input::new(&self.dialog_input))
-            .child("Exclude masks")
+            .child(tr_static!("file-rules-group-form-exclude-masks"))
             .child(Input::new(&f.fields[0]))
             .child(self.dialog_checkbox(
                 "group-case",
-                "Match case",
+                tr_static!("file-rules-group-form-match-case"),
                 f.rule.case_sensitive,
                 |this, v, _, cx| {
                     if let Some(Modal::FileGroup(f)) = &mut this.modal {
@@ -155,9 +167,14 @@ impl DotDir {
                 cx,
             ));
         let mut row = div().flex().flex_wrap().gap_2();
-        for (i, label) in ["Type", "Hidden", "Read-only", "Executable"]
-            .into_iter()
-            .enumerate()
+        for (i, label) in [
+            tr_static!("file-rules-group-form-type"),
+            tr_static!("file-rules-group-form-hidden"),
+            tr_static!("file-rules-group-form-read-only"),
+            tr_static!("file-rules-group-form-executable"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let options: &'static [&str] = if i == 0 {
                 &KINDS
@@ -206,9 +223,9 @@ impl DotDir {
             );
         }
         body.child(row)
-            .child("Minimum bytes")
+            .child(tr_static!("file-rules-group-form-minimum-bytes"))
             .child(Input::new(&f.fields[1]))
-            .child("Maximum bytes")
+            .child(tr_static!("file-rules-group-form-maximum-bytes"))
             .child(Input::new(&f.fields[2]))
             .child(div().text_color(self.palette.error).child(f.error.clone()))
     }

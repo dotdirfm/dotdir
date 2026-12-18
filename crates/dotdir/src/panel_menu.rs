@@ -167,13 +167,15 @@ impl DotDir {
     fn confirm_unmount(&mut self, d: Drive, window: &mut Window, cx: &mut Context<Self>) {
         self.close_modal(window, cx);
         let name = crate::display_name::sanitize_label(&d.path.to_string_lossy()).into_owned();
-        let details = format!(
-            "Unmount {name}? Close files on this drive first. No files will be deleted.{}",
-            if cfg!(windows) {
-                " Windows may eject the entire device."
+        let details = crate::tr!(
+            "panel-menu-confirm-unmount-unmount-close-files-on-this",
+            name = name.to_string(),
+            warning = (if cfg!(windows) {
+                tr_static!("panel-menu-confirm-unmount-windows-may-eject-the-entire-device")
             } else {
                 ""
-            }
+            })
+            .to_string()
         );
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -198,7 +200,14 @@ impl DotDir {
                 this.mounted_roots = roots;
                 match result {
                     Ok(()) => this.leave_unmounted_drive(&path, cx),
-                    Err(e) => this.error(format!("Could not unmount {name}: {e:#}"), cx),
+                    Err(e) => this.error(
+                        crate::tr!(
+                            "panel-menu-confirm-unmount-could-not-unmount",
+                            name = name.to_string(),
+                            e = format!("{e:#}")
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });

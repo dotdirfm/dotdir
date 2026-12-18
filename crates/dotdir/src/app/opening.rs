@@ -165,7 +165,10 @@ impl DotDir {
                 tr_static!("opening-request-system-open-open-suspicious-file")
             };
             let shown = crate::display_name::display_name(&name);
-            let mut description = format!("Open “{shown}” with the system?");
+            let mut description = crate::tr!(
+                "opening-request-system-open-open-with-the-system",
+                shown = shown.to_string()
+            );
             for reason in [warning.map(|w| format!("{w}.")), risk]
                 .into_iter()
                 .flatten()
@@ -198,7 +201,13 @@ impl DotDir {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.error(format!("Could not open item: {e}"), cx)
+                    this.error(
+                        crate::tr!(
+                            "opening-launch-system-could-not-open-item",
+                            e = e.to_string()
+                        ),
+                        cx,
+                    )
                 });
             }
         })
@@ -649,7 +658,10 @@ impl DotDir {
         let tx = self.tx.clone();
         let filesystems = self.filesystems.clone();
         if tab.is_none() {
-            self.status = format!("Opening {}…", path.display());
+            self.status = crate::tr!(
+                "opening-open-file-into-opening",
+                name = path.display().to_string()
+            );
         }
         let encoding = match target {
             FileTab::EncodedPreview(_, encoding) => Some(encoding.to_owned()),

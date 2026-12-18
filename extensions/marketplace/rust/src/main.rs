@@ -1,3 +1,6 @@
+use dotdir_i18n::tr;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 use anyhow::{Context as _, Result, bail, ensure};
 use std::{
     collections::HashSet,
@@ -55,13 +58,21 @@ fn serve(root: Option<PathBuf>) -> Result<()> {
     {
         use std::os::unix::process::CommandExt;
         let error = command.exec();
-        Err(error).with_context(|| format!("Cannot start {}", analyzer.display()))
+        Err(error).with_context(|| {
+            crate::tr!(
+                "main-serve-cannot-start",
+                name = analyzer.display().to_string()
+            )
+        })
     }
     #[cfg(not(unix))]
     {
-        let status = command
-            .status()
-            .with_context(|| format!("Cannot start {}", analyzer.display()))?;
+        let status = command.status().with_context(|| {
+            crate::tr!(
+                "main-serve-cannot-start",
+                name = analyzer.display().to_string()
+            )
+        })?;
         ensure!(
             status.success(),
             "rust-analyzer exited unsuccessfully ({status})"

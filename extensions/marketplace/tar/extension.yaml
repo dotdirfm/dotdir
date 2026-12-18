@@ -6,6 +6,10 @@ description: Browse TAR archives, including compressed archives.
 version: 1.0.2
 runtime: native
 native:
+  assets:
+  - package.nls.json
+  - package.nls.ru.json
+  - package.nls.zh-cn.json
   protocol: 1
   capabilities:
   - archive
@@ -30,12 +34,12 @@ contributes:
       suffix: tar
       fields:
       - id: compression
-        label: Compression
+        label: '%creation.fields.0.label%'
         default: none
         kind:
           choice:
           - value: none
-            label: None
+            label: '%creation.fields.0.kind.choice.0.label%'
             suffix: null
           - value: gzip
             label: gzip

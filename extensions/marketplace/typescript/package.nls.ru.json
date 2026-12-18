@@ -1,0 +1,9 @@
+{
+  "editor.typescriptProvider.title": "Поставщик TypeScript",
+  "editor.typescriptProvider.enumDescriptions.0": "Предпочитать включённое подходящее расширение, иначе использовать установленный нативный модуль TypeScript.",
+  "editor.typescriptProvider.enumDescriptions.1": "Использовать нативное расширение TypeScript из магазина DotDir в доверенных папках.",
+  "editor.typescriptProvider.enumDescriptions.2": "Требовать включённое подходящее расширение VS Code.",
+  "editor.typescriptProvider.enumDescriptions.3": "Отключить языковые службы для локальных редакторов JavaScript и TypeScript.",
+  "editor.typescriptProvider.enumDescriptions.4": "Псевдоним Native для совместимости.",
+  "editor.typescriptProvider.description": "Выберите языковой сервер для JavaScript, TypeScript, JSX, TSX. Изменения применяются к открытым редакторам. Для переопределения в рабочей области требуется доверие."
+}

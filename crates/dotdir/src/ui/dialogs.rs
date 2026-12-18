@@ -784,7 +784,10 @@ impl DotDir {
                 tr_static!("dialogs-render-modal-extension-logs").into(),
                 String::new(),
             ),
-            Modal::FileGroup(f) => (format!("{} Group", f.action()), String::new()),
+            Modal::FileGroup(f) => (
+                crate::tr!("dialogs-render-modal-group", name = f.action().to_string()),
+                String::new(),
+            ),
             Modal::Search => (
                 if self.find.replace {
                     tr_static!("dialogs-render-modal-replace-in-files")
@@ -822,11 +825,15 @@ impl DotDir {
                 if let Some(locker) = confirm.and_then(|index| lockers.get(index)) {
                     (
                         tr_static!("dialogs-render-modal-force-quit-this-process").into(),
-                        format!(
-                            "{}\nPID {}\n\nUnsaved work in this process may be lost. DotDir will retry the operation on {} after the process exits.",
-                            locker.image.as_deref().unwrap_or("Unknown process"),
-                            locker.pid,
-                            path.display()
+                        crate::tr!(
+                            "dialogs-render-modal-pid-unsaved-work-in-this-process",
+                            name = (locker
+                                .image
+                                .as_deref()
+                                .unwrap_or(tr_static!("dialogs-render-modal-unknown-process")))
+                            .to_string(),
+                            pid = locker.pid.to_string(),
+                            path = path.display().to_string()
                         ),
                     )
                 } else {
@@ -1458,7 +1465,11 @@ impl DotDir {
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                text(format!("Archive extension · {suffixes}")).text_color(p.muted),
+                                text(crate::tr!(
+                                    "dialogs-render-modal-archive-extension",
+                                    suffixes = suffixes.to_string()
+                                ))
+                                .text_color(p.muted),
                             ),
                     );
                 }
@@ -1531,10 +1542,10 @@ impl DotDir {
                         if let Some(viewer) = &c.viewer {
                             row = row
                                 .child(
-                                    text(format!(
-                                        "{} · {} file patterns",
-                                        c.title,
-                                        viewer.patterns.len()
+                                    text(crate::tr!(
+                                        "dialogs-render-modal-file-patterns",
+                                        name = c.title.to_string(),
+                                        patterns = viewer.patterns.len()
                                     ))
                                     .text_color(p.muted),
                                 )
@@ -1823,7 +1834,10 @@ impl DotDir {
                     for (index, locker) in lockers.iter().enumerate() {
                         let label = format!(
                             "{} (PID {})",
-                            locker.image.as_deref().unwrap_or("Unknown process"),
+                            locker
+                                .image
+                                .as_deref()
+                                .unwrap_or(tr_static!("dialogs-render-modal-unknown-process")),
                             locker.pid
                         );
                         content = content.child(

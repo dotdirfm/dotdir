@@ -211,7 +211,7 @@ impl Element for QuickActionButton {
         let mut button = div()
             .id("editor-quick-actions")
             .role(Role::Button)
-            .aria_label("Code Actions")
+            .aria_label(tr_static!("quick-actions-prepaint-code-actions"))
             .occlude()
             .size(BUTTON_SIZE)
             .flex()

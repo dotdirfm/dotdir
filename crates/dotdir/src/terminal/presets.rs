@@ -29,9 +29,29 @@ impl Presets {
 
     pub fn register(&mut self, owner: &str, entries: &Value) {
         for entry in entries.as_array().into_iter().flatten() {
-            let Ok(p) = serde_json::from_value::<Preset>(entry.clone()) else {
+            let Ok(mut p) = serde_json::from_value::<Preset>(entry.clone()) else {
                 continue;
             };
+            if owner == "dotdir.shell-prompts" {
+                for (field, label) in [("label", &mut p.label), ("description", &mut p.description)]
+                {
+                    *label = match (p.id.as_str(), field) {
+                        ("minimal", "label") => tr_static!("prompt-minimal-label"),
+                        ("minimal", "description") => tr_static!("prompt-minimal-description"),
+                        ("classic", "label") => tr_static!("prompt-classic-label"),
+                        ("classic", "description") => tr_static!("prompt-classic-description"),
+                        ("robby", "description") => tr_static!("prompt-robby-description"),
+                        ("worktree", "label") => tr_static!("prompt-worktree-label"),
+                        ("worktree", "description") => tr_static!("prompt-worktree-description"),
+                        ("clock", "label") => tr_static!("prompt-clock-label"),
+                        ("clock", "description") => tr_static!("prompt-clock-description"),
+                        ("blocks", "label") => tr_static!("prompt-blocks-label"),
+                        ("blocks", "description") => tr_static!("prompt-blocks-description"),
+                        _ => continue,
+                    }
+                    .to_owned();
+                }
+            }
             if p.id.is_empty()
                 || !p
                     .id
@@ -54,11 +74,15 @@ impl Presets {
 
     pub fn schema(&self) -> Value {
         let mut values = vec!["", "default", "custom"];
-        let mut labels = vec!["Automatic", "Shell default", "Custom template"];
+        let mut labels = vec![
+            tr_static!("presets-schema-automatic"),
+            tr_static!("presets-schema-shell-default"),
+            tr_static!("presets-schema-custom-template"),
+        ];
         let mut descriptions = vec![
-            "Inherit the shared preset, or use existing custom templates and shell defaults.",
-            "Use the integration's own prompt, even when a shared preset is selected.",
-            "Use the matching Shell Prompt Templates entry, falling back to the shell default.",
+            tr_static!("presets-schema-inherit-the-shared-preset-or-use"),
+            tr_static!("presets-schema-use-the-integration-s-own-prompt-even"),
+            tr_static!("presets-schema-use-the-matching-shell-prompt-templates"),
         ];
         for (id, p) in &self.0 {
             values.push(id);
@@ -66,12 +90,12 @@ impl Presets {
             descriptions.push(&p.description);
         }
         let choice = json!({"type":"string","default":"","enum":values,"enumItemLabels":labels,"enumDescriptions":descriptions});
-        let mut schema = json!({"title":"Shell Prompt Presets","scope":"application","type":"object","default":{},
-            "description":"Choose a prompt for all shells (*) or override individual shells. Automatic inherits the shared choice. For your own design, select Custom template and edit Shell Prompt Templates.",
+        let mut schema = json!({"title":tr_static!("presets-schema-shell-prompt-presets"),"scope":"application","type":"object","default":{},
+            "description":tr_static!("presets-schema-choose-a-prompt-for-all-shells"),
             "properties":{"*":choice,"bash":choice,"fish":choice,"powershell":choice,"zsh":choice},
             "additionalProperties":choice});
         for (key, label) in [
-            ("*", "All shells"),
+            ("*", tr_static!("presets-schema-all-shells")),
             ("bash", "Bash"),
             ("fish", "Fish"),
             ("powershell", "PowerShell"),

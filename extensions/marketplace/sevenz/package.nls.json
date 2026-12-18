@@ -1,0 +1,38 @@
+{
+  "creation.fields.0.label": {
+    "message": "Compression",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "creation.fields.0.kind.choice.0.label": {
+    "message": "Store",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.0.kind.choice.0.label. Preserve identifiers and code examples."
+    ]
+  },
+  "creation.fields.0.kind.choice.1.label": {
+    "message": "LZMA2 Fast",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.0.kind.choice.1.label. Preserve identifiers and code examples."
+    ]
+  },
+  "creation.fields.0.kind.choice.2.label": {
+    "message": "LZMA2 Normal",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.0.kind.choice.2.label. Preserve identifiers and code examples."
+    ]
+  },
+  "creation.fields.0.kind.choice.3.label": {
+    "message": "LZMA2 Maximum",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.0.kind.choice.3.label. Preserve identifiers and code examples."
+    ]
+  },
+  "creation.fields.1.label": {
+    "message": "Password (AES-256, optional)",
+    "comment": [
+      "Display text for sevenz archiveFormat · creation.fields.1.label. Preserve identifiers and code examples."
+    ]
+  }
+}

@@ -4,6 +4,7 @@ version = "1.0.5"
 edition.workspace = true
 license = "MIT"
 [dependencies]
+dotdir-i18n = { path = "../../../crates/dotdir-i18n" }
 anyhow.workspace = true
 serde_json.workspace = true
 base64 = "0.22"

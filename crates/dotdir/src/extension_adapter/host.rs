@@ -158,7 +158,12 @@ pub(crate) fn optional_packages(
         let ext = extensions
             .iter()
             .find(|e| e.id == id && settings.enabled(id) && e.available(trusted))
-            .with_context(|| format!("{id} is unavailable in this workspace"))?;
+            .with_context(|| {
+                crate::tr!(
+                    "host-optional-packages-is-unavailable-in-this-workspace",
+                    id = id.to_string()
+                )
+            })?;
         ensure!(
             crate::node_runtime::matches(&version, &ext.ranges)?,
             "{id} is incompatible with Node {node}"
@@ -269,7 +274,12 @@ impl Host {
                     .or_default()
                     .push(ext.package()),
                 result => {
-                    let reason=result.err().map(|e|format!("{e:#}")).unwrap_or_else(||format!("No installed Node.js matches >=22.15 and {:?}. Open Manage Node.js Runtimes.",ext.ranges));
+                    let reason = result.err().map(|e| format!("{e:#}")).unwrap_or_else(|| {
+                        crate::tr!(
+                            "host-start-no-installed-node-js-matches-22-15-and",
+                            ranges = format!("{:?}", ext.ranges)
+                        )
+                    });
                     self.unavailable.insert(ext.id.clone(), reason);
                 }
             }
@@ -337,10 +347,12 @@ impl Host {
         if let Some(error) = self.unavailable.get(id) {
             bail!("{id}: {error}")
         }
-        self.current = *self
-            .routes
-            .get(id)
-            .with_context(|| format!("Extension {id} is unavailable in this workspace"))?;
+        self.current = *self.routes.get(id).with_context(|| {
+            crate::tr!(
+                "host-select-extension-extension-is-unavailable-in-this-workspace",
+                id = id.to_string()
+            )
+        })?;
         Ok(())
     }
     pub fn select_process(&mut self, id: u64) -> bool {
@@ -480,7 +492,10 @@ impl Host {
             .map_or(0, |editor| editor.version);
         self.logs
             .source(&invocation.extension, "VS Code commands")
-            .append(&format!("Running {}", invocation.command));
+            .append(&crate::tr!(
+                "host-run-running",
+                name = invocation.command.to_string()
+            ));
         let extension = invocation.extension.clone();
         let command = invocation.command.clone();
         self.send(Request::Run(invocation))?;
@@ -729,7 +744,12 @@ impl Process {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| format!("Starting the VS Code host with {}", node.display()))?;
+            .with_context(|| {
+                crate::tr!(
+                    "host-start-starting-the-vs-code-host-with",
+                    runtime = node.display().to_string()
+                )
+            })?;
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         logs.capture(

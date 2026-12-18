@@ -98,7 +98,10 @@ impl Backend {
                 self.client
                     .log_message(
                         tower_lsp::lsp_types::MessageType::WARNING,
-                        format!("YAML schema: {error:#}"),
+                        crate::tr!(
+                            "schema-server-diagnostics-yaml-schema",
+                            error = format!("{error:#}")
+                        ),
                     )
                     .await;
                 return Vec::new();
@@ -116,7 +119,7 @@ impl Backend {
                 range(text, span),
                 Some(DiagnosticSeverity::ERROR),
                 None,
-                Some("YAML Schema".into()),
+                Some(tr_static!("schema-server-diagnostics-yaml-schema-127").into()),
                 error.to_string(),
                 None,
                 None,
@@ -197,8 +200,10 @@ impl Backend {
         let items = values
             .into_iter()
             .map(|value| {
-                let mut item =
-                    CompletionItem::new_simple(value.clone(), "YAML schema value".into());
+                let mut item = CompletionItem::new_simple(
+                    value.clone(),
+                    tr_static!("schema-server-completion-yaml-schema-value").into(),
+                );
                 item.kind = Some(CompletionItemKind::VALUE);
                 item.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(range, value)));
                 item
@@ -461,10 +466,19 @@ fn load_validator(path: &Path) -> Result<Arc<jsonschema::Validator>> {
         "Schema file is unavailable or too large"
     );
     let bytes = fs::read(path)?;
-    let schema: Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("Could not parse schema {}", path.display()))?;
+    let schema: Value = serde_json::from_slice(&bytes).with_context(|| {
+        crate::tr!(
+            "schema-server-load-validator-could-not-parse-schema",
+            name = path.display().to_string()
+        )
+    })?;
     Ok(Arc::new(jsonschema::validator_for(&schema).with_context(
-        || format!("Could not compile schema {}", path.display()),
+        || {
+            crate::tr!(
+                "schema-server-load-validator-could-not-compile-schema",
+                name = path.display().to_string()
+            )
+        },
     )?))
 }
 

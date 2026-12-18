@@ -25,9 +25,12 @@ pub(crate) struct ThemeSource {
 
 impl ThemeSource {
     pub fn discover(path: &Path, locale: Option<&str>) -> Result<Vec<Self>> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("Cannot open {}", path.display()))?;
+        let path = path.canonicalize().with_context(|| {
+            crate::tr!(
+                "vscode-theme-discover-cannot-open",
+                path = path.display().to_string()
+            )
+        })?;
         if path.is_file()
             && path
                 .file_name()
@@ -409,9 +412,12 @@ fn apply_token_colors(theme: &ParsedTheme, editor: &mut HighlightTheme) -> Resul
 }
 
 fn theme_path(root: &Path, path: &Path) -> Result<PathBuf> {
-    let path = path
-        .canonicalize()
-        .with_context(|| format!("Cannot open {}", path.display()))?;
+    let path = path.canonicalize().with_context(|| {
+        crate::tr!(
+            "vscode-theme-theme-path-cannot-open",
+            path = path.display().to_string()
+        )
+    })?;
     ensure!(
         path.starts_with(root) && path.is_file(),
         "Theme resource must be a file within {}",
@@ -421,10 +427,19 @@ fn theme_path(root: &Path, path: &Path) -> Result<PathBuf> {
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let text =
-        fs::read_to_string(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    let text = fs::read_to_string(path).with_context(|| {
+        crate::tr!(
+            "vscode-theme-read-json-cannot-read",
+            path = path.display().to_string()
+        )
+    })?;
     jsonc_parser::parse_to_serde_value(text.trim_start_matches('\u{feff}'), &Default::default())
-        .with_context(|| format!("Invalid JSON theme data in {}", path.display()))
+        .with_context(|| {
+            crate::tr!(
+                "vscode-theme-read-json-invalid-json-theme-data-in",
+                path = path.display().to_string()
+            )
+        })
 }
 
 fn color(colors: &ThemeColors, names: &[&str]) -> Option<Hsla> {

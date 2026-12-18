@@ -356,8 +356,9 @@ pub fn save(
             Ok(())
         })();
         if let Err(rollback) = rollback {
-            return Err(error.context(format!(
-                "Save failed and could not restore the affected bytes: {rollback}"
+            return Err(error.context(crate::tr!(
+                "hex-file-save-save-failed-and-could-not-restore",
+                rollback = rollback.to_string()
             )));
         }
         return Err(error.context("Save failed. The affected bytes were restored."));

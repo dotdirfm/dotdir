@@ -1,4 +1,6 @@
 //! Local Git integration. Repository handles stay on background workers.
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
 use dotdir_i18n::tr;
 dotdir_i18n::catalog!("ru", "zh-CN");
 
@@ -52,9 +54,9 @@ impl Snapshot {
             .as_deref()
             != Some(root)
         {
-            return Err(Error::from_str(
-                "Git work tree differs from requested folder",
-            ));
+            return Err(Error::from_str(tr_static!(
+                "lib-read-git-work-tree-differs-from-requested"
+            )));
         }
         let (branch, tracking, head) = match repo.head() {
             Ok(head) if head.is_branch() => {
@@ -155,7 +157,7 @@ pub fn recent_commits(root: &Path, tip: &str, limit: usize) -> Result<Vec<Recent
             summary: commit
                 .summary_bytes()
                 .map(String::from_utf8_lossy)
-                .unwrap_or_else(|| "(No commit message)".into())
+                .unwrap_or_else(|| tr_static!("lib-recent-commits-no-commit-message").into())
                 .into_owned(),
             author: String::from_utf8_lossy(commit.author().name_bytes()).into_owned(),
             merge: commit.parent_count() > 1,

@@ -145,7 +145,7 @@ impl Item {
                 && Some(v) != compatible
                 && self.mismatch(v)
             {
-                labels.push(format!("latest {v}"))
+                labels.push(crate::tr!("features-hint-latest", v = v.to_string()))
             }
             return (!labels.is_empty()).then(
                 || json!({"position":d.span.end,"label":labels.join(" · "),"paddingLeft":true}),
@@ -156,25 +156,25 @@ impl Item {
         if let Some(v) = &d.installed {
             parts.push(v.to_string())
         } else {
-            parts.push("not installed".into())
+            parts.push(tr_static!("features-hint-not-installed").into())
         }
         let mut changed = d.installed.is_none();
         if let Some(v) = &d.locked
             && Some(v) != d.installed.as_ref()
         {
-            parts.push(format!("locked {v}"));
+            parts.push(crate::tr!("features-hint-locked", v = v.to_string()));
             changed = true;
         }
         if d.versions().any(|v| self.mismatch(v)) {
             changed = true;
-            parts.push("outside range".into());
+            parts.push(tr_static!("features-hint-outside-range").into());
         }
         if d.versions().any(|v| self.affected(v)) {
             changed = true;
-            parts.push(
-                self.fix()
-                    .map_or_else(|| "vulnerable".into(), |v| format!("vulnerable → {v}")),
-            );
+            parts.push(self.fix().map_or_else(
+                || tr_static!("dependency-status-vulnerable").into(),
+                |v| crate::tr!("features-hint-vulnerable", v = v.to_string()),
+            ));
         } else {
             let compatible = self.compatible();
             if let Some(v) = compatible
@@ -188,7 +188,7 @@ impl Item {
                 && Some(v) != compatible
             {
                 changed = true;
-                parts.push(format!("latest {v}"));
+                parts.push(crate::tr!("features-hint-latest", v = v.to_string()));
             }
         }
         if d.versions()
@@ -209,12 +209,12 @@ impl Item {
         for v in d.versions() {
             let source = if Some(v) == d.installed.as_ref() {
                 if Some(v) == d.locked.as_ref() {
-                    "installed and locked"
+                    tr_static!("features-diagnostics-installed-and-locked")
                 } else {
-                    "installed"
+                    tr_static!("dependency-status-installed")
                 }
             } else {
-                "locked"
+                tr_static!("dependency-status-locked")
             };
             let diagnostic = |message: String, severity, code: &str| {
                 json!({
@@ -228,10 +228,10 @@ impl Item {
                         if self.meta.is_none() {
                             "".into()
                         } else {
-                            "No newer stable fix found.".into()
+                            tr_static!("features-diagnostics-no-newer-stable-fix-found").into()
                         }
                     },
-                    |v| format!("Suggested fix: {v}."),
+                    |v| crate::tr!("features-diagnostics-suggested-fix", v = v.to_string()),
                 );
                 let mut issue = diagnostic(
                     format!("— {}: {}. {fix}", a.severity, a.title),
@@ -249,13 +249,20 @@ impl Item {
             }
             if self.mismatch(v) {
                 items.push(diagnostic(
-                    format!("does not satisfy {}.", d.requirement()),
+                    crate::tr!(
+                        "features-diagnostics-does-not-satisfy",
+                        range = d.requirement().to_string()
+                    ),
                     2,
                     "range",
                 ))
             }
             if let Some(msg) = self.release(v).and_then(|r| r.deprecated.as_deref()) {
-                items.push(diagnostic(format!("is deprecated: {msg}"), 2, "deprecated"));
+                items.push(diagnostic(
+                    crate::tr!("features-diagnostics-is-deprecated", msg = msg.to_string()),
+                    2,
+                    "deprecated",
+                ));
             }
         }
         items
@@ -265,47 +272,60 @@ impl Item {
         let d = &self.dep;
         let mut lines = vec![
             format!("**{}**", markdown(&d.name)),
-            format!(
-                "Requested {} · Installed {} · Locked {}",
-                markdown(d.requirement()),
-                display(d.installed.as_ref()),
-                display(d.locked.as_ref())
+            crate::tr!(
+                "features-hover-requested-installed-locked",
+                requested = (markdown(d.requirement())).to_string(),
+                installed = display(d.installed.as_ref()),
+                locked = (display(d.locked.as_ref())).to_string()
             ),
         ];
         if d.catalog_entry {
             lines.truncate(1);
-            lines.push(format!("Catalog version {}", markdown(&d.spec)));
+            lines.push(crate::tr!(
+                "features-hover-catalog-version",
+                version = (markdown(&d.spec)).to_string()
+            ));
         } else if d.catalog.is_some() {
-            lines.push("Edit the shared version in pnpm-workspace.yaml.".into());
+            lines.push(
+                tr_static!("features-hover-edit-the-shared-version-in-pnpm-workspace-yaml").into(),
+            );
         }
         if d.local {
-            lines.push("Local or non-registry specification. Registry checks skipped.".into())
+            lines.push(
+                tr_static!("features-hover-local-or-non-registry-specification-registry-checks")
+                    .into(),
+            )
         } else if let Some(reg) = &d.registry {
-            lines.push(format!("Registry {}", markdown(reg.base.as_str())));
+            lines.push(crate::tr!(
+                "features-hover-registry",
+                url = (markdown(reg.base.as_str())).to_string()
+            ));
             if reg.public() {
-                lines.push(format!(
-                    "[View on npm](https://www.npmjs.com/package/{})",
-                    d.name
+                lines.push(crate::tr!(
+                    "features-hover-view-on-npm-https-www-npmjs-com-package",
+                    package = d.name.to_string()
                 ))
             }
             if self.failed {
-                lines.push("Version metadata unavailable.".into())
+                lines.push(tr_static!("features-hover-version-metadata-unavailable").into())
             }
         } else {
-            lines.push("Registry configuration unavailable. Check .npmrc.".into())
+            lines.push(
+                tr_static!("features-hover-registry-configuration-unavailable-check-npmrc").into(),
+            )
         }
         if self.meta.is_some() {
-            lines.push(format!(
-                "Compatible {} · Latest {}",
-                display(self.compatible()),
-                display(self.latest())
+            lines.push(crate::tr!(
+                "features-hover-compatible-latest",
+                compatible = (display(self.compatible())).to_string(),
+                latest = (display(self.latest())).to_string()
             ));
         }
         match &self.audit {
-            Audit::Unavailable => {
-                lines.push("Advisories unavailable. Versions have not been verified.".into())
-            }
-            Audit::Pending => lines.push("Checking advisories…".into()),
+            Audit::Unavailable => lines.push(
+                tr_static!("features-hover-advisories-unavailable-versions-have-not-been").into(),
+            ),
+            Audit::Pending => lines.push(tr_static!("features-hover-checking-advisories").into()),
             Audit::Checked(_) => {
                 for a in self
                     .reports()
@@ -319,14 +339,17 @@ impl Item {
                     lines.push(line);
                 }
                 if let Some(v) = self.fix() {
-                    lines.push(format!(
-                        "Suggested fix **{v}**. Reinstall dependencies after saving."
+                    lines.push(crate::tr!(
+                        "features-hover-suggested-fix-reinstall-dependencies",
+                        v = v.to_string()
                     ))
                 } else if !d.versions().any(|v| self.affected(v)) {
-                    lines.push("No advisories reported for the resolved versions.".into())
+                    lines.push(
+                        tr_static!("features-hover-no-advisories-reported-for-the-resolved").into(),
+                    )
                 }
             }
-            Audit::Off => lines.push("Advisory check skipped.".into()),
+            Audit::Off => lines.push(tr_static!("features-hover-advisory-check-skipped").into()),
         }
         json!({"range":d.span,"contents":{"kind":"markdown","value":lines.join("\n\n")}})
     }
@@ -368,7 +391,7 @@ impl Item {
             }
             let affected = self.affected(&r.version);
             if affected {
-                details.push("known vulnerability".into())
+                details.push(tr_static!("features-complete-known-vulnerability").into())
             }
             if Some(&r.version) == latest {
                 details.push("latest".into())
@@ -423,10 +446,18 @@ pub fn actions(uri: &str, version: i64, items: &[Item], target: Range) -> Vec<Va
             }
         };
         if let Some(v) = item.fix() {
-            add("Fix reported vulnerabilities in", replace(v), true)
+            add(
+                tr_static!("features-actions-fix-reported-vulnerabilities-in"),
+                replace(v),
+                true,
+            )
         }
         if let Some(v) = item.update() {
-            add("Update within range", replace(v), false)
+            add(
+                tr_static!("features-actions-update-within-range"),
+                replace(v),
+                false,
+            )
         }
         if let Some(v) = item.latest()
             && !item.affected(v)
@@ -435,19 +466,23 @@ pub fn actions(uri: &str, version: i64, items: &[Item], target: Range) -> Vec<Va
                 .is_some_and(|r| r.deprecated.is_none() && r.version.pre_release.is_empty())
             && d.versions().all(|curr| v >= curr)
         {
-            add("Update to latest", replace(v), false);
+            add(
+                tr_static!("features-actions-update-to-latest"),
+                replace(v),
+                false,
+            );
         }
         if let Some(v) = d.installed.as_ref().or(d.locked.as_ref())
             && !item.affected(v)
         {
-            add("Pin", v.to_string(), false)
+            add(tr_static!("features-actions-pin"), v.to_string(), false)
         }
     }
     if matched && !edits.is_empty() {
         list.push(action(
             uri,
             version,
-            "Update all compatible dependencies".into(),
+            tr_static!("features-actions-update-all-compatible-dependencies").into(),
             edits,
             false,
         ))

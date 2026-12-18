@@ -117,7 +117,10 @@ impl TrackedDocument {
         if let Some(view) = &self.view {
             if let Err(error) = &view.map {
                 *items = vec![Diagnostic {
-                    message: format!("Virtual document: {error}"),
+                    message: crate::tr!(
+                        "projection-map-diagnostics-virtual-document",
+                        error = error.to_string()
+                    ),
                     source: Some("DotDir".into()),
                     ..Default::default()
                 }];

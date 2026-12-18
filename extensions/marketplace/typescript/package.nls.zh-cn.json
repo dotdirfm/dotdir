@@ -1,0 +1,9 @@
+{
+  "editor.typescriptProvider.title": "TypeScript 提供程序",
+  "editor.typescriptProvider.enumDescriptions.0": "优先使用已启用的匹配扩展，否则使用已安装的原生 TypeScript 提供程序。",
+  "editor.typescriptProvider.enumDescriptions.1": "在受信任文件夹中使用 DotDir 市场中的原生 TypeScript 扩展。",
+  "editor.typescriptProvider.enumDescriptions.2": "要求启用匹配的 VS Code 扩展。",
+  "editor.typescriptProvider.enumDescriptions.3": "关闭本地 JavaScript 和 TypeScript 编辑器的语言服务。",
+  "editor.typescriptProvider.enumDescriptions.4": "Native 的兼容别名。",
+  "editor.typescriptProvider.description": "选择 JavaScript, TypeScript, JSX, TSX 的语言服务器。更改将应用于已打开的编辑器。工作区需受信任才能覆盖此设置。"
+}

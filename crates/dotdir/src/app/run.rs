@@ -72,7 +72,11 @@ impl DotDir {
                 let path = location
                     .local()
                     .map_or_else(|| location.display(), crate::archive::display_local_path);
-                self.status = format!("{} item(s) selected in {}", entries.len(), path);
+                self.status = crate::tr!(
+                    "run-run-item-s-selected-in",
+                    count = entries.len(),
+                    path = path.to_string()
+                );
             }
             "jump-to" => self.open_jump(window, cx),
             "duplicate-panel-tab" => self.duplicate_panel_tab(self.active, window, cx),
@@ -272,7 +276,7 @@ impl DotDir {
                 self.status = if paths.len() == 1 {
                     tr_static!("run-run-path-copied").into()
                 } else {
-                    format!("{} paths copied", paths.len())
+                    crate::tr!("run-run-paths-copied", count = paths.len())
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
             }

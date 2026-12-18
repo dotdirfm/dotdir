@@ -238,17 +238,25 @@ fn scoped_completion_audit_hints_and_versioned_fixes() {
     assert_eq!(fix["textDocument"]["version"], 7, "{actions}");
     assert_eq!(fix["edits"][0]["newText"], "^1.2.0");
     assert_eq!(fix["edits"][0]["range"]["start"]["character"], 8);
-    assert!(
-        actions
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["title"] == "Update all compatible dependencies")
-    );
+    assert!(actions.as_array().unwrap().iter().any(|i| i["title"]
+        == match dotdir_i18n::locale() {
+            "ru" => "Обновить все совместимые зависимости",
+            "zh-CN" => "更新所有兼容的依赖项",
+            _ => "Update all compatible dependencies",
+        }));
     let diag = &peer.diagnostics.last().unwrap()["diagnostics"];
     assert_eq!(diag.as_array().unwrap().len(), 1);
     assert_eq!(diag[0]["code"], "vulnerability");
-    assert!(diag[0]["message"].as_str().unwrap().contains("installed"));
+    assert!(
+        diag[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(match dotdir_i18n::locale() {
+                "ru" => "установлен",
+                "zh-CN" => "已安装",
+                _ => "installed",
+            })
+    );
     let hints = peer.request(
         "textDocument/inlayHint",
         json!({"textDocument":doc,"range":{"start":cursor,"end":{"line":3,"character":0}}}),
@@ -257,7 +265,11 @@ fn scoped_completion_audit_hints_and_versioned_fixes() {
         hints[0]["label"]
             .as_str()
             .unwrap()
-            .contains("vulnerable → 1.2.0")
+            .contains(match dotdir_i18n::locale() {
+                "ru" => "уязвимая версия → 1.2.0",
+                "zh-CN" => "存在漏洞 → 1.2.0",
+                _ => "vulnerable → 1.2.0",
+            })
     );
     let hover = peer.request("textDocument/hover", target);
     assert!(
@@ -323,7 +335,14 @@ fn offline_changes_use_current_snapshot_without_network_or_stale_edits() {
         }
         thread::sleep(Duration::from_millis(40));
     }
-    assert_eq!(actions[0]["title"], "Pin demo → 1.0.0");
+    assert_eq!(
+        actions[0]["title"],
+        match dotdir_i18n::locale() {
+            "ru" => "Закрепить версию demo → 1.0.0",
+            "zh-CN" => "固定版本 demo → 1.0.0",
+            _ => "Pin demo → 1.0.0",
+        }
+    );
     assert_eq!(
         actions[0]["edit"]["documentChanges"][0]["textDocument"]["version"],
         8
@@ -367,7 +386,11 @@ fn catalog_aliases_remain_intact_and_offline_hints_are_configurable() {
         hover["contents"]["value"]
             .as_str()
             .unwrap()
-            .contains("Locked 1.5.0")
+            .contains(match dotdir_i18n::locale() {
+                "ru" => "Зафиксировано: 1.5.0",
+                "zh-CN" => "已锁定 1.5.0",
+                _ => "Locked 1.5.0",
+            })
     );
     assert_eq!(
         peer.request("textDocument/codeAction", params.clone()),

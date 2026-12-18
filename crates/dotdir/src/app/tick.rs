@@ -39,7 +39,11 @@ impl DotDir {
                     }
                     match result {
                         Ok(theme) => {
-                            self.status = format!("File icons: {} {}", theme.name, theme.version);
+                            self.status = crate::tr!(
+                                "tick-process-messages-file-icons",
+                                name = theme.name.to_string(),
+                                version = theme.version.to_string()
+                            );
                             if let Err(error) = self.workspace.set_icon_theme(Some(*theme)) {
                                 self.report_error(
                                     tr_static!("tick-process-messages-could-not-set-file-icons"),
@@ -50,7 +54,13 @@ impl DotDir {
                                 self.sync_workspace(cx);
                             }
                         }
-                        Err(error) => self.error(format!("Icon theme: {error:#}"), cx),
+                        Err(error) => self.error(
+                            crate::tr!(
+                                "tick-process-messages-icon-theme",
+                                error = format!("{error:#}")
+                            ),
+                            cx,
+                        ),
                     }
                 }
                 Message::ColorTheme(request, result) => {
@@ -59,7 +69,10 @@ impl DotDir {
                     }
                     match result {
                         Ok(theme) => {
-                            self.status = format!("Color theme: {}", theme.name);
+                            self.status = crate::tr!(
+                                "tick-process-messages-color-theme",
+                                name = theme.name.to_string()
+                            );
                             if let Err(error) = self.workspace.use_color_theme(*theme, cx) {
                                 self.report_error(
                                     tr_static!("tick-process-messages-could-not-set-color-theme"),
@@ -70,7 +83,13 @@ impl DotDir {
                                 self.sync_workspace(cx);
                             }
                         }
-                        Err(error) => self.error(format!("Color theme: {error:#}"), cx),
+                        Err(error) => self.error(
+                            crate::tr!(
+                                "tick-process-messages-color-theme-error",
+                                error = format!("{error:#}")
+                            ),
+                            cx,
+                        ),
                     }
                 }
                 Message::Lsp(notice) => self.handle_lsp_notice(notice, window, cx),
@@ -352,7 +371,10 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         if let Some(message) = self.workspace.checkpoint_failure(self.window_id) {
-            self.status = format!("Retrying window recovery checkpoint: {message}");
+            self.status = crate::tr!(
+                "tick-tick-retrying-window-recovery-checkpoint",
+                message = message.to_string()
+            );
             cx.notify();
         }
         let mut changed = self.sync_workspace(cx);
@@ -567,7 +589,10 @@ impl DotDir {
             && let Err(error) = self.persist_checked(cx)
         {
             self.checkpoints.failed(now);
-            self.status = format!("Window recovery unavailable: {error}");
+            self.status = crate::tr!(
+                "tick-tick-window-recovery-unavailable",
+                error = error.to_string()
+            );
             cx.notify();
         }
         changed |= self.process_messages(messages, window, cx);
@@ -709,7 +734,7 @@ impl DotDir {
             let cancelled = operation.token.is_cancelled();
             let partial = operation.outcome.status(cancelled, result.is_err());
             match result {
-                Ok(_) if cancelled => self.status = OPERATION_CANCELLED.into(),
+                Ok(_) if cancelled => self.status = operation_cancelled().into(),
                 Ok(target) => {
                     self.status = tr_static!("tick-tick-operation-completed").into();
                     if let Some(target) = target {
@@ -717,12 +742,19 @@ impl DotDir {
                     }
                 }
                 Err(error) if operation_was_cancelled(&error, cancelled) => {
-                    self.status = OPERATION_CANCELLED.into();
+                    self.status = operation_cancelled().into();
                 }
                 Err(error) => {
                     #[cfg(any(windows, target_os = "macos"))]
                     self.taskbar.failed();
-                    self.report_error(format!("{} Failed", operation.kind.title()), &error, cx)
+                    self.report_error(
+                        crate::tr!(
+                            "tick-tick-failed",
+                            name = operation.kind.title().to_string()
+                        ),
+                        &error,
+                        cx,
+                    )
                 }
             }
             if let Some(message) = partial {

@@ -77,19 +77,26 @@ fn result_count(names: bool, n: usize, files: usize) -> String {
         let mut digits = value.to_string();
         let len = digits.len();
         for offset in (3..len).step_by(3) {
-            digits.insert(len - offset, ',');
+            digits.insert(
+                len - offset,
+                if dotdir_i18n::locale().starts_with("ru") {
+                    '\u{a0}'
+                } else {
+                    ','
+                },
+            );
         }
         digits
     };
     if names {
-        format!("{} item{}", grouped(n), if n == 1 { "" } else { "s" })
+        crate::tr!("search-items-total", count = n, shown = grouped(n))
     } else {
-        format!(
-            "{} result{} in {} file{}",
-            grouped(n),
-            if n == 1 { "" } else { "s" },
-            grouped(files),
-            if files == 1 { "" } else { "s" }
+        crate::tr!(
+            "search-results-total",
+            count = n,
+            files = files,
+            shown = grouped(n),
+            fileTotal = grouped(files)
         )
     }
 }
@@ -134,12 +141,15 @@ impl Page {
     }
     pub fn title(&self) -> String {
         if self.text_search.is_some() {
-            return format!("Search · {}", self.symbol);
+            return crate::tr!("references-title-search", query = self.symbol.to_string());
         }
         if self.symbol.is_empty() {
             tr_static!("references-title-references").into()
         } else {
-            format!("References · {}", self.symbol)
+            crate::tr!(
+                "references-title-references-detail",
+                name = self.symbol.to_string()
+            )
         }
     }
     pub fn duplicate(&self, id: u64, window: &mut Window, cx: &mut Context<DotDir>) -> Self {
@@ -429,7 +439,13 @@ impl DotDir {
                                 .as_ref()
                                 .and_then(|t| snippet(t, range))
                                 .unwrap_or_else(|| {
-                                    (format!("Column {}", range.start.character + 1), 0..0)
+                                    (
+                                        crate::tr!(
+                                            "references-show-references-column",
+                                            column = range.start.character + 1
+                                        ),
+                                        0..0,
+                                    )
                                 });
                             Hit {
                                 replacement: None,
@@ -886,6 +902,26 @@ fn reference_row(headers: &[(usize, usize)], index: usize) -> (usize, Option<usi
 mod tests {
     use super::{Rope, snippet};
     use lsp_types::{Position, Range};
+    #[test]
+    fn localized_totals() {
+        let expected = match dotdir_i18n::locale() {
+            "ru" => [
+                "1 элемент",
+                "2 элемента",
+                "1\u{a0}005 результатов в 21 файле",
+            ],
+            "zh-CN" => ["1 项", "2 项", "21 个文件中有1,005 个结果"],
+            _ => ["1 item", "2 items", "1,005 results in 21 files"],
+        };
+        assert_eq!(
+            [
+                super::result_count(true, 1, 1),
+                super::result_count(true, 2, 2),
+                super::result_count(false, 1005, 21)
+            ],
+            expected
+        );
+    }
     #[test]
     fn filtered_and_collapsed_groups_keep_their_original_targets() {
         let headers = [(0, 1), (1, 4), (4, 7)];

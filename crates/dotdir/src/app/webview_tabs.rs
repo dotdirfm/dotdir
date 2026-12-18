@@ -71,13 +71,20 @@ impl Panel {
     }
     pub fn restore_message(&self) -> String {
         if self.failed {
-            format!(
-                "Could not restore {}. Check that {} is enabled and available in this workspace.",
-                self.title,
-                self.owner.as_deref().unwrap_or("the extension")
+            crate::tr!(
+                "webview-tabs-restore-message-could-not-restore-check-that",
+                name = self.title.to_string(),
+                provider = (self
+                    .owner
+                    .as_deref()
+                    .unwrap_or(tr_static!("webview-tabs-restore-message-the-extension")))
+                .to_string()
             )
         } else {
-            format!("Restoring {}…", self.title)
+            crate::tr!(
+                "webview-tabs-restore-message-restoring",
+                name = self.title.to_string()
+            )
         }
     }
     pub fn layout(&self, visible: bool, active: bool, pane: usize, obscured: bool) {

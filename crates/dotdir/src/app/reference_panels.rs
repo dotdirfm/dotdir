@@ -342,12 +342,7 @@ impl DotDir {
             }
             Err(e) => {
                 self.sync_collection(id, None, cx);
-                self.error(
-                    format!(
-                        "Could not save collection. References remain in the temporary panel. {e}"
-                    ),
-                    cx,
-                )
+                self.error(crate::tr!("collection-save-failed", e = e.to_string()), cx)
             }
         }
     }
@@ -361,8 +356,9 @@ impl DotDir {
             && let Some(id) = l.collection_id
         {
             let name = l.title.clone();
-            let message = format!(
-                "Enter “{name}” to remove the saved list. Open panels keep their references. Original files are unchanged."
+            let message = crate::tr!(
+                "reference-panels-forget-collection-enter-to-remove-the",
+                name = name.to_string()
             );
             self.prompt(
                 PromptKind::ForgetCollection(id, name),
@@ -752,7 +748,14 @@ mod tests {
         };
         let mut restored = Listing::restored_collection(stored).unwrap();
         assert_eq!(restored.originals(false).collect::<Vec<_>>(), entries);
-        assert_eq!(restored.rows[0].cells[1].text, "Missing");
+        assert_eq!(
+            restored.rows[0].cells[1].text,
+            match dotdir_i18n::locale() {
+                "ru" => "Отсутствует",
+                "zh-CN" => "缺失",
+                _ => "Missing",
+            }
+        );
         restored.move_cursor("down");
         assert_eq!(restored.originals(true).next().unwrap(), entries[1]);
         restored.move_cursor("mark");

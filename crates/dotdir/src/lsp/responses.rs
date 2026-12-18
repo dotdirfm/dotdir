@@ -8,7 +8,11 @@ impl Server {
                 self.virtual_workspace.is_some(),
                 method,
             ) {
-                self.respond_error(&message["id"], -32601, "Host service unavailable")?;
+                self.respond_error(
+                    &message["id"],
+                    -32601,
+                    tr_static!("responses-handle-message-host-service-unavailable"),
+                )?;
                 return Ok(());
             }
             match method {
@@ -265,9 +269,9 @@ impl Server {
                 }
                 "dotdir/activationFailed" => {
                     return Err(extension_adapter::host_error(
-                        message["params"]["message"]
-                            .as_str()
-                            .unwrap_or("Extension activation failed"),
+                        message["params"]["message"].as_str().unwrap_or(tr_static!(
+                            "responses-handle-message-extension-activation-failed"
+                        )),
                         message["params"]["stack"].as_str(),
                     ));
                 }
@@ -366,7 +370,10 @@ impl Server {
                 _ if !message["id"].is_null() => self.respond_error(
                     &message["id"],
                     -32601,
-                    format!("DotDir does not support {method}"),
+                    crate::tr!(
+                        "responses-handle-message-dotdir-does-not-support",
+                        method = method.to_string()
+                    ),
                 )?,
                 _ => {}
             }
@@ -395,9 +402,10 @@ impl Server {
                             }));
                         }
                         Ok(_) => {}
-                        Err(error) => self
-                            .log
-                            .error(&format!("Could not prepare import updates: {error:#}")),
+                        Err(error) => self.log.error(&crate::tr!(
+                            "responses-handle-message-could-not-prepare-import-updates",
+                            error = format!("{error:#}")
+                        )),
                     }
                 }
                 Pending::FileRename => {

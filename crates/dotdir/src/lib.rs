@@ -3,18 +3,11 @@
 //! `src/main.rs` is a thin binary that calls [`run`]; everything else lives in
 //! this library target so the shell logic can be exercised through unit tests.
 
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
 use dotdir_i18n::tr;
 dotdir_i18n::catalog!("ru", "zh-CN");
 
-// Static labels are used by native menus and controls that borrow their
-// titles. The display locale stays fixed until the application restarts.
-macro_rules! tr_static {
-    ($key:literal) => {{
-        static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        TEXT.get_or_init(|| crate::MESSAGES.format($key, &dotdir_i18n::FluentArgs::new()))
-            .as_str()
-    }};
-}
 mod activation;
 mod app;
 mod translated_actions;

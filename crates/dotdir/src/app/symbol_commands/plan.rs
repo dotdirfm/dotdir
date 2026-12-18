@@ -22,9 +22,17 @@ impl Step {
         let first = self.number;
         match &self.work {
             Work::Text(files) if files.len() > 1 => {
-                format!("edits {first}–{}", first + files.len() - 1)
+                crate::tr!(
+                    "plan-label-edits",
+                    first = first.to_string(),
+                    last = (first + files.len() - 1).to_string()
+                )
             }
-            Work::Text(files) => format!("edit {first} ({})", files[0].uri.as_str()),
+            Work::Text(files) => crate::tr!(
+                "plan-label-edit",
+                first = first.to_string(),
+                label = (files[0].uri.as_str()).to_string()
+            ),
             Work::Resource(edit) => {
                 let (kind, uri) = match edit {
                     ResourceEdit::Create { uri, .. } => ("create", uri),
@@ -57,10 +65,12 @@ impl Paths {
     }
 
     fn text(&self, path: &Path, open: &[super::background::Open]) -> Result<String> {
-        match self
-            .origin(path)?
-            .with_context(|| format!("{} does not exist", path.display()))?
-        {
+        match self.origin(path)?.with_context(|| {
+            crate::tr!(
+                "plan-text-does-not-exist",
+                path = path.display().to_string()
+            )
+        })? {
             Origin::Data(data) => Ok(std::str::from_utf8(data)?.to_owned()),
             Origin::Disk(original) => {
                 let canonical = original.canonicalize()?;
@@ -235,8 +245,9 @@ pub(super) fn prepare(
         let number = i + 1;
         match change {
             WorkspaceChange::Text(file) => {
-                let path = lsp::uri_to_path(&file.uri)
-                    .with_context(|| format!("Non-local target at step {number}"))?;
+                let path = lsp::uri_to_path(&file.uri).with_context(|| {
+                    crate::tr!("plan-prepare-non-local-target-at-step", number = number)
+                })?;
                 if !matches!(
                     steps.last(),
                     Some(Step {
@@ -254,11 +265,17 @@ pub(super) fn prepare(
                 };
                 if simulate {
                     let mut text = paths.text(&path, open).with_context(|| {
-                        format!("Step {number} failed preflight. No changes applied")
+                        crate::tr!(
+                            "plan-prepare-step-failed-preflight-no-changes-applied",
+                            number = number
+                        )
                     })?;
                     let source = Rope::from(text.as_str());
                     let batch = file.prepare(&source).with_context(|| {
-                        format!("Step {number} failed preflight. No changes applied")
+                        crate::tr!(
+                            "plan-prepare-step-failed-preflight-no-changes-applied",
+                            number = number
+                        )
                     })?;
                     text.replace_range(batch.range, &batch.text);
                     if let Some(&(index, end)) = originals.get(&path) {
@@ -285,7 +302,10 @@ pub(super) fn prepare(
             WorkspaceChange::Resource(edit) => {
                 originals.clear();
                 paths.check(&edit, open).with_context(|| {
-                    format!("Step {number} failed preflight. No changes applied")
+                    crate::tr!(
+                        "plan-prepare-step-failed-preflight-no-changes-applied",
+                        number = number
+                    )
                 })?;
                 steps.push(Step {
                     number,
@@ -305,8 +325,11 @@ pub(super) struct Effects {
 impl Effects {
     pub fn text(&mut self, label: String, disk: Vec<DiskEdit>, buffers: usize) {
         if buffers > 0 {
-            self.committed
-                .push(format!("{label} in {buffers} editor(s)"))
+            self.committed.push(crate::tr!(
+                "plan-text-in-editor-s",
+                label = label.to_string(),
+                buffers = buffers
+            ))
         }
         self.disk = disk;
     }
@@ -322,19 +345,25 @@ impl Effects {
         for mut edit in self.disk.drain(..).rev() {
             match edit.publish(true) {
                 Ok(()) => restored += 1,
-                Err(e) => self
-                    .committed
-                    .push(format!("{} (rollback skipped: {e:#})", edit.path.display())),
+                Err(e) => self.committed.push(crate::tr!(
+                    "plan-failure-rollback-skipped",
+                    message = edit.path.display().to_string(),
+                    e = format!("{e:#}")
+                )),
             }
         }
         let remaining = if self.committed.is_empty() {
-            "none".into()
+            tr_static!("edit-plan-no-effects").into()
         } else {
             self.committed.join(", ")
         };
-        anyhow::anyhow!(
-            "Failed at {label}: {error:#}. Restored {restored} file(s). Prior effects remaining: {remaining}"
-        )
+        anyhow::anyhow!(crate::tr!(
+            "edit-plan-failed",
+            label = label,
+            error = format!("{error:#}"),
+            restored = restored,
+            remaining = remaining
+        ))
     }
 }
 
@@ -357,7 +386,10 @@ mod tests {
         let e = prepare_json(json!([edit("one"), rename("collision")]))
             .err()
             .unwrap();
-        assert!(e.to_string().contains("Step 2"));
+        assert!(e.to_string().contains(&crate::tr!(
+            "plan-prepare-step-failed-preflight-no-changes-applied",
+            number = 2
+        )));
         let delete = json!({"kind":"delete","uri":uri("two"),"options":{}});
         assert_eq!(
             prepare_json(json!([rename("two"), edit("two"), delete]))?.len(),
@@ -368,7 +400,10 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("Step 3")
+                .contains(&crate::tr!(
+                    "plan-prepare-step-failed-preflight-no-changes-applied",
+                    number = 3
+                ))
         );
         assert_eq!(std::fs::read(path("one"))?, b"original");
         Ok(())
@@ -437,13 +472,12 @@ mod tests {
         let message = effects
             .failure("delete 4", anyhow::anyhow!("denied"))
             .to_string();
-        for s in [
-            "delete 4",
-            "rename 1",
-            "editor",
-            "rollback skipped",
-            "Restored 1",
-        ] {
+        let details = match dotdir_i18n::locale() {
+            "ru" => ["редакторов: 1", "откат пропущен", "Восстановлено файлов: 1"],
+            "zh-CN" => ["1 个编辑器", "已跳过回滚", "已恢复 1 个文件"],
+            _ => ["editor", "rollback skipped", "Restored 1"],
+        };
+        for s in ["delete 4", "rename 1"].into_iter().chain(details) {
             assert!(message.contains(s), "{message}");
         }
         assert_eq!(std::fs::read(dir.path().join("a"))?, b"old");

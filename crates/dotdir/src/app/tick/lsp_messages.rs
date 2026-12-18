@@ -207,7 +207,12 @@ impl DotDir {
                 buffer.change(editor.text().clone());
                 let data = action.data.unwrap_or_default();
                 if data["revision"].as_i64() != Some(i64::from(buffer.revision())) {
-                    self.error("The document changed. Open Code Actions again.", cx);
+                    self.error(
+                        tr_static!(
+                            "lsp-messages-handle-lsp-notice-the-document-changed-open-code-actions"
+                        ),
+                        cx,
+                    );
                     return;
                 }
                 if buffer.standard_lsp() {
@@ -216,11 +221,19 @@ impl DotDir {
                             self.edit_workspace(files, window, cx, move |view, result, cx| {
                                 match result {
                                     Ok(_) => view.status = action.title,
-                                    Err(e) => view.report_error("Code Action", &e, cx),
+                                    Err(e) => view.report_error(
+                                        tr_static!("lsp-messages-handle-lsp-notice-code-action"),
+                                        &e,
+                                        cx,
+                                    ),
                                 }
                             })
                         }
-                        Err(e) => self.report_error("Code Action", &e.into(), cx),
+                        Err(e) => self.report_error(
+                            tr_static!("lsp-messages-handle-lsp-notice-code-action"),
+                            &e.into(),
+                            cx,
+                        ),
                     }
                     return;
                 }
@@ -300,7 +313,13 @@ impl DotDir {
                     Ok(uris) => uris,
                     Err(error) => {
                         if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
-                            self.report_error("Could Not Update Imports", &error, cx);
+                            self.report_error(
+                                tr_static!(
+                                    "lsp-messages-handle-lsp-notice-could-not-update-imports"
+                                ),
+                                &error,
+                                cx,
+                            );
                         }
                         respond(serde_json::json!({"error":format!("{error:#}")}));
                         return;
@@ -324,7 +343,13 @@ impl DotDir {
                     })();
                     respond(result.unwrap_or_else(|error| {
                         if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
-                            view.report_error("Could Not Update Imports", &error, cx);
+                            view.report_error(
+                                tr_static!(
+                                    "lsp-messages-handle-lsp-notice-could-not-update-imports"
+                                ),
+                                &error,
+                                cx,
+                            );
                         }
                         serde_json::json!({"error":format!("{error:#}")})
                     }));

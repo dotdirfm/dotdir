@@ -136,7 +136,11 @@ impl DotDir {
                         "{} {} · {}",
                         if expanded { "−" } else { "+" },
                         t.label,
-                        if t.resolved { "Resolved" } else { "Unresolved" }
+                        if t.resolved {
+                            tr_static!("reviews-review-panel-resolved")
+                        } else {
+                            tr_static!("reviews-review-panel-unresolved")
+                        }
                     ),
                     move |this, _, _| {
                         if let Some(r) = this.reviews.iter().find(|r| r.input.entity_id() == key) {

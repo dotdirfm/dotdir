@@ -1,3 +1,7 @@
+#[macro_use(tr_static)]
+extern crate dotdir_i18n;
+dotdir_i18n::catalog!("ru", "zh-CN");
+
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_core::copy::CancelToken;
 use url::Url;
@@ -174,7 +178,7 @@ fn run<T>(cancel: &CancelToken, future: impl Future<Output = Result<T>>) -> Resu
                 while !cancel.is_cancelled() {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-            } => bail!("Remote operation cancelled"),
+            } => bail!(tr_static!("lib-run-remote-operation-cancelled")),
         }
     })
 }

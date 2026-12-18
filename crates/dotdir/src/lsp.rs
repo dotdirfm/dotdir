@@ -1087,12 +1087,16 @@ impl Services {
                 let name = b.server_name();
                 let count = b.report.borrow().len();
                 if !b.ready.get() {
-                    format!("Starting {name}…")
+                    crate::tr!("lsp-status-starting", name = name.to_string())
                 } else {
                     match count {
                         0 => name.into(),
-                        1 => format!("{name} · 1 diagnostic"),
-                        _ => format!("{name} · {count} diagnostics"),
+                        1 => crate::tr!("lsp-status-1-diagnostic", name = name.to_string()),
+                        _ => crate::tr!(
+                            "lsp-status-diagnostics",
+                            name = name.to_string(),
+                            count = count
+                        ),
                     }
                 }
             })
@@ -2975,9 +2979,9 @@ fn send_diagnostics(
 fn response_result(mut message: Value) -> Result<Value> {
     if let Some(error) = message.get("error") {
         return Err(extension_adapter::host_error(
-            error["message"]
-                .as_str()
-                .unwrap_or("Language server request failed"),
+            error["message"].as_str().unwrap_or(tr_static!(
+                "lsp-response-result-language-server-request-failed"
+            )),
             error["data"]["stack"].as_str(),
         ));
     }

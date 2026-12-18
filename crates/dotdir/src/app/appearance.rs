@@ -24,7 +24,7 @@ impl PreferenceChoice {
             Self::Builtin(t) => format!("{} (Built-in)", t.label),
             Self::Font(None) => tr_static!("appearance-label-system-default").into(),
             Self::Font(Some(name)) if name == crate::hex_view::MONO_FONT => {
-                format!("Monospace ({name})")
+                crate::tr!("appearance-label-monospace", name = name.to_string())
             }
             Self::Font(Some(name)) => name.clone(),
             Self::Keymap(_, label) => label.clone(),
@@ -348,7 +348,10 @@ impl DotDir {
                     Ok(preview) => this.workspace.preview_theme(this.window_id, preview, cx),
                     Err(error) => {
                         this.workspace.end_theme_preview(this.window_id, cx);
-                        this.status = format!("Cannot preview theme: {error:#}");
+                        this.status = crate::tr!(
+                            "appearance-preview-highlighted-theme-cannot-preview-theme",
+                            error = format!("{error:#}")
+                        );
                     }
                 }
                 this.sync_workspace(cx);

@@ -48,18 +48,26 @@ impl Package {
         };
         use std::time::Duration;
         let (seconds, context) = match req {
-            Request::Snapshot(_) => (15, "Repository scan failed"),
+            Request::Snapshot(_) => (15, tr_static!("git-client-call-repository-scan-failed")),
             Request::Menu(_) | Request::History(..) | Request::Compare(..) | Request::Text(..) => {
-                (60, "Repository read failed")
+                (60, tr_static!("git-client-call-repository-read-failed"))
             }
             _ => (
                 300,
-                "Repository operation interrupted. Outcome unknown. Refresh before retrying",
+                tr_static!(
+                    "git-client-call-repository-operation-interrupted-outcome-unknown-refresh"
+                ),
             ),
         };
         let reply = worker
             .request::<Response>(req, Duration::from_secs(seconds), &self.cancel)
-            .with_context(|| format!("{context} ({seconds}s limit)"))?;
+            .with_context(|| {
+                crate::tr!(
+                    "git-client-call-s-limit",
+                    context = context.to_string(),
+                    seconds = seconds
+                )
+            })?;
         if let Some(mut slot) = slot {
             *slot = Some(worker)
         }

@@ -221,8 +221,12 @@ impl Operation {
                     if cancel.is_cancelled() {
                         break;
                     }
-                    dotdir_core::provenance::remove_quarantine(path)
-                        .with_context(|| format!("Removing quarantine from {}", path.display()))?;
+                    dotdir_core::provenance::remove_quarantine(path).with_context(|| {
+                        crate::tr!(
+                            "operations-remove-quarantine-removing-quarantine-from",
+                            path = path.display().to_string()
+                        )
+                    })?;
                     emit(CopyEvent::Progress(copy::CopyProgress {
                         current_file: path.display().to_string(),
                         files_total: paths.len() as u32,
@@ -303,7 +307,12 @@ impl Operation {
                             } else {
                                 std::fs::create_dir(local)
                             })
-                            .with_context(|| format!("Creating {}", local.display()))?;
+                            .with_context(|| {
+                                crate::tr!(
+                                    "operations-create-entry-creating",
+                                    path = local.display().to_string()
+                                )
+                            })?;
                         } else {
                             match OpenOptions::new().create_new(true).write(true).open(local) {
                                 Ok(_) => {}
@@ -314,8 +323,12 @@ impl Operation {
                                     continue;
                                 }
                                 Err(error) => {
-                                    return Err(error)
-                                        .with_context(|| format!("Creating {}", local.display()));
+                                    return Err(error).with_context(|| {
+                                        crate::tr!(
+                                            "operations-create-entry-creating",
+                                            path = local.display().to_string()
+                                        )
+                                    });
                                 }
                             }
                         }
@@ -367,7 +380,11 @@ impl Operation {
         self.fraction = progress_fraction(&p);
         let mut parts = Vec::new();
         if p.files_total > 0 {
-            parts.push(format!("{} / {} files", p.files_done, p.files_total));
+            parts.push(crate::tr!(
+                "operations-update-progress-files",
+                done = p.files_done,
+                total = p.files_total
+            ));
         }
         if p.bytes_total > 0 {
             parts.push(format!(
@@ -573,8 +590,12 @@ impl Operation {
                     )?;
                     return Ok(None);
                 }
-                std::fs::create_dir_all(path)
-                    .with_context(|| format!("Creating {}", path.display()))?;
+                std::fs::create_dir_all(path).with_context(|| {
+                    crate::tr!(
+                        "operations-transfer-creating",
+                        path = path.display().to_string()
+                    )
+                })?;
             }
             let moved = std::cell::OnceCell::new();
             let ctx = TransferContext {

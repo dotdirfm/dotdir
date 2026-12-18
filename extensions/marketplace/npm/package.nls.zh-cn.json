@@ -1,0 +1,6 @@
+{
+  "npmDependencies.inlayHints.description": "行内显示依赖版本、仅显示更改和警告或隐藏提示。",
+  "npmDependencies.registry.description": "在受信任项目中向配置的 npm 注册表请求版本元数据。关闭后仅使用本地数据。",
+  "npmDependencies.audit.description": "通过注册表的批量安全公告接口检查已安装和已锁定的直接依赖项。",
+  "npmDependencies.osvFallback.description": "如果 npm audit 不可用，则为已在公共 npm 注册表中匿名验证的无作用域包查询 OSV。"
+}
