@@ -466,7 +466,7 @@
       assert.equal((await selection('dotdir/selectionRanges'))[0].end.character,5);
       const hints=register('InlayHints',{provideInlayHints:()=>[new v.InlayHint(position,'hint')]});
       assert.equal((await hints('textDocument/inlayHint',{range}))[0].label,'hint');
-      if(s){
+      {
         let resolved=0,received;
         const opaque={uri:doc.uri};
         opaque.self=opaque;
@@ -493,10 +493,11 @@
         assert.equal(result.label[0].command.command,'audit.hint');
         await rich('inlayHint/resolve',raw);
         assert.equal(resolved,1);
-        await s.runHint(doc,raw.data.dotdirHint,0);
+        if(s) await s.runHint(doc,raw.data.dotdirHint,0);
+        else await rich('dotdir/executeCommand',{command:'dotdir.runHint',anchor:position,active:position,hint:{id:raw.data.dotdirHint,part:0}});
         assert.equal(received,opaque);
         regs.pop().dispose();
-        await assert.rejects(rich('inlayHint/resolve',raw),/Stale inlay hint/);
+        await assert.rejects(rich('inlayHint/resolve',raw),s ? /Stale inlay hint/ : /Editor registration expired/);
       }
       const inline=register('InlineCompletionItem',{provideInlineCompletionItems:()=>[new v.InlineCompletionItem('suggested')]});
       assert.equal((await inline('textDocument/inlineCompletion',{context:{triggerKind:1}}))[0].insertText,'suggested');

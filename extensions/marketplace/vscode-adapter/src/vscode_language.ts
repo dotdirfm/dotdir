@@ -745,7 +745,7 @@ class LanguageSession {
     return this.wireHint(id);
   }
 
-  private async runHint(document: vscode.TextDocument, id: number, part: number) {
+  async runHint(document: vscode.TextDocument, id: number, part: number) {
     const item = this.currentHint(id);
     const label = item.hint.label;
     const command = typeof label === "string" ? undefined : label[part]?.command;

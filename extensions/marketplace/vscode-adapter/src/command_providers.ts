@@ -141,6 +141,7 @@ type EditorRequest = { id: string } & (
       params: {
         command?: string;
         active?: Parameters<typeof asPoint>[0];
+        hint?: { id: number; part: number };
         lens?: Parameters<LanguageSession["runLens"]>[1];
         action?: Parameters<LanguageSession["performCodeAction"]>[0];
       } & Partial<Parameters<LanguageSession["visibleLenses"]>[0]>;
@@ -202,6 +203,8 @@ async function commandProviderRequest(event: EditorRequest) {
         );
         return lenses.map((lens: object) => ({ ...lens, version: params.version }));
       }
+      if (method === "dotdir/executeCommand" && params.command === "dotdir.runHint" && params.hint)
+        return session.runHint(doc, params.hint.id, params.hint.part);
       if (method === "dotdir/executeCommand" && params.command === "dotdir.runLens" && params.lens)
         return session.runLens(doc, { ...params.lens, version: doc.version });
       if (method === "dotdir/performCodeAction" && params.action)
