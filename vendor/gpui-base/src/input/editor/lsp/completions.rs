@@ -597,7 +597,14 @@ impl InputBaseState<EditorMode> {
         state.index = (state.index as isize + step).rem_euclid(n as isize) as usize;
         let (mut item, preview) = state.candidates[state.index].clone();
         item.insert_text = preview;
+        let label = item.insert_text.clone();
         state.item = Some(item);
+        self.set_injected_text(
+            crate::input::InjectionOwner::Completion,
+            vec![(self.cursor(), label.into())],
+            self.editor_style.muted_foreground.opacity(0.5),
+            cx,
+        );
         cx.notify();
     }
     fn request_inline(
@@ -726,6 +733,12 @@ impl InputBaseState<EditorMode> {
     /// Clear the inline completion suggestion.
     pub(crate) fn clear_inline_completion(&mut self, cx: &mut Context<Self>) {
         self.extras.inline_completion = InlineCompletion::default();
+        self.set_injected_text(
+            crate::input::InjectionOwner::Completion,
+            Vec::new(),
+            self.editor_style.muted_foreground,
+            cx,
+        );
         cx.notify();
     }
 

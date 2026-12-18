@@ -10,6 +10,7 @@
 /// about `BufferPoint ↔ DisplayPoint` mapping, without worrying about internal wrap/fold complexity.
 mod display_map;
 pub(crate) mod inlays;
+pub use inlays::InjectionOwner;
 pub(crate) use inlays::Inlays;
 mod inline_line;
 pub(crate) use inline_line::{InlineFragment, InputLine};

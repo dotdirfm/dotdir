@@ -877,8 +877,8 @@ impl TextWrapper {
                         let mut width = px(0.);
                         inlays::visit(source, start, labels, |range, hint| {
                             width += if let Some(label) = hint {
-                                layout_at_size(label, inlays::font_size(font_size)).width
-                                    + inlays::padding(font_size) * 2.
+                                layout_at_size(&label.text, label.font_size(font_size)).width
+                                    + label.padding(font_size) * 2.
                             } else {
                                 let part = &source[range];
                                 if part.contains('\t') {
@@ -975,7 +975,12 @@ impl TextWrapper {
         self.char_widths = char_widths;
     }
 
-    pub(super) fn set_inlays(&mut self, inlays: Rc<super::Inlays>, cx: &mut App) {
+    pub(super) fn set_inlays(
+        &mut self,
+        owner: super::InjectionOwner,
+        inlays: Rc<super::Inlays>,
+        cx: &mut App,
+    ) {
         let old = std::mem::replace(&mut self.inlays, inlays);
         if self.wrap_width.is_none() || !self.is_prepared() {
             return;
@@ -984,7 +989,8 @@ impl TextWrapper {
         let mut rows: Vec<_> = old
             .iter()
             .chain(self.inlays.iter())
-            .map(|(at, _)| text.offset_to_point((*at).min(text.len())).row)
+            .filter(|i| i.owner == owner)
+            .map(|i| text.offset_to_point(i.offset.min(text.len())).row)
             .collect();
         rows.sort_unstable();
         rows.dedup();

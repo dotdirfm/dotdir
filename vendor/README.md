@@ -22,7 +22,7 @@ commit are pinned in [the audit script](../scripts/gpui-patches.py).
 | --- | --- |
 | Base manifest | Resolve dependencies outside the upstream workspace. Compare versions and feature flags before rebuilding. |
 | Base `input/base` | Caret geometry, blinking, selection, tab stops, snippets, undo and accessibility. Check a block caret on a tab, undo after a snippet, and screen reader access in a large document. |
-| Base `input/editor/display_map`, decorations and highlighting | Lay out hints without changing document offsets. Check wrapped lines, selection and edits across an inlay. |
+| Base `input/editor/display_map`, decorations and highlighting | Lay out hints, debugger values, inline suggestions and decoration text by owner. Check caret affinity, part hit targets, wrapping, selection and edits across an anchor. |
 | Base `input/editor/lsp`, language configuration, indentation and input exports | Wire completion, hover, definitions, semantic tokens, word boundaries and editor overlays to the host. Check an asynchronous completion while typing. |
 | Component manifest and `highlighter` | Replace extension grammar registrations as a group, reuse compiled Tree-sitter queries across documents and aliases, and keep JSON available in component tests. Check that changing a grammar invalidates its queries and that open tabs retain independent parse trees. |
 | Component `input`, `resizable` and `title_bar` | Control text padding, hide resting splitters and place an interactive control outside the caption drag region. Check the command line and title bar hit targets. |

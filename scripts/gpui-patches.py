@@ -14,7 +14,7 @@ KIT = "c77088781e9197e23392f66c0f1a9674868ec5b6"
 COMPONENT = "gpui-component-0.11.0"
 COMPONENT_SHA256 = "cdfec0424e4d9d78dcec4b4410e310b43ac1c4ef3efb971cfb63f5855754798b"
 REVIEWED = {
-    "gpui-base": "9f474ad91e28d6da4a44fc161195a056f0fe1ce3",
+    "gpui-base": "ed23e3da204e37a33a4b87e0306d5c7315d1f0eb",
     "gpui-component": "bcfa27c649638e1c634f103561cf2f39a47957a1",
 }
 

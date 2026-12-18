@@ -1791,6 +1791,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         }
 
         let completion_text = if let Some(item) = state.extras.inline_completion_item() {
+            // Single-line completions participate in the display map. Multiline
+            // previews retain their extra visual rows below the source line.
+            if state
+                .display_map
+                .inlays()
+                .iter()
+                .any(|i| i.owner == crate::input::InjectionOwner::Completion)
+            {
+                return (None, vec![]);
+            }
             item.insert_text.as_str()
         } else if !state.masked
             && !state.input_hint.is_empty()
@@ -2682,6 +2692,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                             );
                             let width = shaped.width;
                             fragments.push(InlineFragment {
+                                injection: None,
                                 range: part.start - range.start..part.end - range.start,
                                 x,
                                 width,
@@ -2691,6 +2702,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         }
                         let width = cache.widths.get(span.token()).copied().unwrap_or_default();
                         fragments.push(InlineFragment {
+                            injection: None,
                             range: local.start - range.start..local.end - range.start,
                             x,
                             width,
@@ -2709,6 +2721,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         );
                         let width = shaped.width;
                         fragments.push(InlineFragment {
+                            injection: None,
                             range: part.start - range.start..part.end - range.start,
                             x,
                             width,
@@ -2997,24 +3010,22 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 );
                 if !hints.is_empty() {
                     let mut hint_style = window.text_style().to_run(0);
-                    if let Some(color) = state.inlay_color {
-                        hint_style.color = color;
-                    }
                     let mut fragments = Vec::with_capacity(2 * hints.len() + 1);
                     let mut x = px(0.);
                     let index = RunIndex::new(&line_runs);
                     line_has_background |= has_background(&line_runs);
                     inlays::visit(&sub_line, offset, hints, |range, hint| {
                         let (line, pad) = if let Some(label) = hint {
-                            hint_style.len = label.len();
+                            hint_style.len = label.text.len();
+                            hint_style.color = label.color;
                             (
                                 window.text_system().shape_line(
-                                    label.clone(),
-                                    inlays::font_size(font_size),
+                                    label.text.clone(),
+                                    label.font_size(font_size),
                                     std::slice::from_ref(&hint_style),
                                     None,
                                 ),
-                                inlays::padding(font_size),
+                                label.padding(font_size),
                             )
                         } else {
                             let mut line = window.text_system().shape_line(
@@ -3029,6 +3040,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         x += pad;
                         let width = line.width + pad;
                         fragments.push(InlineFragment {
+                            injection: hint.map(|i| (i.owner, i.index)),
                             range,
                             x,
                             width,

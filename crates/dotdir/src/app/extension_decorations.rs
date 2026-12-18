@@ -2,17 +2,43 @@ use super::*;
 use crate::extension_window::Peer;
 use gpui_kit::{
     FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, UnderlineStyle,
-    base::input::{TextDecoration, TextDecorationCollection},
+    base::input::{InjectionOwner, TextDecoration, TextDecorationCollection},
 };
 use serde_json::Value;
 
 pub(super) struct Layer {
+    owner: u64,
+    editor: Entity<EditorState>,
     peer: Peer,
     key: String,
     document: u64,
     options: Value,
     style: HighlightStyle,
     collection: TextDecorationCollection,
+}
+
+impl Layer {
+    fn dispose(&self, cx: &mut App) {
+        self.collection.dispose(cx);
+        self.editor.update(cx, |state, cx| {
+            for owner in [
+                InjectionOwner::Before(self.owner),
+                InjectionOwner::After(self.owner),
+            ] {
+                state.set_injected_text(owner, Vec::new(), Hsla::default(), cx);
+            }
+        });
+    }
+}
+
+fn attachment(options: &Value, entry: &Value, side: &str, dark: bool) -> Option<SharedString> {
+    let theme = if dark { "dark" } else { "light" };
+    let local = &entry["renderOptions"];
+    [&local[theme], local, &options[theme], options]
+        .into_iter()
+        .find_map(|v| v[side]["contentText"].as_str())
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .map(|s| s.to_owned().into())
 }
 
 fn style(options: &Value, p: Palette) -> HighlightStyle {
@@ -66,6 +92,7 @@ impl DotDir {
         data: Value,
         cx: &mut App,
     ) {
+        let owner = self.id();
         let target = uri.as_ref().and_then(|uri| {
             self.documents
                 .values()
@@ -85,7 +112,7 @@ impl DotDir {
                 && layer.key == key
                 && target.is_none_or(|d| d.id == layer.document);
             if remove {
-                layer.collection.dispose(cx);
+                layer.dispose(cx);
             }
             !remove
         });
@@ -93,6 +120,8 @@ impl DotDir {
         let options = data["style"].clone();
         let style = style(&options, self.palette);
         let text = doc.input.read(cx).text();
+        let mut before = Vec::new();
+        let mut after = Vec::new();
         let ranges: Vec<_> = data["ranges"]
             .as_array()
             .into_iter()
@@ -102,7 +131,17 @@ impl DotDir {
                     serde_json::from_value(entry["range"].clone()).ok()?;
                 let a = extension_adapter::offset_at(text, range.start)?;
                 let b = extension_adapter::offset_at(text, range.end)?;
-                if a >= b {
+                if a > b {
+                    return None;
+                }
+                let dark = self.palette.mode.is_dark();
+                if let Some(s) = attachment(&options, entry, "before", dark) {
+                    before.push((a, s));
+                }
+                if let Some(s) = attachment(&options, entry, "after", dark) {
+                    after.push((b, s));
+                }
+                if a == b {
                     return None;
                 }
                 let mut decoration = TextDecoration::new(a..b, style);
@@ -113,13 +152,18 @@ impl DotDir {
                 Some(decoration)
             })
             .collect();
-        if ranges.is_empty() {
+        if ranges.is_empty() && before.is_empty() && after.is_empty() {
             return;
         }
         let collection = doc.input.update(cx, |state, cx| {
+            let color = style.color.unwrap_or(self.palette.muted);
+            state.set_injected_text(InjectionOwner::Before(owner), before, color, cx);
+            state.set_injected_text(InjectionOwner::After(owner), after, color, cx);
             state.create_decorations_collection(ranges, cx)
         });
         self.decorations.push(Layer {
+            owner,
+            editor: doc.input.clone(),
             peer,
             key,
             document: doc.id,
@@ -131,7 +175,7 @@ impl DotDir {
     pub(super) fn refresh_extension_decorations(&mut self, cx: &mut App) {
         self.decorations.retain_mut(|layer| {
             if layer.peer.strong_count() == 0 || !self.documents.contains_key(&layer.document) {
-                layer.collection.dispose(cx);
+                layer.dispose(cx);
                 return false;
             }
             let next = style(&layer.options, self.palette);
@@ -148,6 +192,29 @@ impl DotDir {
 mod tests {
     use super::{FontWeight, Palette, style};
     use serde_json::json;
+    #[test]
+    fn inline_attachments_inherit_and_override_by_side() {
+        let options = json!({"before":{"contentText":"a"},"dark":{"before":{"contentText":"b"}},"after":{"contentText":"c"}});
+        let entry = json!({"renderOptions":{"after":{"contentText":"d"}}});
+        assert_eq!(
+            super::attachment(&options, &entry, "before", true).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            super::attachment(&options, &entry, "after", true).as_deref(),
+            Some("d")
+        );
+        assert!(
+            super::attachment(
+                &options,
+                &json!({"renderOptions":{"before":{"contentText":""}}}),
+                "before",
+                true
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn decoration_theme_overrides_inherit_other_properties() {
         let options =

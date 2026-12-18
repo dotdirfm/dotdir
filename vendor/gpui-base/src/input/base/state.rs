@@ -451,7 +451,6 @@ pub struct InputBaseState<M: InputModeKind> {
     history_revision: Option<(u64, u64, bool)>,
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
-    pub(super) inlay_color: Option<Hsla>,
     snippet_path: std::path::PathBuf,
     snippet: Option<snippets::Stops>,
     pub(super) document_revision: u64,
@@ -1041,7 +1040,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             history_revision: None,
             replaying_history: false,
             validated_token_edit: false,
-            inlay_color: None,
             snippet_path: Default::default(),
             snippet: None,
             document_revision: 0,
@@ -14251,28 +14249,85 @@ impl InputBaseState<crate::input::EditorMode> {
         }
     }
 
-    /// Attach display-only labels at UTF-8 source offsets. Unaffected anchors follow subsequent edits.
-    pub fn set_inlay_hints(
+    /// Replace one owner's display text without editing source, selection or undo history.
+    /// Indices refer to the caller's original list, even after sorting and validation.
+    pub fn set_injected_text(
         &mut self,
-        mut hints: Vec<(usize, SharedString)>,
+        owner: crate::input::InjectionOwner,
+        items: Vec<(usize, SharedString)>,
         color: Hsla,
         cx: &mut Context<Self>,
     ) {
-        hints.retain(|(at, label)| {
-            *at <= self.text.len()
-                && self.text.is_char_boundary(*at)
-                && !label.is_empty()
-                && !label.chars().any(char::is_control)
-        });
-        hints.sort_by_key(|(at, _)| *at);
-        if hints != self.display_map.inlays() {
-            self.display_map.set_inlays(hints.into(), cx);
-            self.longest_line_width.take();
-        } else if self.inlay_color == Some(color) {
+        use crate::input::display_map::inlays::Injection;
+        let old = self.display_map.inlays();
+        if items.is_empty() && !old.iter().any(|i| i.owner == owner) {
             return;
         }
-        self.inlay_color = Some(color);
+        let mut next: Vec<_> = old.iter().filter(|i| i.owner != owner).cloned().collect();
+        next.extend(
+            items
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, (offset, text))| {
+                    (offset <= self.text.len()
+                        && self.text.is_char_boundary(offset)
+                        && !text.is_empty()
+                        && !text.chars().any(char::is_control))
+                    .then_some(Injection {
+                        offset,
+                        text,
+                        owner,
+                        index,
+                        color,
+                    })
+                }),
+        );
+        next.sort_by_key(|i| (i.offset, i.owner));
+        if next == old {
+            return;
+        }
+        self.display_map.set_inlays(owner, next.into(), cx);
+        self.longest_line_width.take();
         cx.notify();
+    }
+
+    pub fn set_inlay_hints(
+        &mut self,
+        hints: Vec<(usize, SharedString)>,
+        color: Hsla,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_injected_text(crate::input::InjectionOwner::Hint, hints, color, cx);
+    }
+
+    /// Visit shaped labels in window coordinates after layout. Use the same row transforms as hit testing.
+    pub fn visit_injected_text(
+        &self,
+        mut visit: impl FnMut(
+            crate::input::InjectionOwner,
+            usize,
+            Point<Pixels>,
+            Pixels,
+            &gpui::ShapedLine,
+        ),
+    ) {
+        let (Some(bounds), Some(layout)) = (self.last_bounds, self.last_layout.as_ref()) else {
+            return;
+        };
+        let mut row = 0;
+        for line in layout.lines.iter() {
+            for (n, wrapped) in line.wrapped_lines.iter().enumerate() {
+                for (owner, index, x, shape) in wrapped.injections() {
+                    let origin = bounds.origin
+                        + point(
+                            layout.line_number_width + line.row_x(n, layout.content_width) + x,
+                            layout.local_row_y(row),
+                        );
+                    visit(owner, index, origin, layout.line_height, shape);
+                }
+                row += 1;
+            }
+        }
     }
 
     /// Create a source-code editor state.

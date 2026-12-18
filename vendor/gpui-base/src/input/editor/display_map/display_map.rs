@@ -245,8 +245,13 @@ impl DisplayMap {
         &self.wrap_map.wrapper.inlays
     }
 
-    pub(crate) fn set_inlays(&mut self, hints: std::rc::Rc<super::Inlays>, cx: &mut App) {
-        self.wrap_map.wrapper.set_inlays(hints, cx);
+    pub(crate) fn set_inlays(
+        &mut self,
+        owner: super::InjectionOwner,
+        hints: std::rc::Rc<super::Inlays>,
+        cx: &mut App,
+    ) {
+        self.wrap_map.wrapper.set_inlays(owner, hints, cx);
         self.rebuild_fold_projection();
     }
 

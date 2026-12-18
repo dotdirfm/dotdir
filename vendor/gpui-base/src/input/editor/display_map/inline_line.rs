@@ -4,6 +4,7 @@ use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, poin
 use std::ops::Range;
 
 pub(crate) struct InlineFragment {
+    pub(crate) injection: Option<(super::InjectionOwner, usize)>,
     pub(crate) range: Range<usize>,
     pub(crate) x: Pixels,
     pub(crate) width: Pixels,
@@ -56,11 +57,28 @@ impl InputLine {
             content: Content::Inline(Vec::new()),
         }
     }
+    pub(crate) fn injections(
+        &self,
+    ) -> impl Iterator<Item = (super::InjectionOwner, usize, Pixels, &ShapedLine)> {
+        let fragments = match &self.content {
+            Content::Text(_) => &[][..],
+            Content::Inline(items) => items.as_slice(),
+        };
+        fragments.iter().filter_map(|f| {
+            let (owner, index) = f.injection?;
+            Some((owner, index, f.x, f.text.as_ref()?))
+        })
+    }
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {
         match &self.content {
             Content::Text(line) => line.x_for_index(ix),
             Content::Inline(fragments) => {
                 for f in fragments {
+                    if ix == f.range.start
+                        && matches!(f.injection, Some((super::InjectionOwner::Completion, _)))
+                    {
+                        return f.x;
+                    }
                     if ix < f.range.end {
                         return f.x
                             + f.text.as_ref().map_or(
@@ -169,5 +187,27 @@ impl InputLine {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn caret_separates_hint_from_suggestion_at_end_of_line() {
+    use super::InjectionOwner::{Completion, Hint};
+    let fragment = |owner, x| InlineFragment {
+        injection: Some((owner, 0)),
+        range: 0..0,
+        x: px(x),
+        width: px(14.),
+        text: None,
+    };
+    let line = InputLine::inline(
+        "".into(),
+        vec![fragment(Hint, 0.), fragment(Completion, 14.)],
+    );
+    assert_eq!(line.len, 0);
+    assert_eq!(line.x_for_index(0), px(14.));
+    for x in [0., 7., 14., 21., 28.] {
+        assert_eq!(line.closest_index_for_x(px(x)), 0);
     }
 }
