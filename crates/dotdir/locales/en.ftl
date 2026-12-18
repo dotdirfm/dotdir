@@ -5623,3 +5623,21 @@ ssh-terminal-confirm = Open an SSH shell on { $host }?
 
 # Message when the installed remote provider does not support SFTP.
 ssh-install-remote = Install or update Remote Connections in F11 to use SSH.
+
+# F1 command explaining warnings in the selected filename or current editor line.
+unicode-inspect = Inspect Unicode Warnings
+
+# Report when the selected name or editor line has no flagged characters.
+unicode-empty = No Unicode warnings here.
+
+# Dismiss the Unicode inspection report.
+unicode-dismiss = Close
+
+# Reason next to a flagged code point in a file name or editor line.
+unicode-bidi = Changes text direction
+
+# Reason next to a flagged code point in a file name or editor line.
+unicode-hidden = Invisible character
+
+# Reason next to a flagged code point in a file name or editor line.
+unicode-mixed = Looks like a Latin letter in a mixed-script word

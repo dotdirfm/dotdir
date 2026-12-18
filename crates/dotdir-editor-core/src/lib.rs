@@ -9,6 +9,7 @@ pub enum InjectionOwner {
     Before(u64),
     Hint,
     Debug,
+    Unicode,
     After(u64),
     Completion,
 }

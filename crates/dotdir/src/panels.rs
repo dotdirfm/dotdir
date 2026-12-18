@@ -367,6 +367,16 @@ impl DotDir {
             }
             description.push_str(label);
         }
+        let policy =
+            crate::display_name::UnicodePolicy::new(&self.settings.vscode.configuration, "files");
+        let detail = policy
+            .warnings(&entry.name, 1)
+            .first()
+            .map(|&(_, c, r)| crate::display_name::detail(c, r));
+        if let Some(text) = &detail {
+            description.push_str(". ");
+            description.push_str(text);
+        }
         let mut item = div()
             .id(SharedString::from(format!(
                 "file-{pane}-{}-{index}",
@@ -389,9 +399,11 @@ impl DotDir {
                 .get(i)
                 .is_some_and(|e| directory.marked.contains(&e.path))
         });
-        let warning = (!entry.parent)
-            .then(|| crate::display_name::name_warning(&entry.name))
-            .flatten();
+        let warning = detail.as_deref().or_else(|| {
+            (!entry.parent)
+                .then(|| crate::display_name::name_warning(&entry.name))
+                .flatten()
+        });
         let name = format!(
             "{}{}",
             crate::display_name::display_name(&entry.name),
@@ -487,7 +499,7 @@ impl DotDir {
                             .id("name-warning")
                             .flex_shrink_0()
                             .text_color(p.error)
-                            .aria_label(warning)
+                            .aria_label(warning.to_owned())
                             .child("⚠"),
                     )
                 })

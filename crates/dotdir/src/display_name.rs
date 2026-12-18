@@ -110,7 +110,12 @@ fn is_hidden(c: char, previous: Option<char>, next: Option<char>) -> bool {
         // Zero width non-joiner shapes Arabic-script and Indic text.
         '\u{200C}' => !(previous.is_some_and(joins_script) && next.is_some_and(joins_script)),
         // Zero width joiner and emoji presentation selectors join emoji.
-        '\u{200D}' => !(previous.is_some_and(is_pictographic) && next.is_some_and(is_pictographic)),
+        '\u{200D}' => {
+            !((previous
+                .is_some_and(|c| is_pictographic(c) || c == char::from_u32(0xfe0f).unwrap())
+                && next.is_some_and(is_pictographic))
+                || (previous.is_some_and(joins_script) && next.is_some_and(joins_script)))
+        }
         '\u{FE0E}' | '\u{FE0F}' => !previous.is_some_and(is_pictographic),
         '\u{00AD}'
         | '\u{034F}'
@@ -308,4 +313,110 @@ mod tests {
         assert!(launch_risk("notes.pdf", 0o644).is_none());
         assert_eq!(launch_risk("tool", 0o755).is_some(), cfg!(unix));
     }
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct UnicodePolicy {
+    disabled: bool,
+    allowed: String,
+}
+
+impl UnicodePolicy {
+    pub(crate) fn new(settings: &serde_json::Map<String, serde_json::Value>, scope: &str) -> Self {
+        let policy = settings
+            .get("dotdir.unicodeWarnings")
+            .and_then(|v| v.get(scope));
+        Self {
+            disabled: policy.is_some_and(|v| v == false),
+            allowed: policy
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    }
+    pub(crate) fn warnings(&self, text: &str, limit: usize) -> Vec<(usize, char, &'static str)> {
+        use unicode_script::{Script, UnicodeScript};
+        let mut out = Vec::new();
+        if self.disabled || text.is_ascii() || limit == 0 {
+            return out;
+        }
+        let mut prev = None;
+        let mut chars = text.char_indices().peekable();
+        let mut word = false;
+        let mut latin = false;
+        while let Some((i, c)) = chars.next() {
+            if c.is_alphabetic() {
+                if !word {
+                    latin = text[i..]
+                        .chars()
+                        .take_while(|x| x.is_alphabetic())
+                        .any(|x| x.script() == Script::Latin);
+                }
+                word = true;
+            } else {
+                word = false;
+                latin = false;
+            }
+            let next = chars.peek().map(|p| p.1);
+            let hidden = is_hidden(c, prev, next);
+            prev = Some(c);
+            if self.allowed.contains(c) {
+                continue;
+            }
+            let reason = if is_bidi_control(c) {
+                tr_static!("unicode-bidi")
+            } else if hidden || (c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+                tr_static!("unicode-hidden")
+            } else if latin && "АВЕКМНОРСТХУаеорсухіјѕӏΑΒΕΖΗΙΚΜΝΟΡΤΥΧοικνρτχ".contains(c)
+            {
+                tr_static!("unicode-mixed")
+            } else {
+                continue;
+            };
+            out.push((i, c, reason));
+            if out.len() == limit {
+                break;
+            }
+        }
+        out
+    }
+}
+pub(crate) fn detail(c: char, reason: &str) -> String {
+    let name = unicode_names2::name(c)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    format!("U+{:04X} {name} — {reason}", c as u32)
+}
+#[test]
+fn unicode_context_and_scopes() {
+    let raw = "pаy.txt";
+    let policy = UnicodePolicy::default();
+    assert_eq!(policy.warnings(raw, 1)[0].0, 1);
+    assert_eq!(display_name(raw), raw);
+    for safe in [
+        "Москва.txt",
+        "中文.rs",
+        "مرحبا",
+        "می‌روم",
+        "e\u{301}",
+        "👩🏿‍💻",
+        "🏳️‍🌈",
+    ] {
+        assert!(policy.warnings(safe, 10).is_empty(), "{safe}");
+    }
+    let config = serde_json::json!({"dotdir.unicodeWarnings":{"editor":"а","files":false}});
+    let settings = config.as_object().unwrap();
+    assert!(
+        UnicodePolicy::new(settings, "editor")
+            .warnings(raw, 1)
+            .is_empty()
+    );
+    assert!(
+        UnicodePolicy::new(settings, "files")
+            .warnings("a\u{202e}", 1)
+            .is_empty()
+    );
+    let w = policy.warnings("a\u{202e}\u{200b}", 2);
+    assert_eq!(w.len(), 2);
+    assert!(detail(w[0].1, w[0].2).contains("RIGHT-TO-LEFT OVERRIDE"));
 }

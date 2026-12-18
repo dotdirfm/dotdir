@@ -59,6 +59,7 @@ fn display(h: &Hint, text: &Rope) -> Option<(usize, SharedString, Vec<Range<usiz
 
 #[derive(PartialEq)]
 struct Snapshot {
+    unicode: crate::display_name::UnicodePolicy,
     debug: Vec<dotdir_extension_api::services::debug::InlineValue>,
     version: u64,
     providers: Vec<(u64, i32, u64)>,
@@ -111,10 +112,11 @@ impl DotDir {
                 .filter(|b| enabled && b.providers.borrow().inlay_hints)
                 .cloned()
                 .collect();
-            if buffers.is_empty() && debug.is_empty() {
-                continue;
-            }
             let snapshot = Snapshot {
+                unicode: crate::display_name::UnicodePolicy::new(
+                    &self.settings.vscode.configuration,
+                    "editor",
+                ),
                 debug,
                 version: doc.version,
                 providers: buffers
@@ -161,6 +163,27 @@ impl DotDir {
                     text.line_start_offset(rows.end)
                 },
             );
+            let mut markers = Vec::new();
+            let mut budget = 256 * 1024;
+            for row in rows.clone() {
+                let line = text.slice_line(row);
+                let count = line.len().min(budget);
+                if count == 0 && budget == 0 {
+                    break;
+                }
+                budget -= count;
+                let line: String = line.chars().take(count).collect();
+                for (i, c, _) in snapshot.unicode.warnings(&line, 256 - markers.len()) {
+                    markers.push((
+                        text.line_start_offset(row) + i,
+                        format!("⟨U+{:04X}⟩", c as u32).into(),
+                    ));
+                }
+                if markers.len() == 256 {
+                    break;
+                }
+            }
+            let marker_color = self.palette.error;
             let debug = debug_labels(&text, &snapshot.debug);
             // Reuse still-valid hit targets while fetching the next screen.
             let previous = self
@@ -168,6 +191,7 @@ impl DotDir {
                 .get(&key)
                 .filter(|v| v.revision == editor_revision && v.snapshot == snapshot);
             editor.update(cx, |state, cx| {
+                state.set_injected_text(InjectionOwner::Unicode, markers, marker_color, cx);
                 state.set_injected_text(InjectionOwner::Debug, debug, color, cx);
                 if previous.is_none() {
                     state.set_inlay_hints(Vec::new(), color, cx);
@@ -293,6 +317,7 @@ impl DotDir {
             }
             view.editor.update(cx, |state, cx| {
                 state.set_inlay_hints(Vec::new(), color, cx);
+                state.set_injected_text(InjectionOwner::Unicode, Vec::new(), color, cx);
                 state.set_injected_text(InjectionOwner::Debug, Vec::new(), color, cx);
             });
             false
@@ -376,4 +401,47 @@ fn parts_preserve_byte_ranges_and_utf16_anchors() {
     assert_eq!(parts, vec![1..5, 5..8]);
     hint.position.character = 1;
     assert!(display(&hint, &text).is_none());
+}
+
+impl DotDir {
+    pub(super) fn inspect_unicode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (scope, text) = if let Some(id) = self.active_document() {
+            let (editor, _) = self.editor_for_pane(self.active, id, window, cx);
+            let state = editor.read(cx);
+            let row = state.text().offset_to_point(state.cursor()).row;
+            (
+                "editor",
+                state
+                    .text()
+                    .slice_line(row)
+                    .chars()
+                    .take(262144)
+                    .collect::<String>(),
+            )
+        } else if let Some(e) = self
+            .directory(self.active)
+            .and_then(|d| d.entries.get(d.cursor))
+        {
+            ("files", e.name.to_string())
+        } else {
+            return;
+        };
+        let policy =
+            crate::display_name::UnicodePolicy::new(&self.settings.vscode.configuration, scope);
+        let mut details = policy
+            .warnings(&text, 16)
+            .iter()
+            .map(|&(_, c, r)| crate::display_name::detail(c, r))
+            .collect::<Vec<_>>();
+        if details.is_empty() {
+            details.push(crate::tr!("unicode-empty").to_string());
+        }
+        let _answer = window.prompt(
+            PromptLevel::Info,
+            tr_static!("unicode-inspect"),
+            Some(&details.join("\n")),
+            &[PromptButton::new(crate::tr!("unicode-dismiss"))],
+            cx,
+        );
+    }
 }

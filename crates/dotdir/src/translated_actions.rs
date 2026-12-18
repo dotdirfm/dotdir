@@ -44,6 +44,7 @@ pub(crate) fn title(original: &str) -> &str {
             tr_static!("action-insert-full-path-into-command-line")
         }
         "Copy Path" => tr_static!("action-copy-path"),
+        "Inspect Unicode Warnings" => tr_static!("unicode-inspect"),
         "SSH: New Connection" => tr_static!("ssh-connect"),
         "SSH: Open Terminal" => tr_static!("ssh-terminal"),
         "Remote Connections" => tr_static!("action-remote-connections"),

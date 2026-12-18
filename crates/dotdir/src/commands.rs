@@ -565,6 +565,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::CopyPath,
     },
     Command {
+        id: "unicode-inspect",
+        title: "Inspect Unicode Warnings",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Panels,
+    },
+    Command {
         id: "ssh-connect",
         title: "SSH: New Connection",
         key: "",

@@ -52,3 +52,18 @@ VS Code extensions continue to use their own `package.nls.*.json` and `bundle.l1
 Run `cargo test --locked -p dotdir-i18n -- --nocapture` to parse catalogs, check English context, compare placeholders and check Rust calls. Run `python3 scripts/check-i18n.py HEAD` from the repository root for manifest checks and a review of tracked changes. CI compares with the pull request base. Missing translations and possibly stale translations are warnings. The UI literal scan catches common cases only. Review the UI manually for clipping, fallback text, keyboard behavior and accessibility.
 
 For a translation pass, compare each English entry and comment with the target language. Preserve variables, use the appropriate plural categories, and ask a fluent speaker to review wording in context. Keep uncertain entries in English through fallback. A translated subset does not imply coverage of the whole application.
+
+### Unicode warnings
+
+**F1 → Inspect Unicode Warnings** reports up to 16 suspicious characters in the
+selected filename or current editor line (first 256 Ki characters). Editor
+markers are display-only and limited to 256 per viewport and its scroll margin.
+Checks look for direction controls, hidden characters and common lookalikes
+in a word mixing Latin with Cyrillic or Greek. A different script from the UI
+language is fine. These checks are heuristics and do not catch every spoof.
+
+In the user configuration map, set `"dotdir.unicodeWarnings": {"editor": "а", "files": false}`
+to allow Cyrillic small a in editor text and disable extra filename checks.
+Either scope accepts a string of allowed characters or false. Built-in filename
+escaping and launch safety checks remain active. Project files cannot grant
+themselves exceptions.
