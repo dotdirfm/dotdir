@@ -45,6 +45,7 @@ pub(crate) fn title(original: &str) -> &str {
         }
         "Copy Path" => tr_static!("action-copy-path"),
         "Inspect Unicode Warnings" => tr_static!("unicode-inspect"),
+        "Undo File Move or Rename" => tr_static!("undo-files"),
         "SSH: New Connection" => tr_static!("ssh-connect"),
         "SSH: Open Terminal" => tr_static!("ssh-terminal"),
         "Remote Connections" => tr_static!("action-remote-connections"),

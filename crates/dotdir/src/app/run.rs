@@ -87,6 +87,7 @@ impl DotDir {
             "left-panel-menu" => self.open_panel_menu(0, window, cx),
             "right-panel-menu" => self.open_panel_menu(1, window, cx),
             "unicode-inspect" => self.inspect_unicode(window, cx),
+            "undo-files" => self.undo_files(window, cx),
             "ssh-terminal" => self.ssh_terminal(window, cx),
             "ssh-connect" => self.open_ssh_form(window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),
@@ -411,5 +412,37 @@ impl DotDir {
             }
         }
         cx.notify();
+    }
+}
+
+impl DotDir {
+    fn undo_files(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.directory(self.active).is_none() || self.has_dialog() {
+            return;
+        }
+        let Some(group) = self.operation.undo_group() else {
+            return self.error(tr_static!("undo-no-files"), cx);
+        };
+        let answer = w.prompt(
+            PromptLevel::Info,
+            tr_static!("undo-files"),
+            Some(&group.preview()),
+            &[
+                PromptButton::cancel(crate::tr!("dialogs-render-modal-cancel")),
+                PromptButton::new(crate::tr!("undo-files")),
+            ],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = this.update(cx, |app, cx| {
+                    let id = app.id();
+                    if let Err(e) = app.operation.undo(id, group, app.update_imports) {
+                        app.error(e, cx)
+                    }
+                });
+            }
+        })
+        .detach();
     }
 }

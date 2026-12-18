@@ -107,6 +107,7 @@ pub(super) fn run(
     emit: &dyn Fn(CopyEvent),
     conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
     tx: &mpsc::Sender<OperationEvent>,
+    recorder: &RefCell<undo::Recorder>,
 ) -> anyhow::Result<Option<Location>> {
     let Some(batch) = Batch::prepare(paths, dir, cancel, tx)? else {
         return Ok(
@@ -125,13 +126,16 @@ pub(super) fn run(
             ..options.clone()
         },
         cancel,
-        &|event| match event {
-            CopyEvent::PreparingMove { .. } => {}
-            CopyEvent::Moved {
-                source,
-                destination,
-            } => batch.committed.borrow_mut().push((source, destination)),
-            event => emit(event),
+        &|event| {
+            recorder.borrow_mut().observe(&event);
+            match event {
+                CopyEvent::PreparingMove { .. } => {}
+                CopyEvent::Moved {
+                    source,
+                    destination,
+                } => batch.committed.borrow_mut().push((source, destination)),
+                event => emit(event),
+            }
         },
         &|_, _| {
             late_conflict.set(true);

@@ -1941,3 +1941,6 @@ unicode-dismiss = 关闭
 unicode-bidi = 更改文字方向
 unicode-hidden = 不可见字符
 unicode-mixed = 混合文字中的字符与拉丁字母相似
+undo-files = 撤销移动或重命名
+undo-path-conflict = 路径已更改或已被占用。请检查两个位置。
+undo-no-files = 没有可撤销的本地移动或重命名。此处无法撤销覆盖、复制或删除。

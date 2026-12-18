@@ -572,6 +572,17 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Panels,
     },
     Command {
+        id: "undo-files",
+        title: "Undo File Move or Rename",
+        key: if cfg!(target_os = "macos") {
+            "cmd-z"
+        } else {
+            "ctrl-z"
+        },
+        context: "FilePane",
+        availability: Availability::Directory,
+    },
+    Command {
         id: "ssh-connect",
         title: "SSH: New Connection",
         key: "",

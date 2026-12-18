@@ -1,4 +1,5 @@
 mod selection;
+mod undo;
 pub(crate) use selection::SourceRevisions;
 pub(crate) mod moves;
 use crate::{
@@ -106,6 +107,8 @@ pub enum OperationEvent {
 #[derive(Default)]
 pub(crate) struct TransferManager {
     active: Option<Operation>,
+    history: Vec<std::sync::Arc<undo::Group>>,
+    undoing: bool,
 }
 
 /// UI projection. Only the manager can consume worker events.
@@ -172,11 +175,27 @@ impl TransferManager {
     }
 
     pub fn settle(&mut self, id: u64) -> Option<Operation> {
-        self.active.take_if(|op| op.id == id)
+        let op = self.active.take_if(|op| op.id == id)?;
+        if std::mem::take(&mut self.undoing) {
+            if op.outcome.moved > 0 {
+                self.history.pop();
+            }
+        } else if op.outcome.moved > 0 {
+            if let Ok(Some(group)) = op.inverse.try_recv() {
+                if self.history.len() == 16 {
+                    self.history.remove(0);
+                }
+                self.history.push(group);
+            } else {
+                self.history.clear();
+            }
+        }
+        Some(op)
     }
 }
 
 pub struct Operation {
+    inverse: mpsc::Receiver<Option<std::sync::Arc<undo::Group>>>,
     pub outcome: moves::Outcome,
     update_imports: bool,
     pub id: u64,
@@ -244,7 +263,7 @@ impl Operation {
         Self::spawn_located(
             id,
             OperationKind::Rename,
-            move |cancel, emit, _, _events| {
+            move |cancel, emit, _, _events, _| {
                 if cancel.is_cancelled() {
                     return Ok(None);
                 }
@@ -281,7 +300,7 @@ impl Operation {
         } else {
             OperationKind::CreateFile
         };
-        Self::spawn_located(id, kind, move |cancel, _, _, events| {
+        Self::spawn_located(id, kind, move |cancel, _, _, events, _| {
             for path in &paths {
                 if cancel.is_cancelled() {
                     return Ok(None);
@@ -423,7 +442,7 @@ impl Operation {
         destination: PathBuf,
         options: CopyOptions,
     ) -> Self {
-        Self::spawn_located(id, kind, move |cancel, emit, conflict, events| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict, events, _| {
             revisions.check_all()?;
             for p in &sources {
                 if p.parent().is_none() || p.file_name().is_none() {
@@ -522,141 +541,146 @@ impl Operation {
             }
             _ => kind,
         };
-        Self::spawn_located(id, label, move |cancel, emit, conflict, events| {
-            let filesystems = filesystems.archive_operation();
-            let mut directory = destination;
-            let mut root_name = None;
-            if allow_filename {
-                anyhow::ensure!(
-                    sources.len() == 1,
-                    "Choose one entry for a named destination"
-                );
-                if moving && directory == sources[0] {
-                    return Ok(None);
-                }
-                let is_dir = match &directory {
-                    Location::Local(path) => path.is_dir(),
-                    Location::Archive { member, .. } => {
-                        member.as_os_str().is_empty()
-                            || directory
-                                .archive_metadata(&filesystems)?
-                                .is_some_and(|entry| entry.directory)
+        Self::spawn_located(
+            id,
+            label,
+            move |cancel, emit, conflict, events, recorder| {
+                let filesystems = filesystems.archive_operation();
+                let mut directory = destination;
+                let mut root_name = None;
+                if allow_filename {
+                    anyhow::ensure!(
+                        sources.len() == 1,
+                        "Choose one entry for a named destination"
+                    );
+                    if moving && directory == sources[0] {
+                        return Ok(None);
                     }
-                    Location::Provider(path) if filesystems.can_change_remote(path) => {
-                        let version = filesystems.upload_version(path, cancel)?;
-                        if let Some(version) = version {
-                            version.directory
-                        } else {
-                            // Some providers expose directories without a marker object.
-                            let parent = path.parent().context("Missing destination parent")?;
-                            filesystems
-                                .read_directory_cancellable(&parent, cancel)?
-                                .iter()
-                                .any(|e| e.directory && Some(e.name.as_str()) == path.name())
+                    let is_dir = match &directory {
+                        Location::Local(path) => path.is_dir(),
+                        Location::Archive { member, .. } => {
+                            member.as_os_str().is_empty()
+                                || directory
+                                    .archive_metadata(&filesystems)?
+                                    .is_some_and(|entry| entry.directory)
                         }
-                    }
-                    Location::Provider(_) => true,
-                };
-                if !is_dir {
-                    let name = directory.label();
-                    anyhow::ensure!(crate::model::valid_name(&name), "Enter a valid filename");
-                    root_name = Some(name);
-                    directory = directory
-                        .parent()
-                        .context("Choose a destination with a parent folder")?;
-                }
-            }
-            revisions.check_all()?;
-            if let Location::Local(path) = &directory {
-                if !remote && sources.iter().all(|s| s.local().is_some()) {
-                    let paths = sources
-                        .iter()
-                        .map(|s| s.local().unwrap().to_owned())
-                        .collect::<Vec<_>>();
-                    let name = root_name.as_deref().map(std::ffi::OsStr::new);
-                    if moving {
-                        return moves::run(
-                            &paths, path, name, &options, cancel, emit, conflict, events,
-                        );
-                    }
-                    copy::copy_to(
-                        &paths,
-                        std::slice::from_ref(path),
-                        name,
-                        &options,
-                        cancel,
-                        emit,
-                        conflict,
-                    )?;
-                    return Ok(None);
-                }
-                std::fs::create_dir_all(path).with_context(|| {
-                    crate::tr!(
-                        "operations-transfer-creating",
-                        path = path.display().to_string()
-                    )
-                })?;
-            }
-            let moved = std::cell::OnceCell::new();
-            let ctx = TransferContext {
-                removed: &|path| {
-                    let _ = events.send(OperationEvent::RemovedSource(path));
-                },
-                moved: &|path| {
-                    let _ = moved.set(path);
-                },
-                root_name: root_name.as_deref(),
-                remove_quarantine: !moving && options.remove_quarantine,
-                filesystems: &filesystems,
-                cancel,
-                emit,
-                conflict,
-            };
-            if remote {
-                remote_transfer::transfer(
-                    sources,
-                    &directory,
-                    moving,
-                    options.conflict_policy,
-                    &ctx,
-                )?;
-                return Ok(moved.into_inner());
-            }
-            let destination = directory;
-            match destination {
-                Location::Archive { .. } => archive_ops::transfer_into(
-                    &sources,
-                    &destination,
-                    moving,
-                    options.conflict_policy,
-                    &ctx,
-                ),
-                Location::Local(path) => {
-                    let Some(Location::Archive { archive, .. }) = sources.first() else {
-                        bail!("Expected an archive source");
+                        Location::Provider(path) if filesystems.can_change_remote(path) => {
+                            let version = filesystems.upload_version(path, cancel)?;
+                            if let Some(version) = version {
+                                version.directory
+                            } else {
+                                // Some providers expose directories without a marker object.
+                                let parent = path.parent().context("Missing destination parent")?;
+                                filesystems
+                                    .read_directory_cancellable(&parent, cancel)?
+                                    .iter()
+                                    .any(|e| e.directory && Some(e.name.as_str()) == path.name())
+                            }
+                        }
+                        Location::Provider(_) => true,
                     };
-                    let members = sources
-                        .iter()
-                        .map(|source| {
-                            source
-                                .archive_member()
-                                .map(Path::to_path_buf)
-                                .context("Expected an archive entry")
-                        })
-                        .collect::<anyhow::Result<_>>()?;
-                    archive_ops::extract(
-                        archive,
-                        members,
-                        &path,
+                    if !is_dir {
+                        let name = directory.label();
+                        anyhow::ensure!(crate::model::valid_name(&name), "Enter a valid filename");
+                        root_name = Some(name);
+                        directory = directory
+                            .parent()
+                            .context("Choose a destination with a parent folder")?;
+                    }
+                }
+                revisions.check_all()?;
+                if let Location::Local(path) = &directory {
+                    if !remote && sources.iter().all(|s| s.local().is_some()) {
+                        let paths = sources
+                            .iter()
+                            .map(|s| s.local().unwrap().to_owned())
+                            .collect::<Vec<_>>();
+                        let name = root_name.as_deref().map(std::ffi::OsStr::new);
+                        if moving {
+                            return moves::run(
+                                &paths, path, name, &options, cancel, emit, conflict, events,
+                                recorder,
+                            );
+                        }
+                        copy::copy_to(
+                            &paths,
+                            std::slice::from_ref(path),
+                            name,
+                            &options,
+                            cancel,
+                            emit,
+                            conflict,
+                        )?;
+                        return Ok(None);
+                    }
+                    std::fs::create_dir_all(path).with_context(|| {
+                        crate::tr!(
+                            "operations-transfer-creating",
+                            path = path.display().to_string()
+                        )
+                    })?;
+                }
+                let moved = std::cell::OnceCell::new();
+                let ctx = TransferContext {
+                    removed: &|path| {
+                        let _ = events.send(OperationEvent::RemovedSource(path));
+                    },
+                    moved: &|path| {
+                        let _ = moved.set(path);
+                    },
+                    root_name: root_name.as_deref(),
+                    remove_quarantine: !moving && options.remove_quarantine,
+                    filesystems: &filesystems,
+                    cancel,
+                    emit,
+                    conflict,
+                };
+                if remote {
+                    remote_transfer::transfer(
+                        sources,
+                        &directory,
                         moving,
                         options.conflict_policy,
                         &ctx,
-                    )
+                    )?;
+                    return Ok(moved.into_inner());
                 }
-                Location::Provider(_) => bail!("Destination filesystem is read-only"),
-            }?;
-            Ok(moved.into_inner())
-        })
+                let destination = directory;
+                match destination {
+                    Location::Archive { .. } => archive_ops::transfer_into(
+                        &sources,
+                        &destination,
+                        moving,
+                        options.conflict_policy,
+                        &ctx,
+                    ),
+                    Location::Local(path) => {
+                        let Some(Location::Archive { archive, .. }) = sources.first() else {
+                            bail!("Expected an archive source");
+                        };
+                        let members = sources
+                            .iter()
+                            .map(|source| {
+                                source
+                                    .archive_member()
+                                    .map(Path::to_path_buf)
+                                    .context("Expected an archive entry")
+                            })
+                            .collect::<anyhow::Result<_>>()?;
+                        archive_ops::extract(
+                            archive,
+                            members,
+                            &path,
+                            moving,
+                            options.conflict_policy,
+                            &ctx,
+                        )
+                    }
+                    Location::Provider(_) => bail!("Destination filesystem is read-only"),
+                }?;
+                Ok(moved.into_inner())
+            },
+        )
     }
 
     pub fn delete_remote(id: u64, sources: Vec<Location>, filesystems: Filesystems) -> Self {
@@ -745,7 +769,7 @@ impl Operation {
         + Send
         + 'static,
     ) -> Self {
-        Self::spawn_located(id, kind, move |cancel, emit, conflict, _events| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict, _events, _| {
             work(cancel, emit, conflict).map(|()| None)
         })
     }
@@ -758,10 +782,12 @@ impl Operation {
             &dyn Fn(CopyEvent),
             &dyn Fn(&Path, &Path) -> ConflictResolution,
             &mpsc::Sender<OperationEvent>,
+            &std::cell::RefCell<undo::Recorder>,
         ) -> anyhow::Result<Option<Location>>
         + Send
         + 'static,
     ) -> Self {
+        let (done, inverse) = mpsc::channel();
         let (tx, events) = mpsc::channel();
         let token = CancelToken::new();
         let cancel = token.clone();
@@ -769,7 +795,9 @@ impl Operation {
             // Only wait for preparation once per folder pair when no extension subscribes.
             let unobserved = std::cell::RefCell::new(None::<(PathBuf, PathBuf)>);
             let staged = std::cell::RefCell::new(Vec::new());
+            let recorder = std::cell::RefCell::new(undo::Recorder::default());
             let emit = |event| {
+                recorder.borrow_mut().observe(&event);
                 if let CopyEvent::PreparingMove {
                     source,
                     destination,
@@ -850,7 +878,8 @@ impl Operation {
                 }
             };
             let _awake = crate::power::file_operation();
-            let result = work(&cancel, &emit, &conflict, &tx);
+            let result = work(&cancel, &emit, &conflict, &tx, &recorder);
+            let _ = done.send(recorder.into_inner().finish());
             let _ = tx.send(OperationEvent::Settled(result));
         });
         Self {
@@ -858,6 +887,7 @@ impl Operation {
             kind,
             token,
             events,
+            inverse,
             outcome: Default::default(),
             update_imports: true,
             progress: tr_static!("operations-spawn-located-working").into(),
@@ -1013,6 +1043,7 @@ mod tests {
         manager
             .start(|| Operation {
                 id: 2,
+                inverse: mpsc::channel().1,
                 outcome: Default::default(),
                 update_imports: true,
                 kind: OperationKind::Copy,
