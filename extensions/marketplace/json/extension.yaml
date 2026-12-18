@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.json
 name: JSON and JSON5
-version: 1.0.2
+version: 1.0.3
 description: JSON5 completion, hover, diagnostics, outline and semantic tokens, plus JSON and JSONC schema support from JSON Language Service.
 runtime: native
 native:

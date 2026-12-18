@@ -1,6 +1,6 @@
 [package]
 name = "dotdir-rust"
-version = "1.0.3"
+version = "1.0.4"
 edition.workspace = true
 publish = false
 

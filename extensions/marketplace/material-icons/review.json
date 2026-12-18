@@ -1291,7 +1291,7 @@
     "vue": "26c0c0ee6bc896ab2e21fa3b6aabe0fed2f12f502ceb17ff99c9ae926cf7ed00",
     "vue_vuex": "5632868e191f29d290c2bb0b64de6e210abe708dc0bfa4d9d16689a8527b3cbb"
   },
-  "packageVersion": "1.0.0",
+  "packageVersion": "1.0.1",
   "repository": "https://github.com/material-extensions/vscode-material-icon-theme",
   "settings": {
     "material-icon-theme.activeIconPack": {

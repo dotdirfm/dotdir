@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.npm
 name: npm Dependency Manager
-version: 1.0.0
+version: 1.0.1
 description: Complete package.json and pnpm catalog versions, compare installed and locked dependencies, and review security fixes for npm and pnpm.
 runtime: native
 native:

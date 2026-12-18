@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.material-icons
 name: Material Icons for DotDir
-version: 1.0.0
+version: 1.0.1
 description: Unofficial Material Icon Theme port with framework packs, custom colors
   and file associations.
 runtime: declarative

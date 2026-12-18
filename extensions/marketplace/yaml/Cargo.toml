@@ -1,6 +1,6 @@
 [package]
 name = "dotdir-yaml"
-version = "1.2.2"
+version = "1.2.3"
 edition.workspace = true
 publish = false
 

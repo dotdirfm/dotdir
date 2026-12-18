@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.processes
 name: Processes
-version: 2.0.0
+version: 2.0.1
 description: Inspect running processes, CPU and memory usage, and terminate selected
   processes.
 runtime: native
