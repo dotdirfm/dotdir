@@ -1469,7 +1469,6 @@ text-search-content-help-leave-empty-to-search-by-name = 留空按名称搜索�
 lsp-messages-handle-lsp-notice-the-document-changed-open-code-actions = 文档已更改。请重新打开代码操作。
 lsp-messages-handle-lsp-notice-code-action = 代码操作
 lsp-messages-handle-lsp-notice-could-not-update-imports = 无法更新导入
-downloads-market-response-dotdir-marketplace = DotDir 扩展市场
 manifest-read-extension-view = 视图
 manifest-read-extension-chat = 聊天
 manifest-read-extension-tasks = 任务

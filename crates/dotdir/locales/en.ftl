@@ -4272,9 +4272,6 @@ lsp-messages-handle-lsp-notice-code-action = Code Action
 # Lsp messages · handle lsp notice.
 lsp-messages-handle-lsp-notice-could-not-update-imports = Could Not Update Imports
 
-# Downloads · market response.
-downloads-market-response-dotdir-marketplace = DotDir marketplace
-
 # Manifest · read extension.
 manifest-read-extension-view = View
 

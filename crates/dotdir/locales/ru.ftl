@@ -1473,7 +1473,6 @@ text-search-content-help-leave-empty-to-search-by-name = Оставьте пол
 lsp-messages-handle-lsp-notice-the-document-changed-open-code-actions = Документ изменился. Снова откройте действия с кодом.
 lsp-messages-handle-lsp-notice-code-action = Действие с кодом
 lsp-messages-handle-lsp-notice-could-not-update-imports = Не удалось обновить импорт
-downloads-market-response-dotdir-marketplace = Магазин DotDir
 manifest-read-extension-view = Вид
 manifest-read-extension-chat = Чат
 manifest-read-extension-tasks = Задачи

@@ -1566,6 +1566,14 @@ mod tests {
     }
     #[test]
     #[ignore = "uses the public Open VSX registry"]
+    fn marketplace_first_page() {
+        let page = search("", 0, false).unwrap();
+        assert!(!page.extensions.is_empty());
+        assert_eq!(page.next_offset(), Some(PAGE_SIZE));
+    }
+
+    #[test]
+    #[ignore = "uses the public Open VSX registry"]
     fn registry_features_icons_and_readme() {
         let ayu = release("teabyii", "ayu").unwrap().unwrap();
         let catalog = ayu.features(None, None).unwrap();

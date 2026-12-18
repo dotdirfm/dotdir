@@ -3,6 +3,9 @@ use anyhow::{Result, ensure};
 use reqwest::{Response, StatusCode};
 use std::{io::Write, time::Duration};
 
+// Open VSX rejects non-ASCII User-Agent values, even for localized clients.
+const MARKET_USER_AGENT: &str = concat!("DotDir/", env!("CARGO_PKG_VERSION"));
+
 pub use dotdir_http::{client, copy, run};
 async fn response(
     url: &str,
@@ -52,7 +55,7 @@ pub(crate) async fn market_response(raw: &str) -> Result<Response> {
         builder
     };
     let client = builder
-        .user_agent(tr_static!("downloads-market-response-dotdir-marketplace"))
+        .user_agent(MARKET_USER_AGENT)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(180))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
@@ -96,6 +99,12 @@ pub fn optional(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marketplace_agent_is_an_ascii_product_token() {
+        assert!(MARKET_USER_AGENT.bytes().all(|b| b.is_ascii_graphic()));
+        assert!(MARKET_USER_AGENT.starts_with("DotDir/"));
+    }
 
     fn reply(status: u16) -> Response {
         wry::http::Response::builder()
