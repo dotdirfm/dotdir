@@ -42,6 +42,41 @@ impl DotDir {
             Default::default(),
         );
         let generation = self.extension_generation;
+        if self.bisect.is_some() {
+            // Recompute activation and registry declarations for this window
+            // only. Never publish a trial inventory to profile-wide services.
+            let settings = self.settings.vscode.clone();
+            let dir = self.extensions_directory();
+            let scan = cx
+                .background_executor()
+                .spawn(async move { crate::extension_inventory::Snapshot::scan(&dir, &settings) });
+            cx.spawn(async move |this, cx| {
+                let snapshot = scan.await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.extension_generation != generation || app.bisect.is_none() {
+                        return;
+                    }
+                    if !Arc::ptr_eq(&snapshot.policy, &crate::policy::current()) {
+                        app.restore_trial(cx);
+                        app.error(tr_static!("bisect-changed"), cx);
+                        return;
+                    }
+                    app.install_inventory(&snapshot, cx);
+                    if !app.trial_matches() {
+                        app.restore_trial(cx);
+                        app.error(tr_static!("bisect-changed"), cx);
+                        return;
+                    }
+                    app.reconnect_remote_editors(cx);
+                    app.refresh_provider_directories();
+                    app.refresh_vscode_language_servers(cx);
+                    app.status = crate::tr!("bisect-test");
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::Inventory(generation, discovery.get()));
@@ -704,6 +739,7 @@ impl DotDir {
     }
 
     pub(crate) fn check_extension_workspace(&mut self, cx: &mut Context<Self>) {
+        self.guard_trial(cx);
         let location = self.pane_location(self.active);
         let directory = location.local().filter(|p| p.is_absolute());
         let document = self.active_document().map(|id| {

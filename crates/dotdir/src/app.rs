@@ -98,6 +98,7 @@ mod service_availability;
 mod task_picker;
 mod test_explorer;
 pub(crate) use inbox::WindowSender;
+mod bisect;
 mod checkpoints;
 mod compare_files;
 mod missing_paths;
@@ -681,6 +682,7 @@ pub(crate) struct DotDir {
     pub(crate) terminal_cursor_hidden: bool,
     terminal_cursor_since: Instant,
     pub(crate) line_state: command_line::State,
+    bisect: Option<bisect::Trial>,
     extension_generation: u64,
     guest_lifetime: Arc<()>,
     native_commands: native_commands::Commands,

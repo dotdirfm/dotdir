@@ -18,9 +18,19 @@ impl DotDir {
     }
 
     pub(super) fn sync_workspace(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(shared) = self.workspace.changes_since(self.shared_revision) else {
+        let Some(mut shared) = self.workspace.changes_since(self.shared_revision) else {
             return false;
         };
+        if let Some(trial) = &self.bisect {
+            if shared.settings.vscode.enabled == trial.original
+                && self.extensions_revision == shared.extensions_revision
+            {
+                trial.filter(&mut shared.settings.vscode.enabled);
+            } else {
+                self.bisect = None;
+                self.status = crate::tr!("bisect-paused");
+            }
+        }
         self.shared_revision = shared.revision;
         let profiles_changed =
             self.settings.remote_connections != shared.settings.remote_connections;

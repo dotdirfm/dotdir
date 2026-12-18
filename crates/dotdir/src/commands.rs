@@ -583,6 +583,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Directory,
     },
     Command {
+        id: "bisect",
+        title: "Extensions: Start or Continue Bisect",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "bisect-reset",
+        title: "Extensions: Reset Bisect",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "ssh-connect",
         title: "SSH: New Connection",
         key: "",

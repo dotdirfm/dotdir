@@ -5680,3 +5680,60 @@ review-count = Text edits · { $count }
 
 # Edit rejected because provider annotations cannot be preserved through this protocol.
 review-annotations = This provider requires an annotated review. No changes were applied.
+
+# Extension bisect command or trial dialog. Extensions: Start or Continue Bisect
+bisect = Extensions: Start or Continue Bisect
+
+# Extension bisect command or trial dialog. Extensions: Reset Bisect
+bisect-reset = Extensions: Reset Bisect
+
+# Extension bisect command or trial dialog. Bisect paused. Return to the original folder to resume.
+bisect-paused = Bisect paused. Return to the original folder to resume.
+
+# Extension bisect command or trial dialog. Try to reproduce the problem, then run Extensions: Start or Continue Bisect again.
+bisect-test = Try to reproduce the problem, then run Extensions: Start or Continue Bisect again.
+
+# Extension bisect command or trial dialog. Extensions or folder changed. Reset bisect before starting again.
+bisect-changed = Extensions or folder changed. Reset bisect before starting again.
+
+# Extension bisect command or trial dialog. Bisect stopped. Original extension settings restored.
+bisect-restored = Bisect stopped. Original extension settings restored.
+
+# Extension bisect command or trial dialog. Open a local folder with enabled third-party VS Code extensions.
+bisect-empty = Open a local folder with enabled third-party VS Code extensions.
+
+# Extension bisect command or trial dialog. Problem persists
+bisect-persists = Problem persists
+
+# Extension bisect command or trial dialog. Problem gone
+bisect-gone = Problem gone
+
+# Extension bisect command or trial dialog. Resume
+bisect-resume = Resume
+
+# Extension bisect command or trial dialog. Start
+bisect-start = Start
+
+# Extension bisect command or trial dialog.  $count is the number of dependency groups.
+bisect-question = Does the problem still occur? Remaining groups · { $count }
+
+# Extension bisect command or trial dialog.  $count is the number of dependency groups.
+bisect-explain = Temporarily turn off third-party VS Code extensions in this window. Reproduce the problem, then run this command again. Groups · { $count }
+
+# Extension bisect command or trial dialog. No single cause confirmed. The problem may be intermittent or involve several extensions.
+bisect-uncertain = No single cause confirmed. The problem may be intermittent or involve several extensions.
+
+# Extension bisect command or trial dialog. Keep enabled
+bisect-keep = Keep enabled
+
+# Extension bisect command or trial dialog. Disable in profile
+bisect-disable = Disable in profile
+
+# Extension bisect command or trial dialog. Possible cause found
+bisect-result = Possible cause found
+
+# Extension bisect command or trial dialog.  $names lists suspected extension IDs.
+bisect-suspect = Original settings restored. Check { $names }. Dependencies and intermittent problems can affect the result.
+
+# Extension bisect cannot accept a verdict during reload.
+bisect-wait = Wait for extensions to reload.

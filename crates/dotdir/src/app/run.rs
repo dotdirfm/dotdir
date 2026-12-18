@@ -88,6 +88,8 @@ impl DotDir {
             "right-panel-menu" => self.open_panel_menu(1, window, cx),
             "unicode-inspect" => self.inspect_unicode(window, cx),
             "undo-files" => self.undo_files(window, cx),
+            "bisect" => self.bisect_command(false, window, cx),
+            "bisect-reset" => self.bisect_command(true, window, cx),
             "ssh-terminal" => self.ssh_terminal(window, cx),
             "ssh-connect" => self.open_ssh_form(window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),
