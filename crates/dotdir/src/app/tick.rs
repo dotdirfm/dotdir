@@ -232,6 +232,9 @@ impl DotDir {
                 } => self.handle_opened_message(
                     request, pane, path, readonly, target, byte_mode, hint, result, window, cx,
                 ),
+                Message::HistoryWarning(err) => {
+                    self.report_error(tr_static!("history-write-warning"), &err, cx)
+                }
                 Message::Saved {
                     id,
                     ticket,

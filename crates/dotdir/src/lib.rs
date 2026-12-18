@@ -100,6 +100,7 @@ mod remote_connections;
 mod remote_transfer {
     pub(crate) use dotdir_storage::remote_transfer::*;
 }
+mod local_history;
 mod schema_store;
 mod semantic_theme;
 mod sorting;

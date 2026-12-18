@@ -50,6 +50,8 @@ impl DotDir {
         self.settings.theme = shared.settings.theme;
         let keymap_changed = self.settings.keymap != shared.settings.keymap;
         self.settings.keymap = shared.settings.keymap;
+        self.settings.local_history = shared.settings.local_history;
+        self.settings.local_history_exclude = shared.settings.local_history_exclude.clone();
         if self.settings.vim_mode != shared.settings.vim_mode {
             self.settings.vim_mode = shared.settings.vim_mode;
             for doc in self.documents.values_mut() {

@@ -1765,18 +1765,15 @@ impl DotDir {
                 observed, target, ..
             } => {
                 let mut buttons = div().flex().justify_end().gap(px(8.));
-                for (i, label) in [
+                let mut labels = vec![
                     tr_static!("dialogs-render-modal-yes"),
                     tr_static!("dialogs-render-modal-save-as"),
-                    tr_static!("compare-title"),
-                    tr_static!("dialogs-render-modal-cancel"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if i == 2 && (observed.is_none() || target.local().is_none()) {
-                        continue;
-                    }
+                ];
+                if observed.is_some() && target.local().is_some() {
+                    labels.push(tr_static!("compare-title"));
+                }
+                labels.push(tr_static!("dialogs-render-modal-cancel"));
+                for (i, label) in labels.into_iter().enumerate() {
                     buttons = buttons.child(
                         self.button(
                             ("external-change", i),

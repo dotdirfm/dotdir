@@ -104,6 +104,7 @@ pub(crate) enum Message {
         hint: Option<crate::detection::Hint>,
         result: anyhow::Result<OpenedFile>,
     },
+    HistoryWarning(anyhow::Error),
     Saved {
         id: u64,
         ticket: crate::document::SaveTicket,

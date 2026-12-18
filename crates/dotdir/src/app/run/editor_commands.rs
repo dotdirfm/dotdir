@@ -18,6 +18,10 @@ pub(super) fn handles(id: &str) -> bool {
             | "compare-marked"
             | "compare-saved"
             | "compare-clipboard"
+            | "history-browse"
+            | "history-enable"
+            | "history-disable"
+            | "history-clear"
             | "file-history"
             | "workspace-history"
             | "editor.action.commentLine"
@@ -77,6 +81,9 @@ impl DotDir {
             }
             "compare-panels" | "compare-marked" | "compare-saved" | "compare-clipboard" => {
                 self.compare_command(id, window, cx)
+            }
+            "history-browse" | "history-enable" | "history-disable" | "history-clear" => {
+                self.local_history_command(id, window, cx)
             }
             "file-history" | "workspace-history" => {
                 self.open_history(id == "workspace-history", window, cx)

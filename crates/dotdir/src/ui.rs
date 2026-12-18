@@ -1219,6 +1219,11 @@ impl Render for DotDir {
                 }
                 if this.modal.is_some() {
                     let key = event.keystroke.key.as_str();
+                    if this.error_messages.is_empty() && this.history_key(key, window, cx) {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        return;
+                    }
                     let transfer = matches!(
                         this.modal,
                         Some(Modal::Prompt {
@@ -1242,10 +1247,14 @@ impl Render for DotDir {
                         Some(Modal::Conflict { .. } | Modal::ExternalChange { .. })
                     ) && matches!(key, "left" | "right" | "tab")
                     {
-                        let count = if matches!(this.modal, Some(Modal::ExternalChange { .. })) {
-                            if matches!(&this.modal,Some(Modal::ExternalChange{observed:Some(_),target,..}) if target.local().is_some()){4}else{3}
-                        } else {
-                            5
+                        let count = match &this.modal {
+                            Some(Modal::ExternalChange {
+                                observed: Some(_),
+                                target,
+                                ..
+                            }) if target.local().is_some() => 4,
+                            Some(Modal::ExternalChange { .. }) => 3,
+                            _ => 5,
                         };
                         this.palette_cursor =
                             if key == "left" || (key == "tab" && event.keystroke.modifiers.shift) {

@@ -101,6 +101,12 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let settings_file = self.is_settings_file(&path);
+        let history = (self.settings.local_history && !settings_file).then(|| {
+            (
+                crate::local_history::Store::new(&self.settings_path),
+                self.settings.local_history_exclude.clone(),
+            )
+        });
         if let Some(d) = self.documents.get_mut(&id) {
             if d.readonly || d.saving() {
                 return;
@@ -123,6 +129,7 @@ impl DotDir {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _awake = crate::power::file_operation();
+                let mut warning = None;
                 let result = (|| -> anyhow::Result<_> {
                     let text = snapshot.to_string();
                     if settings_file {
@@ -136,7 +143,12 @@ impl DotDir {
                                 let path = crate::project_settings::checked_path(&root)?;
                                 std::fs::create_dir_all(path.parent().unwrap())?;
                             }
-                            crate::operations::save_bytes(local, expected, &bytes)?;
+                            if let Some((store, excludes)) = history {
+                                warning =
+                                    store.save(local, expected, &bytes, &text, codec, &excludes)?;
+                            } else {
+                                crate::operations::save_bytes(local, expected, &bytes)?;
+                            }
                             Ok(None)
                         })(),
                         Location::Archive { .. } => expected
@@ -166,6 +178,9 @@ impl DotDir {
                     version,
                     result,
                 });
+                if let Some(error) = warning {
+                    let _ = tx.send(Message::HistoryWarning(error));
+                }
             });
             self.focus_modal(window, cx);
             cx.notify();

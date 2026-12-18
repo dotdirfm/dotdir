@@ -1053,6 +1053,10 @@ pub struct Settings {
     pub theme: String,
     pub keymap: Option<String>,
     pub vim_mode: bool,
+    /// Keep local text snapshots for recovery after saving.
+    pub local_history: bool,
+    /// File name or absolute path globs excluded from local history.
+    pub local_history_exclude: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<crate::vscode_theme::ThemeSource>,
     pub icon_theme: Option<PathBuf>,
@@ -1107,6 +1111,8 @@ impl Default for Settings {
             color_theme: None,
             keymap: None,
             vim_mode: false,
+            local_history: false,
+            local_history_exclude: vec![],
             icon_theme: None,
             icon_theme_id: None,
             show_hidden: true,

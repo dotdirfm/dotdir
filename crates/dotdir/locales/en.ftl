@@ -5575,3 +5575,36 @@ compare-buffer = Editor
 
 # Title of the comparison tab and action to open it from a save conflict.
 compare-title = Compare
+
+# Palette command and dialog title for browsing snapshots across the profile, including deleted files.
+history-browse = Local History: Browse All Files
+
+# Palette command and confirmation to start keeping saved text locally.
+history-enable = Local History: Enable Recording
+
+# Palette command to stop recording and keep existing snapshots.
+history-disable = Local History: Stop Recording
+
+# Palette command and confirmation to permanently clear snapshots across this profile.
+history-clear = Local History: Clear All Versions
+
+# File timeline heading for snapshots kept on this device.
+history-local = Local History
+
+# Open the selected version in a read-only text viewer.
+history-preview = Preview (F3)
+
+# Open the selected version as a separate editable draft without overwriting a file.
+history-restore = Restore as New Draft
+
+# Progress while reading saved version metadata.
+history-loading = Loading local history…
+
+# Privacy warning before enabling local history. Preserve the setting identifier.
+history-enable-detail = Save unencrypted copies of local text files up to 1 MiB in this profile. Sensitive content may be included. Configure local_history_exclude in settings before enabling.
+
+# Confirmation explaining the scope of clearing history.
+history-clear-detail = Permanently delete all local snapshots in this profile? Your files and open drafts will stay unchanged.
+
+# Warning after disk save succeeds but the history database fails.
+history-write-warning = File saved, but local history could not store this version.

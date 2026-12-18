@@ -196,6 +196,16 @@ mod tests {
         );
     }
     #[::core::prelude::v1::test]
+    fn compare_files_handles_insert_delete_and_separate_hunks() {
+        for (a, b, sign) in [("", "x\n", '+'), ("x\n", "", '-')] {
+            let r = compare(&[text(a), text(b)]).unwrap();
+            assert!(matches!(r.lines[1],Line::Text{origin,..} if origin==sign));
+        }
+        let gap = "unchanged\n".repeat(12);
+        let r = compare(&[text(&format!("a\n{gap}b")), text(&format!("c\n{gap}d"))]).unwrap();
+        assert_eq!(r.stops.len(), 2);
+    }
+    #[::core::prelude::v1::test]
     fn compare_files_bounds_and_rejects_binary() {
         assert!(text("a\0b").read().is_err());
         assert!(text(&"a".repeat(MAX + 1)).read().is_err());

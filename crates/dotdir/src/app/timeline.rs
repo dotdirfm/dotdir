@@ -1,4 +1,5 @@
 use super::*;
+mod local;
 use crate::extension_window::Peer;
 use gpui_kit::{
     component::menu::{ContextMenuExt, PopupMenuItem},
@@ -39,6 +40,7 @@ pub(crate) struct History {
     path: PathBuf,
     workspace: bool,
     hosts: Vec<Host>,
+    local: local::Local,
 }
 fn send(peer: &Peer, message: Value) {
     if let Some(endpoint) = peer.upgrade() {
@@ -57,6 +59,9 @@ impl Drop for History {
 }
 impl History {
     pub fn title(&self) -> String {
+        if self.local.all {
+            return tr_static!("history-browse").into();
+        }
         crate::tr!(
             "timeline-title-history",
             scope = (if self.workspace {
@@ -108,7 +113,8 @@ impl History {
             }
         }
         rows.sort_by_key(|(item, _, _)| std::cmp::Reverse(item.timestamp));
-        if rows.is_empty() {
+        body = self.local.render(body, app, cx);
+        if rows.is_empty() && self.local.rows.is_empty() && !self.local.loading {
             body = body.child(tr_static!("timeline-render-no-history-entries-to-show"))
         }
         for (index, (item, page, peer)) in rows.into_iter().enumerate() {
@@ -229,16 +235,21 @@ impl DotDir {
                 path,
                 workspace,
                 hosts: vec![],
+                local: Default::default(),
             }),
             w,
             cx,
         );
+        self.load_local_history(cx);
         self.sync_history();
     }
     pub(super) fn sync_history(&mut self) -> bool {
         let Some(Modal::Timeline(view)) = &mut self.modal else {
             return false;
         };
+        if view.local.all {
+            return false;
+        }
         let count = view.hosts.len();
         let trusted = self.settings.trusts(&view.path);
         let peers: Vec<_> = self
