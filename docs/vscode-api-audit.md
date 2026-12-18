@@ -2,6 +2,16 @@
 
 DotDir advertises **1.150.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
 
+## Behavior by scenario
+
+The [compatibility ledger](vscode-compatibility.md) supplements the generated
+[host surface](vscode-api-hosts.tsv) with observed behavior. Run
+`node scripts/compatibility/ledger.mjs` with Node 24 and Rust. After reviewing
+a change to the [scenarios](../scripts/compatibility/scenarios.json) or fixture,
+run the same command with `--write` and commit the report. Both modes exercise
+the production bundle. A missing scenario, changed observation, stale API name
+or outdated report fails CI. Registration alone cannot verify provider actions.
+
 ## What the version means
 
 The 1.150 stable declarations added only `workspace.isAgentManaged` since 1.149. Both hosts report false for all user-opened workspaces, including trusted ones with AI extensions. The audit

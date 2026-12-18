@@ -45,9 +45,7 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm check
       - name: Exercise both adapter host modes
-        run: |
-          rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"
-          "$RUNNER_TEMP/host-tests"
+        run: node scripts/compatibility/ledger.mjs
       - name: Test extension host JavaScript
         run: node --test crates/dotdir/node-tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
       - name: Check Windows file operations for compiler warnings

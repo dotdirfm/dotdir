@@ -1,0 +1,62 @@
+[
+  {
+    "id": "hint-action",
+    "api": "languages.registerInlayHintsProvider",
+    "scenario": "Resolve twice and invoke a label command with a cyclic argument",
+    "expected": "Tooltip, edit, one resolver call and original argument",
+    "status": "verified",
+    "observed": [
+      "type",
+      "formatted",
+      1,
+      true
+    ]
+  },
+  {
+    "id": "invalidate",
+    "api": "languages.registerInlayHintsProvider",
+    "scenario": "Resolve a cached label after registration disposal",
+    "expected": "Reject the stale handle",
+    "status": "verified",
+    "observed": "rejected"
+  },
+  {
+    "id": "cancel",
+    "api": "CancellationTokenSource",
+    "scenario": "Cancel twice, register a late listener, dispose another",
+    "expected": "One synchronous notification followed by the late listener",
+    "status": "verified",
+    "observed": [
+      true,
+      "listener"
+    ]
+  },
+  {
+    "id": "trust",
+    "api": "workspace.onDidGrantWorkspaceTrust",
+    "scenario": "Grant another root, then grant the current root twice",
+    "expected": "Exactly one notification, already trusted inside callback",
+    "status": "verified",
+    "observed": [
+      true
+    ]
+  },
+  {
+    "id": "telemetry",
+    "api": "env.onDidChangeTelemetryEnabled",
+    "scenario": "Subscribe to telemetry changes",
+    "expected": "Subscription remains inert while telemetry is disabled",
+    "status": "inert",
+    "observed": "placeholder",
+    "issue": 27
+  },
+  {
+    "id": "remote-hints",
+    "api": "languages.registerInlayHintsProvider",
+    "scenario": "Navigate to a hint after reconnecting to a remote workspace",
+    "expected": "Resolve against the new remote session",
+    "status": "untested",
+    "observed": null,
+    "issue": 27
+  }
+]

@@ -4,6 +4,11 @@
   const fs = await import('node:fs');
   const { dirname, join } = await import('node:path');
   const root = dirname(process.argv[1]);
+  // Collect evidence after assertions in the production host fixture.
+  function evidence(id, result) {
+    if (process.env.DOTDIR_LEDGER) fs.appendFileSync(process.env.DOTDIR_LEDGER,
+      JSON.stringify({host:process.env.AUDIT_HOST, id, result})+'\n');
+  }
   installPackages([{ extension: 'audit.fixture', root, localization: { packageJson: {} } }]);
   const requireFixture = (await import('node:module')).createRequire(import.meta.url);
   const v = commandLog.run('audit.fixture', () => requireFixture('vscode'));
@@ -184,6 +189,7 @@
     assert.deepEqual(seen, [true]);
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(seen, [true, 'listener']);
+    evidence('cancel', seen);
     source.dispose();
     verified.add('CancellationTokenSource');
 
@@ -496,8 +502,10 @@
         if(s) await s.runHint(doc,raw.data.dotdirHint,0);
         else await rich('dotdir/executeCommand',{command:'dotdir.runHint',anchor:position,active:position,hint:{id:raw.data.dotdirHint,part:0}});
         assert.equal(received,opaque);
+        evidence('hint-action', [result.label[0].tooltip,result.textEdits[0].newText,resolved,received===opaque]);
         regs.pop().dispose();
         await assert.rejects(rich('inlayHint/resolve',raw),s ? /Stale inlay hint/ : /Editor registration expired/);
+        evidence('invalidate', 'rejected');
       }
       const inline=register('InlineCompletionItem',{provideInlineCompletionItems:()=>[new v.InlineCompletionItem('suggested')]});
       assert.equal((await inline('textDocument/inlineCompletion',{context:{triggerKind:1}}))[0].insertText,'suggested');
@@ -938,6 +946,7 @@
     receiveWindow({ kind: 'folders', root: a, folders: [], grants: [] });
     assert.equal(v.workspace.workspaceFolders, undefined);
     assert.deepEqual(events, [['Untitled (Workspace)', 1, 0], true, [initial.name, 0, 1]]);
+    evidence('trust', events.filter(x=>typeof x==='boolean'));
     windowRequest = savedRequest;
     for (const name of [
       'name',
@@ -1989,6 +1998,7 @@
     return 'unverified';
   }
   assert.equal(classify('workspace.__absentFixture'), 'missing');
+  evidence('telemetry', classify('env.onDidChangeTelemetryEnabled'));
   v.__noopFixture = inactiveEvent;
   assert.equal(classify('__noopFixture'), 'placeholder');
   delete v.__noopFixture;
