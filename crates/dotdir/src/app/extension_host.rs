@@ -1,6 +1,28 @@
 use super::*;
 
 impl DotDir {
+    pub(crate) fn offer_ssh_update(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(requirement) = self.native_services.ssh_requirement() else {
+            return false;
+        };
+        let answer = confirm_ssh_marketplace(&requirement, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await {
+                let _ = this.update_in(cx, |app, w, cx| {
+                    if matches!(
+                        &app.modal,
+                        Some(Modal::RemoteConnections { busy: false, .. })
+                    ) {
+                        app.close_modal(w, cx);
+                    }
+                    app.open_market_query(crate::native_package::REMOTE_ID, None, w, cx);
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
     pub(super) fn trusted_peer_root(&self, peer: &crate::extension_window::Peer) -> Option<&Path> {
         self.command_router
             .editor_peers()
@@ -1695,6 +1717,46 @@ impl DotDir {
                     }
                 }
             }
+        }
+    }
+}
+
+fn confirm_ssh_marketplace(
+    requirement: &crate::native_package::SshRequirement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl std::future::Future<Output = bool> + use<> {
+    let answer = window.prompt(
+        PromptLevel::Info,
+        tr_static!("ssh-connect"),
+        Some(&requirement.message()),
+        &[
+            PromptButton::cancel(tr_static!("dialogs-render-modal-cancel")),
+            PromptButton::new(tr_static!("ssh-manage-remote")),
+        ],
+        cx,
+    );
+
+    async move { matches!(answer.await, Ok(1)) }
+}
+
+#[cfg(test)]
+mod ssh_tests {
+    #[gpui_kit::test]
+    fn ssh_update_requires_explicit_marketplace_choice(cx: &mut gpui_kit::TestAppContext) {
+        let reason =
+            crate::native_package::SshRequirement::Update(node_semver::Version::new(1, 2, 0));
+        for (button, expected) in [
+            (crate::tr!("dialogs-render-modal-cancel"), false),
+            (crate::tr!("ssh-manage-remote"), true),
+        ] {
+            let pending = cx
+                .add_empty_window()
+                .update(|w, cx| super::confirm_ssh_marketplace(&reason, w, cx));
+            let (_, message) = cx.pending_prompt().expect("SSH upgrade prompt");
+            assert!(message.contains("1.2.0") && message.contains("1.2.1"));
+            cx.simulate_prompt_answer(&button);
+            assert_eq!(futures_lite::future::block_on(pending), expected);
         }
     }
 }

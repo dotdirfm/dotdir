@@ -5621,8 +5621,14 @@ ssh-select = Open an SSH / SFTP folder first.
 # Confirm remote shell startup. $host is the OpenSSH host name or alias.
 ssh-terminal-confirm = Open an SSH shell on { $host }?
 
-# Message when the installed remote provider does not support SFTP.
-ssh-install-remote = Install or update Remote Connections in F11 to use SSH.
+# SSH is unavailable. $minimum is the first supported Remote Connections version.
+ssh-install-remote = Install or enable Remote Connections { $minimum } or later in F11 to use SSH.
+
+# SSH sign-in warning. $installed is the active provider version and $minimum is the required version.
+ssh-update-remote = Remote Connections { $installed } can time out while you enter a password. Update to { $minimum } or later in F11, then reconnect.
+
+# Opens the extension listing so the user can review the update before installing it.
+ssh-manage-remote = Open Remote Connections in F11
 
 # F1 command explaining warnings in the selected filename or current editor line.
 unicode-inspect = Inspect Unicode Warnings

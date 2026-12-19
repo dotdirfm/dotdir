@@ -1943,7 +1943,11 @@ ssh-connect = SSH: новое подключение
 ssh-terminal = SSH: открыть терминал
 ssh-select = Сначала откройте папку SSH / SFTP.
 ssh-terminal-confirm = Открыть терминал SSH на { $host }?
-ssh-install-remote = Для SSH установите или обновите расширение «Удалённые подключения» в F11.
+ssh-install-remote = Чтобы использовать SSH, установите или включите Remote Connections версии { $minimum } или новее в F11.
+
+ssh-update-remote = В Remote Connections { $installed } время ожидания может истечь при вводе пароля. Обновите расширение до версии { $minimum } или новее в F11 и подключитесь снова.
+
+ssh-manage-remote = Открыть Remote Connections в F11
 unicode-inspect = Проверить символы Юникода
 unicode-empty = Подозрительных символов нет.
 unicode-dismiss = Закрыть

@@ -1934,7 +1934,11 @@ ssh-connect = SSH：新建连接
 ssh-terminal = SSH：打开终端
 ssh-select = 请先打开 SSH / SFTP 文件夹。
 ssh-terminal-confirm = 在 { $host } 上打开 SSH 终端？
-ssh-install-remote = 请在 F11 中安装或更新“远程连接”以使用 SSH。
+ssh-install-remote = 请在 F11 中安装或启用 Remote Connections { $minimum } 或更高版本以使用 SSH。
+
+ssh-update-remote = Remote Connections { $installed } 可能会在输入密码时超时。请在 F11 中更新至 { $minimum } 或更高版本，然后重新连接。
+
+ssh-manage-remote = 在 F11 中打开 Remote Connections
 unicode-inspect = 检查 Unicode 警告
 unicode-empty = 此处没有 Unicode 警告。
 unicode-dismiss = 关闭

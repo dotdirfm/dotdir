@@ -232,8 +232,11 @@ fn location(profile: &Profile) -> Location {
 
 impl DotDir {
     pub(crate) fn open_ssh_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.offer_ssh_update(window, cx) {
+            return;
+        }
         let Some(descriptor) = self.remote_protocols.get("sftp").cloned() else {
-            return self.error(tr_static!("ssh-install-remote"), cx);
+            return;
         };
         let form = ConnectionForm::new(None, "sftp".into(), descriptor, window, cx);
         self.show_modal(
@@ -329,11 +332,19 @@ impl DotDir {
     }
 
     fn connect_remote(&mut self, profile: &Profile, window: &mut Window, cx: &mut Context<Self>) {
+        if profile.protocol == "sftp" && self.offer_ssh_update(window, cx) {
+            return;
+        }
         self.close_modal(window, cx);
         self.open_panel_location(self.active, location(profile), false, window, cx);
     }
 
     pub(crate) fn save_remote_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&self.modal, Some(Modal::RemoteConnections { form: Some(form), busy: false }) if form.protocol == "sftp")
+            && self.offer_ssh_update(window, cx)
+        {
+            return;
+        }
         let Some(Modal::RemoteConnections {
             form: Some(form),
             busy,

@@ -20,6 +20,10 @@ impl DotDir {
         else {
             return;
         };
+        let ssh_failure = result.is_err()
+            && active
+            && interactive
+            && matches!(&directory.path, Location::Provider(p) if p.scheme() == "sftp");
         let error = result
             .as_ref()
             .err()
@@ -80,6 +84,13 @@ impl DotDir {
             }
         }
         self.unwatch_removed_columns(old_ids);
+        if ssh_failure
+            && self.modal.is_none()
+            && self.error_messages.is_empty()
+            && self.offer_ssh_update(window, cx)
+        {
+            return;
+        }
         if let Some((message, details)) = error {
             self.log_error(message, &details, cx);
         }
