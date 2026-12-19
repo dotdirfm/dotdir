@@ -65,11 +65,13 @@ jobs:
           DOTDIR_REQUIRE_SFTP_SERVER: "1"
         run: |
           sudo apt-get update
-          sudo apt-get install -y openssh-client openssh-sftp-server python3-venv
+          sudo apt-get install -y openssh-client openssh-sftp-server python3-venv clangd
           python3 -m venv "$RUNNER_TEMP/ssh"
           "$RUNNER_TEMP/ssh/bin/pip" install asyncssh==2.24.2
           cargo test --locked -p dotdir-remote -p dotdir-remote-api --no-default-features --features sftp --lib
           "$RUNNER_TEMP/ssh/bin/python" scripts/test-ssh.py
+      - name: Exercise the opt-in SSH language server prototype on loopback
+        run: '"$RUNNER_TEMP/ssh/bin/python" scripts/lsp-comparison/test_ssh_bridge.py'
       - name: Check dotdir-storage dependency boundary
         run: |
           # Keep transitive package names at column zero, without tree glyphs.

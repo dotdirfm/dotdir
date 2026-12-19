@@ -85,3 +85,52 @@ The existing client has 1,023 lines including tests, initialization and the
 request table. Only part of that would disappear. Revisit if the dependency
 versions converge and the candidate offers bounded framing and explicit
 outgoing cancellation with less application glue.
+
+## Experimental SSH language server (#652)
+
+The [stdio bridge](ssh_bridge.py) runs a fixed `clangd --background-index=false`
+command over OpenSSH. It needs a POSIX client, a verified SSH alias, a key that
+works without prompts, remote command execution and clangd on the remote PATH.
+A shell-less SFTP account can still browse and search files but cannot run this
+prototype. Nothing is installed remotely. The desktop does not enable it.
+
+Launch from a trusted LSP client with an explicit grant for one project.
+
+```sh
+python3 scripts/lsp-comparison/ssh_bridge.py sftp://lab/home/me/project --trust sftp://lab/home/me/project
+```
+
+The alias and DotDir connection name must agree, with the mount rooted at
+`/`. The grant must match the exact SFTP root. Keep it outside project settings.
+Granting access lets clangd read the remote project, its build configuration and
+dependencies as the SSH user. URI filtering cannot sandbox a remote process or
+resolve server-side symlinks. Do not opt in for an untrusted project.
+
+The bridge translates document URIs, locations and workspace edit keys. It
+returns proposed edits to the client for review. It rejects out-of-tree URIs,
+server-initiated requests, malformed frames and messages above 16 MiB. Server
+stderr is discarded. Only versioned diagnostics for open documents are relayed.
+A document change invalidates outstanding requests across the project. Cancellation
+is relayed and late results are discarded. Disconnect ends the session. Start a
+new bridge, initialize and reopen the current buffers to reconnect.
+
+### Reproduction and observations
+
+With AsyncSSH 2.24.2, OpenSSH and clangd available, run
+`python3 scripts/lsp-comparison/test_ssh_bridge.py`. A disposable SSH server
+runs a fixed clangd command against two temporary files. The test compares the
+same requests on direct and SSH transports. It covers a server exit during
+initialization, a fresh connection, hover, completion, definition, diagnostics
+after a revision change and a proposed two-file rename. Separate checks cover
+grant mismatch, URI boundaries, cancellation, stale replies and framing.
+
+Five runs on macOS arm64 with Apple clangd 21 produced the following medians.
+Each hover sample uses ten requests after one warm-up request.
+
+| Transport | Initialization | Median warm hover |
+| --- | ---: | ---: |
+| Direct stdio | 16.46 ms | 0.333 ms |
+| SSH loopback | 27.18 ms | 0.569 ms |
+
+Loopback omits real network round-trip latency. Measure on representative remote
+hosts before considering automatic integration, especially for completion.
