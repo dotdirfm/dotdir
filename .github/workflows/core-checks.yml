@@ -117,13 +117,13 @@ jobs:
           grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/desktop-tests.log"
       - name: Exercise split-pane input in isolated processes
         run: |
-          for locale in en ru; do
+          for locale in en ru zh-CN; do
             echo "split-pane input, locale=$locale" > "$RUNNER_TEMP/interaction-stage.txt"
-            DOTDIR_LOCALE="$locale" DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored
+            DOTDIR_LOCALE="$locale" DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored --test-threads=1
           done
           # Only export a fixed assertion label. Native diagnostics can include local paths.
           echo "negative control, F3 remapped to Edit" > "$RUNNER_TEMP/interaction-stage.txt"
-          if DOTDIR_TEST_BREAK_F3=1 DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored > "$RUNNER_TEMP/control.log" 2>&1; then
+          if DOTDIR_TEST_BREAK_F3=1 DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored --test-threads=1 > "$RUNNER_TEMP/control.log" 2>&1; then
             echo 'The intentionally broken F3 binding was not detected'
             exit 1
           fi
