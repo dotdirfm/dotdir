@@ -15,14 +15,41 @@ async def main(base):
     identity.write_private_key(base / 'identity')
     (base / 'identity').chmod(0o600)
 
-    dropped = False
+    dropped = set()
+    published = []
+    (root / "listing").mkdir()
+    for index in range(1000):
+        (root / "listing" / f"entry-{index:04d}").touch()
+    (root / "preview").write_bytes(b"x" * 65536)
+    (root / "lost-ack").write_bytes(b"old")
     jumps = 0
 
     class Interrupted(asyncssh.SFTPServer):
+        async def scandir(self, path):
+            if path == b"/listing" and "listing" not in dropped:
+                dropped.add("listing")
+                self.channel.get_connection().abort()
+                return
+            async for item in super().scandir(path):
+                yield item
+
+        def read(self, file_obj, offset, size):
+            if Path(os.fsdecode(file_obj.name)).name == "preview" and "preview" not in dropped:
+                dropped.add("preview")
+                self.channel.get_connection().abort()
+                return b""
+            return super().read(file_obj, offset, size)
+
+        def posix_rename(self, oldpath, newpath):
+            super().posix_rename(oldpath, newpath)
+            published.append(newpath)
+            if newpath == b"/lost-ack":
+                dropped.add("ack")
+                self.channel.get_connection().abort()
+
         def write(self, file_obj, offset, data):
-            nonlocal dropped
-            if not dropped and data.startswith(b"!" * 16):
-                dropped = True
+            if "upload" not in dropped and data.startswith(b"!" * 16):
+                dropped.add("upload")
                 super().write(file_obj, offset, data[:16])
                 self.channel.get_connection().abort()
                 return 16
@@ -40,10 +67,13 @@ async def main(base):
             return True
 
         def validate_public_key(self, username, key):
-            return username == 'sample' and key == identity.convert_to_public()
+            return username in ('sample', 'files') and key == identity.convert_to_public()
 
     async def shell(process):
         # Check the command. The fixture never executes client-provided text.
+        if process.get_extra_info('username') == 'files':
+            process.exit(1)
+            return
         if process.command == """cd './remote folder' && exec "${SHELL:-/bin/sh}" -l""":
             process.stdout.write('shell-ok\n')
             process.exit(0)
@@ -71,7 +101,9 @@ esac
         config = base / 'config'
         config.write_text(f"""Host via-jump
     ProxyJump fixture
-Host fixture via-jump
+Host files-only
+    User files
+Host fixture via-jump files-only
     HostName 127.0.0.1
     Port {port}
     User sample
@@ -87,8 +119,10 @@ Host fixture via-jump
             'authenticated_ssh_fixture', '--', '--ignored', '--nocapture',
             env={**os.environ, 'DOTDIR_TEST_SSH_CONFIG': str(config)},
         )
-        if await child.wait() or not dropped or not jumps or (root / 'fixture.txt').read_bytes() != b'saved remotely':
-            raise SystemExit('SSH fixture failed')
+        if await child.wait() or dropped != {"listing", "preview", "upload", "ack"} or not jumps or (root / 'fixture.txt').read_bytes() != b'saved remotely':
+            raise SystemExit(f'SSH fixture failed: {dropped}')
+        assert published == [b"/fixture.txt", b"/lost-ack"], published
+        assert (root / "lost-ack").read_bytes() == b"new"
 
 
 if __name__ == '__main__':

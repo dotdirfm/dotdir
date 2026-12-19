@@ -22,6 +22,11 @@ impl DotDir {
         if id == "view" && !self.overlay_visible() && self.history_key("f3", window, cx) {
             return;
         }
+        if matches!(id, "view" | "edit")
+            && self.remote_result_key(if id == "view" { "f3" } else { "f4" }, window, cx)
+        {
+            return;
+        }
         let switches_panel_menu = matches!(self.modal, Some(Modal::PanelMenu(_)))
             && matches!(id, "left-panel-menu" | "right-panel-menu");
         if self.has_dialog()

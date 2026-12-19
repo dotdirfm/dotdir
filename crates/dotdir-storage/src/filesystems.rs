@@ -531,6 +531,12 @@ impl Filesystems {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn install_test_connection(&self, path: &ProviderPath, connection: Connection) {
+        let mount = self.session_mount(path).unwrap();
+        *mount.connection.lock().unwrap().worker.lock().unwrap() = Some(connection);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn use_test_remote_credentials(&self, profiles: &[Profile], secret: &str) -> Result<()> {
         let cancel = CancelToken::new();
         for profile in profiles {
@@ -1055,9 +1061,13 @@ impl Provider for RemoteProvider {
                 .collect());
         }
         let (mount, parts) = self.mount(path)?;
-        Ok(self
-            .connection(mount, cancel)?
-            .entries(parts, cancel)?
+        let session = mount.connection.lock().unwrap().clone();
+        let entries = self.connection(mount, cancel)?.entries(parts, cancel)?;
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
+        );
+        Ok(entries
             .into_iter()
             .map(|entry| ProviderEntry {
                 name: entry.name,
@@ -1074,6 +1084,8 @@ impl Provider for RemoteProvider {
         limit: usize,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
+        let (mount, _) = self.mount(path)?;
+        let session = mount.connection.lock().unwrap().clone();
         let file = self.open(path, cancel)?;
         ensure!(
             file.size <= limit as u64,
@@ -1084,6 +1096,10 @@ impl Provider for RemoteProvider {
         ensure!(
             data.len() as u64 == file.size,
             "Remote file changed during the read"
+        );
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
         );
         Ok(data)
     }

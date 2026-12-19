@@ -1460,4 +1460,74 @@ mod remote_tests {
         assert!(errors.iter().any(|s| s.contains("closed")));
         assert_eq!(fixture.0.load(Ordering::Relaxed), 3);
     }
+
+    #[::core::prelude::v1::test]
+    fn recursive_remote_search_preserves_paths_and_rejects_cancelled_reads() {
+        use crate::app::interaction_tests::remote_fixture::*;
+        for cancel_on_read in [false, true] {
+            let mut fs = Filesystems::new(Default::default());
+            let root = install(
+                &mut fs,
+                Tree {
+                    cancel_on_read,
+                    large: true,
+                    ..Default::default()
+                },
+            );
+            let q = Query::new(
+                vec![Location::Provider(root.clone())],
+                "*.txt",
+                "find",
+                Options::default(),
+            )
+            .unwrap();
+            let (tx, rx) = async_channel::unbounded();
+            let cancel = CancelToken::new();
+            run(&q, fs, Default::default(), cancel.clone(), tx);
+            let mut groups = vec![];
+            let mut errors = vec![];
+            while let Ok(batch) = rx.recv_blocking() {
+                groups.extend(batch.groups);
+                errors.extend(batch.errors);
+            }
+            assert_eq!(cancel.is_cancelled(), cancel_on_read);
+            if cancel_on_read {
+                assert!(groups.is_empty());
+                continue;
+            }
+            assert!(errors.iter().any(|e| e.contains("connection lost")));
+            assert_eq!(groups.len(), 2);
+            for dir in ["一", "二"] {
+                let path = Location::Provider(root.child(dir.into()).child("same.txt".into()));
+                assert!(
+                    groups
+                        .iter()
+                        .any(|g| g.path == path && g.hits[0].position.line == 1)
+                );
+            }
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn obsolete_session_cannot_publish_a_listing() {
+        use crate::app::interaction_tests::remote_fixture::*;
+        let mut fs = Filesystems::new(Default::default());
+        let (tx, rx) = std::sync::mpsc::channel::<(Filesystems, ProviderPath)>();
+        let rx = std::sync::Mutex::new(rx);
+        let root = install(
+            &mut fs,
+            Tree {
+                reset_on_list: Some(Box::new(move || {
+                    let (fs, root) = rx.lock().unwrap().try_recv().unwrap();
+                    assert!(fs.reset_mount(&root));
+                })),
+                ..Default::default()
+            },
+        );
+        tx.send((fs.clone(), root.clone())).unwrap();
+        assert!(
+            fs.read_directory_cancellable(&root, &CancelToken::new())
+                .is_err()
+        );
+    }
 }

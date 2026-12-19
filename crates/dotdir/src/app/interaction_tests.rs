@@ -18,6 +18,20 @@ fn interaction_split(cx: &mut TestAppContext) {
     let root = files.path().canonicalize().unwrap();
     std::fs::write(root.join("sample.txt"), "sample").unwrap();
     std::fs::write(root.join("other.txt"), "other").unwrap();
+    let history = crate::local_history::Store::new(&profile.join("settings.json"));
+    assert!(
+        history
+            .save(
+                &root.join("sample.txt"),
+                Some(crate::document::ContentHash::new(b"sample")),
+                b"new sample",
+                "new sample",
+                Default::default(),
+                &[]
+            )
+            .unwrap()
+            .is_none()
+    );
     let (app, cx) = cx.add_window_view(|w, cx| {
         gpui_kit::init(cx);
         crate::commands::bind(cx, &profile.join("keybindings.json"));
@@ -77,6 +91,145 @@ fn interaction_split(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(&crate::tr!("dialogs-render-modal-cancel"));
     cx.run_until_parked();
     cx.update(|w, cx| assert!(app.read(cx).focus.is_focused(w)));
+    cx.dispatch_action(command("quick-view"));
+    wait(cx, |a| a.pane_document(1).is_some());
+    let preview = cx.update(|w, cx| {
+        let a = app.read(cx);
+        assert_eq!(a.active, 0);
+        assert!(a.focus.is_focused(w));
+        assert_eq!(
+            a.documents[&a.pane_document(1).unwrap()]
+                .path
+                .local()
+                .unwrap(),
+            root.join("other.txt")
+        );
+        a.panes[1].tabs.len()
+    });
+    cx.simulate_keystrokes("down");
+    wait(cx, |a| {
+        a.pane_document(1)
+            .is_some_and(|id| a.documents[&id].path.label() == "sample.txt")
+    });
+    cx.update(|w, cx| {
+        let a = app.read(cx);
+        assert_eq!(a.panes[1].tabs.len(), preview);
+        assert!(a.focus.is_focused(w));
+    });
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes(close);
+    wait(cx, |a| a.directory(1).is_some());
+    cx.update(|w, cx| app.update(cx, |a, cx| a.focus_pane(0, w, cx)));
+    cx.dispatch_action(command("history-browse"));
+    wait(
+        cx,
+        |a| matches!(&a.modal,Some(super::Modal::Timeline(page)) if page.has_snapshots()),
+    );
+    cx.simulate_keystrokes("down r");
+    wait(cx, |a| a.active_document().is_some());
+    cx.update(|w, cx| {
+        let a = app.read(cx);
+        let doc = &a.documents[&a.active_document().unwrap()];
+        assert!(doc.edited && !doc.readonly && doc.untitled.is_some());
+        assert!(doc.input.read(cx).focus_handle(cx).is_focused(w));
+        assert_eq!(doc.input.read(cx).text().to_string(), "sample");
+        assert_eq!(
+            std::fs::read_to_string(root.join("sample.txt")).unwrap(),
+            "new sample"
+        );
+    });
+    cx.update(|w, cx| app.update(cx, |a, cx| a.set_tab(0, 0, w, cx)));
+    let mount = cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            let mount = remote_fixture::install(&mut a.filesystems, Default::default());
+            a.open_panel_location(0, super::Location::Provider(mount.clone()), true, w, cx);
+            mount
+        })
+    });
+    wait(cx, |a| a.directory(0).is_some_and(|d| d.entries.len() >= 4));
+    let (listing, selected) = cx.update(|_, cx| {
+        app.update(cx, |a, _| {
+            let dir = a.directory_mut(0).unwrap();
+            dir.cursor = dir.entries.len() - 1;
+            (dir.id, dir.entries[dir.cursor].path.clone())
+        })
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            a.show_modal(super::Modal::Search, w, cx);
+            a.search_content
+                .update(cx, |s, cx| s.set_value("find", w, cx));
+
+            a.begin_search(w, cx);
+            assert!(!a.has_dialog(), "search validation failed");
+        })
+    });
+    wait(cx, |a| {
+        let p = &a.panes[1];
+        matches!(
+            &p.tabs[p.active].content,
+            super::TabContent::References(page) if page.result_count() == 2
+        )
+    });
+    cx.update(|w, cx| app.update(cx, |a, cx| a.focus_pane(1, w, cx)));
+    for (key, readonly) in [("f3", true), ("f4", false)] {
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(app.read(cx).active, 1));
+        cx.simulate_keystrokes(key);
+        wait(cx, |a| a.pane_document(0).is_some());
+        cx.update(|_, cx| {
+            let a = app.read(cx);
+            let d = &a.documents[&a.pane_document(0).unwrap()];
+            assert_eq!(d.readonly, readonly);
+            assert!(matches!(
+                &d.path,
+                super::Location::Provider(p) if p.mount_root() == Some(mount.clone())
+            ));
+            assert_eq!(d.input.read(cx).selection_offsets()[0].1, 2);
+        });
+        cx.update(|w, cx| app.update(cx, |a, cx| a.focus_pane(1, w, cx)));
+    }
+    let draft = cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            let id = a.pane_document(0).unwrap();
+            a.documents[&id]
+                .input
+                .update(cx, |editor, cx| editor.insert("draft ", w, cx));
+            assert!(a.filesystems.reset_mount(&mount));
+            a.filesystems.install_test_connection(
+                &mount,
+                dotdir_remote::Connection(std::sync::Arc::new(remote_fixture::Tree::default())),
+            );
+            a.reload(listing);
+            id
+        })
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            let index = a.panes[0]
+                .tabs
+                .iter()
+                .position(|t| t.id() == listing)
+                .unwrap();
+            a.set_tab(0, index, w, cx);
+        })
+    });
+    wait(cx, |a| a.directory(0).is_some_and(|d| !d.loading));
+    cx.update(|_, cx| {
+        let a = app.read(cx);
+        let d = a.directory(0).unwrap();
+        assert!(d.error.is_none());
+        assert_eq!(d.entries[d.cursor].path, selected);
+        let doc = &a.documents[&draft];
+        assert!(doc.dirty());
+        assert_eq!(doc.input.read(cx).text().to_string(), "x\ndraft find");
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            a.set_tab(1, 0, w, cx);
+            a.set_tab(0, 0, w, cx)
+        })
+    });
     cx.dispatch_action(command("compare-panels"));
     wait(cx, |a| {
         let pane = &a.panes[a.active];
@@ -186,4 +339,89 @@ fn interaction_split_breadcrumbs(cx: &mut TestAppContext) {
             Some(root.display().to_string())
         )
     });
+}
+
+pub(super) mod remote_fixture {
+    use super::super::{CancelToken, Filesystems, ProviderPath};
+    use anyhow::Result;
+    use dotdir_remote::*;
+    use std::sync::Arc;
+    #[derive(Default)]
+    pub struct Tree {
+        pub cancel_on_read: bool,
+        pub large: bool,
+        pub reset_on_list: Option<Box<dyn Fn() + Send + Sync>>,
+    }
+    pub fn install(fs: &mut Filesystems, tree: Tree) -> ProviderPath {
+        fs.set_remote_profiles(
+            &[Profile {
+                protocol: "sftp".into(),
+                name: "mount".into(),
+                fields: Default::default(),
+                credential_id: None,
+            }],
+            std::path::Path::new("settings.json"),
+        );
+        let path = ProviderPath::root("sftp").child("mount".into());
+        fs.install_test_connection(&path, Connection(Arc::new(tree)));
+        path
+    }
+    impl EditTarget for Tree {
+        fn save(&self, _: Vec<u8>, _: &CancelToken) -> Result<Arc<dyn EditTarget>> {
+            unreachable!()
+        }
+    }
+    impl Backend for Tree {
+        fn upload_publication(&self) -> UploadPublication {
+            UploadPublication::VersionCheckThenRename
+        }
+        fn entries(&self, path: &str, _: &CancelToken) -> Result<Vec<Entry>> {
+            if let Some(reset) = &self.reset_on_list {
+                reset()
+            }
+            let entry = |name: &str, directory| Entry {
+                name: name.into(),
+                directory,
+                size: 6,
+                modified_ms: 0,
+            };
+            Ok(match path {
+                "" => ["offline", "large", "一", "二"]
+                    .map(|n| entry(n, true))
+                    .to_vec(),
+                "一" | "二" => vec![entry("same.txt", false)],
+                "large" if !self.large => vec![],
+                "large" => (0..10000)
+                    .map(|i| entry(&format!("{i}.dat"), false))
+                    .collect(),
+                "offline" => anyhow::bail!("connection lost"),
+                _ => unreachable!("{path}"),
+            })
+        }
+        fn open(&self, path: &str, cancel: &CancelToken) -> Result<RemoteFile> {
+            if self.cancel_on_read {
+                cancel.cancel()
+            }
+            if !path.ends_with("/same.txt") {
+                anyhow::bail!("permission denied")
+            }
+            Ok(RemoteFile {
+                size: 6,
+                reader: Box::new(std::io::Cursor::new(b"x\nfind")),
+            })
+        }
+        fn open_document(
+            &self,
+            path: &str,
+            cancel: &CancelToken,
+        ) -> Result<(RemoteFile, Option<Arc<dyn EditTarget>>)> {
+            Ok((self.open(path, cancel)?, Some(Arc::new(Tree::default()))))
+        }
+        fn create_dir(&self, _: &str, _: &CancelToken) -> Result<()> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str, _: &ObjectVersion, _: &CancelToken) -> Result<()> {
+            unreachable!()
+        }
+    }
 }

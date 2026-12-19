@@ -101,6 +101,11 @@ fn result_count(names: bool, n: usize, files: usize) -> String {
     }
 }
 impl Page {
+    #[cfg(test)]
+    pub(crate) fn result_count(&self) -> usize {
+        self.groups.borrow().as_ref().map_or(0, Vec::len)
+    }
+
     pub(crate) fn counting(&self) -> bool {
         self.text_search.as_ref().is_some_and(|s| s.counting())
     }

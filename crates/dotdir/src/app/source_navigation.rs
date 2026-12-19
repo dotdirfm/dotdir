@@ -156,7 +156,16 @@ impl DotDir {
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
         };
-        if self.jump_in_active_document(pane, &path, position, window, cx) {
+        // F4 after F3 must acquire an editable remote snapshot. Never replace
+        // an existing editable document, which may have an unsaved draft.
+        let edit_remote = matches!(
+            &source,
+            PositionSource::RemoteResult {
+                readonly: false,
+                ..
+            }
+        );
+        if !edit_remote && self.jump_in_active_document(pane, &path, position, window, cx) {
             return;
         }
         // Clicking an inactive results pane can leave the destination editor
@@ -171,7 +180,7 @@ impl DotDir {
             }
         };
         let existing = self.panes[pane].tabs.iter().position(|tab| {
-            matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path)
+            matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path && !(edit_remote && self.documents[&id].readonly))
         });
         let index = if let Some(index) = existing.or_else(|| {
             self.panes[pane]

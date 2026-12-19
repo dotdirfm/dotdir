@@ -540,7 +540,37 @@ mod tests {
             .env("SSH_ASKPASS", Path::new(&config).with_file_name("askpass"));
         assert_eq!(
             Backend::start(interactive, "/", &c)?.entries("", &c)?.len(),
-            1
+            4
+        );
+        // The server drops exactly one connection in each phase. Only
+        // explicitly requested reads may start a new session.
+        assert!(connect()?.entries("listing", &c).is_err());
+        let started = std::time::Instant::now();
+        let session = connect()?;
+        let connected = started.elapsed();
+        let list = std::time::Instant::now();
+        assert_eq!(session.entries("listing", &c)?.len(), 1000);
+        eprintln!(
+            "SFTP loopback handshake_us={} list_1000_us={}",
+            connected.as_micros(),
+            list.elapsed().as_micros()
+        );
+        let mut data = vec![];
+        assert!(
+            session
+                .open("preview", &c)?
+                .reader
+                .read_to_end(&mut data)
+                .is_err()
+        );
+        let session = connect()?;
+        let read = std::time::Instant::now();
+        session.open("preview", &c)?.reader.read_to_end(&mut data)?;
+        assert_eq!(data, vec![b'x'; 65536]);
+        eprintln!(
+            "SFTP loopback payload_bytes={} read_us={}",
+            data.len(),
+            read.elapsed().as_micros()
         );
         let backend = connect()?;
         let (_, edit) = backend.open_document("fixture.txt", &c)?;
@@ -553,6 +583,12 @@ mod tests {
             .read_to_string(&mut original)?;
         assert_eq!(original, "old");
         edit.save(b"saved remotely".to_vec(), &c)?;
+        let (_, edit) = connect()?.open_document("lost-ack", &c)?;
+        let edit = edit.unwrap();
+        assert!(edit.save(b"new".to_vec(), &c).is_err());
+        // Same size and possibly same mtime. The stale digest must still
+        // block an explicit retry after the server committed the first save.
+        assert!(edit.save(b"bad".to_vec(), &c).is_err());
         let mut via = profile.clone();
         via.fields.insert("host".into(), "via-jump".into());
         Backend::connect(&via, &c)?.open("fixture.txt", &c)?;
@@ -563,6 +599,22 @@ mod tests {
             .reader
             .read_to_string(&mut text)?;
         assert_eq!(text, "saved remotely");
+        let mut files_only = profile.clone();
+        files_only.fields.insert("host".into(), "files-only".into());
+        let mut contents = String::new();
+        Backend::connect(&files_only, &c)?
+            .open("fixture.txt", &c)?
+            .reader
+            .read_to_string(&mut contents)?;
+        assert_eq!(contents, "saved remotely");
+        let denied = std::process::Command::new(ssh::executable())
+            .args(["-F", &config, "-oBatchMode=yes"])
+            .args(ssh::arguments(
+                &files_only,
+                Some(&["remote folder".into()]),
+            )?)
+            .output()?;
+        assert_eq!(denied.status.code(), Some(1));
         let output = std::process::Command::new(ssh::executable())
             .args(["-F", &config, "-oBatchMode=yes"])
             .args(ssh::arguments(&profile, Some(&["remote folder".into()]))?)
