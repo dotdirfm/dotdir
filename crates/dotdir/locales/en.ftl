@@ -5832,3 +5832,50 @@ ssh-forward-failed = A connection failed. Check SSH key access, host verificatio
 ssh-forward-stop = Stop forwarding
 # Button to recreate the listener and close existing client connections.
 ssh-forward-retry = Restart forwarding
+
+# macOS top-level menu — File.
+mac-menu-file = File
+# macOS top-level menu — Edit.
+mac-menu-edit = Edit
+# macOS top-level menu — View.
+mac-menu-view = View
+# macOS top-level menu — Go.
+mac-menu-go = Go
+# macOS top-level menu — Tools.
+mac-menu-tools = Tools
+# macOS top-level menu — Window.
+mac-menu-window = Window
+# macOS top-level menu — Help.
+mac-menu-help = Help
+# macOS file panel sorting submenu — Sort By.
+mac-menu-sort = Sort By
+# macOS application menu item — About DotDir.
+mac-menu-about = About DotDir
+# macOS application menu item — Check for Updates….
+mac-menu-updates = Check for Updates…
+# macOS application menu item — Settings….
+mac-menu-settings = Settings…
+# macOS application menu item — Services.
+mac-menu-services = Services
+# macOS application menu item — Hide DotDir.
+mac-menu-hide = Hide DotDir
+# macOS application menu item — Hide Others.
+mac-menu-hide-others = Hide Others
+# macOS application menu item — Show All.
+mac-menu-show-all = Show All
+# macOS command for the focused text field — Cut.
+mac-menu-cut = Cut
+# macOS command for the focused text field — Copy.
+mac-menu-copy = Copy
+# macOS command for the focused text field — Paste.
+mac-menu-paste = Paste
+# macOS command for the focused text field — Select All.
+mac-menu-select-all = Select All
+# macOS window sizing command — Minimize.
+mac-menu-minimize = Minimize
+# macOS window sizing command — Zoom.
+mac-menu-zoom = Zoom
+# macOS File menu. Opens confirmation for trash, remote deletion or reference removal.
+mac-menu-remove = Remove…
+# macOS application menu item — DotDir User Guide.
+mac-menu-guide = DotDir User Guide

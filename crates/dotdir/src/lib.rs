@@ -36,6 +36,8 @@ mod desktop_update;
 mod detection;
 mod diagnostics;
 mod display_name;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod toolbar_layout;
 mod document {
     pub(crate) use dotdir_storage::document::*;
@@ -220,6 +222,9 @@ pub fn run() {
         commands::bind(cx, &config.join("keybindings.json"));
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
+        // Workspace loading initializes the locale used by native menu titles.
+        #[cfg(target_os = "macos")]
+        mac_menu::init(cx);
         let mut sessions = workspace.startup_sessions();
         if let (Some(session), Some(path)) = (sessions.first_mut(), initial) {
             if session.has_drafts() {
