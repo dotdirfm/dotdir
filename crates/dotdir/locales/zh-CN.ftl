@@ -1973,3 +1973,19 @@ bisect-disable = 在配置文件中禁用
 bisect-result = 找到可能的原因
 bisect-suspect = 已恢复原设置。请检查 { $names }。依赖关系和间歇性问题可能影响结果。
 bisect-wait = 请等待扩展重新加载。
+
+ssh-authenticate = SSH 身份验证
+
+ssh-verify = 验证 SSH 主机
+
+ssh-verify-help = 信任此主机前，请向服务器管理员核对密钥指纹。
+
+ssh-answer = SSH 验证响应
+
+ssh-remember = 在系统凭据库中记住密码
+
+ssh-trust = 信任并连接
+
+ssh-continue = 继续
+
+ssh-retry = 密码被拒绝，请重试。

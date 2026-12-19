@@ -739,6 +739,15 @@ impl DotDir {
                 tr_static!("dialogs-render-modal-create-archive").into(),
                 crate::tr!("transfer-count", count = dialog.selection_count()),
             ),
+            Modal::SshPrompt { request, .. } => (
+                if request.confirm {
+                    tr_static!("ssh-verify")
+                } else {
+                    tr_static!("ssh-authenticate")
+                }
+                .into(),
+                request.destination.clone(),
+            ),
             Modal::ArchivePassword { request, .. } => (
                 tr_static!("dialogs-render-modal-unlock-archive").into(),
                 if request.member.as_os_str().is_empty() {
@@ -954,6 +963,63 @@ impl DotDir {
                 ));
             }
             Modal::PanelMenu(_) => unreachable!(),
+            Modal::SshPrompt {
+                request,
+                input,
+                remember,
+            } => {
+                if request.confirm {
+                    content = content.child(
+                        div()
+                            .text_color(p.accent)
+                            .child(tr_static!("ssh-verify-help")),
+                    );
+                }
+                if request.retry {
+                    content =
+                        content.child(div().text_color(p.error).child(tr_static!("ssh-retry")));
+                }
+                content = content.child(div().text_size(px(13.)).child(request.message.clone()));
+                if !request.confirm {
+                    content = content.child(Input::new(input).aria_label(tr_static!("ssh-answer")));
+                }
+                if request.password {
+                    content = content.child(self.dialog_checkbox(
+                        "remember-ssh",
+                        tr_static!("ssh-remember"),
+                        *remember,
+                        |this, checked, _, cx| {
+                            if let Some(Modal::SshPrompt { remember, .. }) = &mut this.modal {
+                                *remember = checked;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
+                footer = Some(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "ssh-cancel",
+                            tr_static!("dialogs-render-modal-cancel"),
+                            |this, w, cx| this.dismiss(w, cx),
+                            cx,
+                        ))
+                        .child(self.primary_button(
+                            "ssh-submit",
+                            if request.confirm {
+                                tr_static!("ssh-trust")
+                            } else {
+                                tr_static!("ssh-continue")
+                            },
+                            |this, w, cx| this.accept_modal(w, cx),
+                            cx,
+                        )),
+                );
+            }
             Modal::ArchivePassword { request, input } => {
                 if request.incorrect {
                     content = content.child(

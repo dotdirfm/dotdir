@@ -769,9 +769,10 @@ impl Modal {
         match self {
             Self::ExtensionPrompt(form) => !form.state.ignore_focus_out,
             Self::RemoteConnections { busy, .. } => !busy,
-            Self::Conflict { .. } | Self::ExternalChange { .. } | Self::ArchivePassword { .. } => {
-                false
-            }
+            Self::Conflict { .. }
+            | Self::ExternalChange { .. }
+            | Self::SshPrompt { .. }
+            | Self::ArchivePassword { .. } => false,
             #[cfg(windows)]
             Self::DeleteLocked { .. } => false,
             Self::Prompt { kind, .. } => !matches!(

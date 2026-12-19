@@ -305,6 +305,10 @@ impl DotDir {
             extension_errors: vec![],
             filesystems: {
                 let mut filesystems = Filesystems::new(extension_logs.clone());
+                let ssh_tx = tx.clone();
+                filesystems.ssh_prompt = Some(Arc::new(move |prompt| {
+                    let _ = ssh_tx.send(Message::SshPrompt(prompt));
+                }));
                 filesystems.archive_passwords = Arc::new(passwords);
                 filesystems.configure_remote_archive_cache(settings.remote_archive_cache_mb);
                 filesystems.configure_remote_archive_cache_dir(
@@ -318,6 +322,7 @@ impl DotDir {
                     .configure_archive_generation(Arc::new(crate::archive_registry::generation));
                 filesystems
             },
+            ssh_requests: VecDeque::new(),
             password_requests: VecDeque::new(),
             folder_sizes: FolderSizes::default(),
             extension_logs,

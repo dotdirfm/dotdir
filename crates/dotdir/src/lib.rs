@@ -157,6 +157,13 @@ fn window_benchmark() -> Option<String> {
 }
 
 pub fn run() {
+    if std::env::var_os("DOTDIR_SSH_ASKPASS").is_some() {
+        std::process::exit(if dotdir_remote::askpass::helper().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     #[cfg(target_os = "linux")]

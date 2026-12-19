@@ -193,6 +193,8 @@ pub struct ProviderEntry {
 
 #[derive(Clone)]
 pub struct RemotePackage {
+    /// Only the signed Remote Connections worker may request SSH credentials.
+    pub ssh_prompts: bool,
     pub binary: Arc<dyn Fn() -> Result<PathBuf> + Send + Sync>,
 }
 
@@ -268,6 +270,7 @@ pub struct Filesystems {
     node_resolver: NodeResolver,
     node_cache: PathBuf,
     archive_generation: ArchiveGeneration,
+    pub ssh_prompt: Option<dotdir_remote::askpass::Handler>,
     pub archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
     interactive: bool,
@@ -288,6 +291,7 @@ impl Filesystems {
             node_cache: PathBuf::new(),
             archive_generation: Arc::new(|| 0),
             extension_providers: Default::default(),
+            ssh_prompt: None,
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
             interactive: true,
@@ -515,6 +519,7 @@ impl Filesystems {
                     (
                         scheme.clone(),
                         RemoteProvider {
+                            prompt: self.ssh_prompt.clone(),
                             package: packages.get(&scheme).cloned(),
                             namespace: namespace.clone(),
                             mounts,
@@ -882,6 +887,7 @@ struct Mount {
 }
 
 struct RemoteProvider {
+    prompt: Option<dotdir_remote::askpass::Handler>,
     package: Option<RemotePackage>,
     namespace: String,
     mounts: std::collections::BTreeMap<String, Mount>,
@@ -920,7 +926,26 @@ impl RemoteProvider {
         } else {
             test_remote_binary()
         };
-        let connection = mount.profile.connect(&binary, &self.namespace, cancel)?;
+        let connection = if mount.profile.protocol == "sftp"
+            && self
+                .package
+                .as_ref()
+                .is_some_and(|package| package.ssh_prompts)
+            && let Some(handler) = &self.prompt
+            && std::env::var_os("SSH_ASKPASS").is_none()
+            && std::env::var_os("SSH_ASKPASS_REQUIRE").as_deref()
+                != Some(std::ffi::OsStr::new("never"))
+        {
+            dotdir_remote::askpass::connect(
+                &binary,
+                &mount.profile,
+                &self.namespace,
+                cancel,
+                handler.clone(),
+            )?
+        } else {
+            mount.profile.connect(&binary, &self.namespace, cancel)?
+        };
         *slot = Some(connection.clone());
         Ok(connection)
     }

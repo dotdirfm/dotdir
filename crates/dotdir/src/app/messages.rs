@@ -93,6 +93,7 @@ pub(crate) enum Message {
         revision: DiskRevision,
         result: anyhow::Result<Option<TextUpdate>>,
     },
+    SshPrompt(dotdir_remote::askpass::Prompt),
     ArchivePassword(PasswordRequest),
     Opened {
         request: u64,

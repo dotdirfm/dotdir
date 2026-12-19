@@ -72,6 +72,7 @@ impl WindowSender {
                 | Message::HexSaved(_)
                 | Message::ProjectSaved(..)
                 | Message::ExtensionReply { .. }
+                | Message::SshPrompt(_)
                 | Message::ArchivePassword(_) => (1, COMPLETION),
                 Message::Lsp(_) | Message::GuestService { .. } | Message::VsCode(_) => (2, NORMAL),
                 _ => (3, NORMAL),

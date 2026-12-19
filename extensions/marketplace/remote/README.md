@@ -19,13 +19,24 @@ or enter a hostname, optional user and port. Leave the folder empty to start in
 the account's home. The system OpenSSH client resolves config, keys and jump
 hosts. The server needs an SFTP subsystem. No DotDir installation is required.
 
-Verify the host fingerprint through a trusted channel before accepting it.
-Use your SSH agent or configure a trusted graphical SSH_ASKPASS helper in
-the environment which launches DotDir. Without a helper, verify the host in
-a terminal and load the key into your agent first. A changed host key blocks
-connection. SSH passwords and key passphrases do not belong in the profile.
-Metadata operations reuse a connection. Independent file readers can start
-additional sessions. OpenSSH connection sharing can be configured per host.
+With DotDir 2.32.0 and Remote Connections 1.2.1, connect normally and
+answer the OpenSSH prompts inside DotDir. Verify a new host's fingerprint
+through a trusted channel before accepting it. A changed key blocks login.
+Passwords, key passphrases and keyboard-interactive responses are masked.
+Press Escape to cancel. DotDir respects a configured SSH_ASKPASS helper,
+SSH_ASKPASS_REQUIRE=never and the client's BatchMode setting.
+
+For password login, enter the server's actual host and username in the
+profile to enable **Remember password in the system credential store**.
+This choice is off by default. The password is stored after successful login.
+Removing the profile removes its saved password. Key passphrases, verification
+codes and prompts from a different host or user are never saved by DotDir.
+SSH secrets do not belong in connection settings.
+
+On macOS and Linux, file readers can share the panel's authenticated OpenSSH
+connection using a private control socket. Separate sessions may ask again,
+especially for verification codes. Direct account passwords may be reused in
+memory for the current connection. An SSH agent is also supported.
 
 **SSH: Open Terminal** requests a separate interactive login at the panel
 directory. This requires shell access and a POSIX login shell. SFTP-only

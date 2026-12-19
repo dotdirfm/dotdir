@@ -102,6 +102,15 @@ impl Backend {
         if let Some(config) = profile.fields.get("fixture-config") {
             command.args(["-F", config, "-oBatchMode=yes"]);
         }
+        // Independent file workers can open channels on the mount's
+        // authenticated transport. Do not leave a background master running.
+        #[cfg(unix)]
+        if let Some(socket) = std::env::var_os("DOTDIR_SFTP_CONTROL") {
+            command
+                .args(["-oControlMaster=auto", "-oControlPersist=no", "-S"])
+                .arg(socket)
+                .env_remove("DOTDIR_SFTP_CONTROL");
+        }
         command.args(ssh::arguments(profile, None)?);
         // SFTP owns stdin. Allow the user's graphical helper to handle host
         // verification and interactive prompts even without a display variable.
@@ -124,7 +133,8 @@ impl Backend {
         reconnect: Option<Profile>,
         cancel: &CancelToken,
     ) -> Result<Self> {
-        run(cancel, async {
+        // First contact, password and MFA can require several human responses.
+        super::run_bounded(cancel, 180, async {
             let mut child = command
                 .kill_on_drop(true)
                 .stdin(Stdio::piped())
@@ -133,9 +143,14 @@ impl Backend {
                 .spawn()
                 .context(tr_static!("ssh-client"))?;
             let stream = tokio::io::join(child.stdout.take().unwrap(), child.stdin.take().unwrap());
-            let client = SftpSession::new(stream)
+            let config = russh_sftp::client::Config {
+                request_timeout_secs: 180,
+                ..Default::default()
+            };
+            let client = SftpSession::new_with_config(stream, config)
                 .await
                 .context(tr_static!("ssh-auth"))?;
+            client.set_timeout(russh_sftp::client::Config::default().request_timeout_secs);
             let root = client
                 .canonicalize(if root.is_empty() { "." } else { root })
                 .await?;

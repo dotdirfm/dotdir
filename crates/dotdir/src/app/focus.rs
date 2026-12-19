@@ -141,7 +141,15 @@ impl DotDir {
                     form.input.update(cx, |s, cx| s.focus(window, cx));
                     return;
                 }
-                if let Some(Modal::ArchivePassword { input, .. }) = &this.modal {
+                if let Some(
+                    Modal::SshPrompt {
+                        input,
+                        request: dotdir_remote::askpass::Prompt { confirm: false, .. },
+                        ..
+                    }
+                    | Modal::ArchivePassword { input, .. },
+                ) = &this.modal
+                {
                     input.update(cx, |input, cx| input.focus(window, cx));
                     return;
                 }

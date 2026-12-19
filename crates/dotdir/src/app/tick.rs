@@ -219,6 +219,7 @@ impl DotDir {
                         self.error(format!("{error:#}"), cx);
                     }
                 }
+                Message::SshPrompt(request) => self.ssh_requests.push_back(request),
                 Message::ArchivePassword(request) => self.password_requests.push_back(request),
                 Message::Opened {
                     request,
@@ -776,7 +777,11 @@ impl DotDir {
         {
             let waiting = matches!(
                 self.modal,
-                Some(Modal::Conflict { .. } | Modal::ArchivePassword { .. })
+                Some(
+                    Modal::Conflict { .. }
+                        | Modal::SshPrompt { .. }
+                        | Modal::ArchivePassword { .. }
+                )
             );
             #[cfg(windows)]
             let waiting = waiting || matches!(self.modal, Some(Modal::DeleteLocked { .. }));
@@ -808,6 +813,27 @@ impl DotDir {
                 anyhow::anyhow!("Command timed out"),
                 cx,
             );
+        }
+        if matches!(&self.modal,Some(Modal::SshPrompt{request,..}) if request.cancel.is_cancelled())
+        {
+            self.close_modal(window, cx);
+            changed = true;
+        }
+        if self.modal.is_none() && self.error_messages.is_empty() && !self.quit_pending {
+            while let Some(request) = self.ssh_requests.pop_front() {
+                if request.cancel.is_cancelled() {
+                    continue;
+                }
+                let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+                self.modal = Some(Modal::SshPrompt {
+                    request,
+                    input,
+                    remember: false,
+                });
+                self.focus_modal(window, cx);
+                changed = true;
+                break;
+            }
         }
         self.filesystems.archive_passwords.expire();
         if matches!(self.modal.as_ref(), Some(Modal::ArchivePassword { request, .. }) if request.cancel.is_cancelled())

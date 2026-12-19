@@ -413,7 +413,7 @@ impl DotDir {
                 match result {
                     Ok(()) => {
                         if let Some(old) = original
-                            && new_credential
+                            && (new_credential || (old.protocol == "sftp" && ["host","user","port"].iter().any(|id|old.field(id)!=profile.field(id))))
                         {
                             this.remove_remote_credential(old, cx);
                         }
@@ -466,12 +466,18 @@ impl DotDir {
     }
 
     fn remove_remote_credential(&self, profile: Profile, cx: &mut Context<Self>) {
-        if profile.credential_id.is_some() {
+        if profile.credential_id.is_some() || profile.protocol == "sftp" {
             let namespace = credential_namespace(&self.settings_path);
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { profile.remove_secret(&namespace) })
+                    .spawn(async move {
+                        if profile.protocol == "sftp" {
+                            dotdir_remote::askpass::forget(&namespace, &profile)
+                        } else {
+                            profile.remove_secret(&namespace)
+                        }
+                    })
                     .await;
                 if let Err(error) = result {
                     let _ = this.update(cx, |this, cx| {

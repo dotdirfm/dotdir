@@ -199,6 +199,7 @@ impl DotDir {
             self.modal,
             Some(
                 Modal::Conflict { .. }
+                    | Modal::SshPrompt { .. }
                     | Modal::ArchivePassword { .. }
                     | Modal::RemoteConnections { busy: true, .. }
             )
@@ -327,7 +328,9 @@ impl DotDir {
                 || matches!(
                     this.modal,
                     Some(
-                        Modal::RemoteConnections { busy: true, .. } | Modal::ArchivePassword { .. }
+                        Modal::RemoteConnections { busy: true, .. }
+                            | Modal::SshPrompt { .. }
+                            | Modal::ArchivePassword { .. }
                     )
                 );
             dirty |= this.has_unprotected_changes(this.hot_exit() != "off", cx);

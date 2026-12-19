@@ -437,6 +437,11 @@ pub(crate) enum Modal {
     },
     Palette,
     CreateArchive(ArchiveDialog),
+    SshPrompt {
+        request: dotdir_remote::askpass::Prompt,
+        input: Entity<InputState>,
+        remember: bool,
+    },
     ArchivePassword {
         request: PasswordRequest,
         input: Entity<InputState>,
@@ -720,6 +725,7 @@ pub(crate) struct DotDir {
     pub extension_errors: Vec<String>,
     pub extension_logs: ExtensionLogs,
     filesystems: Filesystems,
+    ssh_requests: VecDeque<dotdir_remote::askpass::Prompt>,
     password_requests: VecDeque<PasswordRequest>,
     pub extension_log_scroll: ScrollHandle,
     extension_log_revision: u64,

@@ -15,10 +15,21 @@ struct Session {
     worker: Worker,
     replies: mpsc::Receiver<Reply>,
     healthy: bool,
+    bridge: Option<askpass::Bridge>,
 }
 impl Session {
     fn start(provider: &Client, c: &CancelToken) -> Result<(Self, UploadPublication)> {
-        let mut worker = Worker::start(&provider.program, "filesystem")?;
+        let bridge = provider
+            .auth
+            .as_ref()
+            .map(askpass::Bridge::start)
+            .transpose()?;
+        let env = bridge
+            .as_ref()
+            .map(|b| b.environment())
+            .transpose()?
+            .unwrap_or_default();
+        let mut worker = Worker::start_with_env(&provider.program, "filesystem", &env)?;
         let mut out = worker.output();
         let (tx, replies) = mpsc::sync_channel(2);
         std::thread::Builder::new()
@@ -34,6 +45,7 @@ impl Session {
             worker,
             replies,
             healthy: true,
+            bridge,
         };
         let Reply::Connected(mode) = s.call(
             Request::Connect(provider.profile.clone(), provider.secret.to_string()),
@@ -43,6 +55,9 @@ impl Session {
         else {
             bail!("Invalid remote handshake")
         };
+        if let Some(bridge) = &s.bridge {
+            bridge.connected()?;
+        }
         Ok((s, mode))
     }
     fn call(
@@ -103,6 +118,7 @@ impl Session {
     }
 }
 struct Client {
+    auth: Option<Arc<askpass::Auth>>,
     program: PathBuf,
     profile: Profile,
     secret: Zeroizing<String>,
@@ -114,8 +130,10 @@ pub(super) fn connect(
     p: &Profile,
     secret: &str,
     c: &CancelToken,
+    auth: Option<Arc<askpass::Auth>>,
 ) -> Result<Connection> {
     let mut client = Client {
+        auth,
         program: program.into(),
         profile: p.clone(),
         secret: Zeroizing::new(secret.into()),

@@ -893,8 +893,15 @@ impl Services {
             .iter()
             .map(|(scheme, (_, service))| {
                 let Service { id, root } = service.clone();
+                let ssh_prompts = id == "dotdirfm.remote" && scheme == "sftp";
                 let binary = Arc::new(move || provider_binary(&root, &id, Capability::Filesystem));
-                (scheme.clone(), crate::filesystems::RemotePackage { binary })
+                (
+                    scheme.clone(),
+                    crate::filesystems::RemotePackage {
+                        binary,
+                        ssh_prompts,
+                    },
+                )
             })
             .collect()
     }

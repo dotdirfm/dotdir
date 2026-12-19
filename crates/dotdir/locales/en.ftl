@@ -5737,3 +5737,27 @@ bisect-suspect = Original settings restored. Check { $names }. Dependencies and 
 
 # Extension bisect cannot accept a verdict during reload.
 bisect-wait = Wait for extensions to reload.
+
+# Title of a masked OpenSSH password, passphrase or challenge prompt.
+ssh-authenticate = SSH authentication
+
+# Title for the first connection to an unknown SSH host.
+ssh-verify = Verify SSH host
+
+# Shown above the fingerprint supplied by OpenSSH.
+ssh-verify-help = Check the fingerprint with the server administrator before trusting this host.
+
+# Accessible label of the masked field for a secret or verification code.
+ssh-answer = SSH authentication response
+
+# Opt-in to store an SSH account password after successful authentication.
+ssh-remember = Remember password in the system credential store
+
+# Accept the displayed SSH host fingerprint.
+ssh-trust = Trust and connect
+
+# Send the masked response to OpenSSH and continue authentication.
+ssh-continue = Continue
+
+# OpenSSH requested the account password again after an unsuccessful attempt.
+ssh-retry = Password rejected. Try again.

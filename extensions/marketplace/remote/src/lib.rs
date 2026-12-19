@@ -190,13 +190,27 @@ static RUNTIME: LazyLock<std::io::Result<tokio::runtime::Runtime>> = LazyLock::n
     feature = "sftp"
 ))]
 fn run<T>(cancel: &CancelToken, future: impl Future<Output = Result<T>>) -> Result<T> {
+    run_bounded(cancel, 30, future)
+}
+#[cfg(any(
+    feature = "ftp",
+    feature = "webdav",
+    feature = "s3",
+    feature = "smb",
+    feature = "sftp"
+))]
+fn run_bounded<T>(
+    cancel: &CancelToken,
+    seconds: u64,
+    future: impl Future<Output = Result<T>>,
+) -> Result<T> {
     ensure!(!cancel.is_cancelled(), "Remote operation cancelled");
     let runtime = RUNTIME
         .as_ref()
         .map_err(|e| anyhow::anyhow!("Starting remote I/O: {e}"))?;
     runtime.block_on(async {
         tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(30), future) => {
+            result = tokio::time::timeout(Duration::from_secs(seconds), future) => {
                 result.context("Remote server timed out")?
             }
             _ = async {

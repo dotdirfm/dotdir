@@ -14,6 +14,21 @@ impl DotDir {
             self.save_remote_connection(window, cx);
             return;
         }
+        if matches!(self.modal, Some(Modal::SshPrompt { .. })) {
+            if let Some(Modal::SshPrompt {
+                request,
+                input,
+                remember,
+            }) = self.modal.take()
+            {
+                let answer = read_password(input.read(cx));
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                let _ = request.reply.send((answer.to_vec().into(), remember));
+                self.focus_pane(self.active, window, cx);
+                cx.notify();
+            }
+            return;
+        }
         if matches!(self.modal, Some(Modal::ArchivePassword { .. })) {
             if let Some(Modal::ArchivePassword { request, input }) = self.modal.take() {
                 let password = read_password(input.read(cx));

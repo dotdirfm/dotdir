@@ -7,6 +7,7 @@ use std::{
 };
 use url::Url;
 use zeroize::Zeroizing;
+pub mod askpass;
 mod client;
 pub mod ssh;
 pub mod wire;
@@ -136,7 +137,7 @@ impl Profile {
         cancel: &CancelToken,
     ) -> Result<Connection> {
         self.validate()?;
-        client::connect(program, self, secret, cancel)
+        client::connect(program, self, secret, cancel, None)
     }
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -38,7 +38,12 @@ impl DotDir {
             && !matches!(&self.modal, Some(Modal::ExtensionPrompt(form)) if form.state.password)
             && !matches!(
                 self.modal,
-                Some(Modal::ArchivePassword { .. } | Modal::CreateArchive(_))
+                Some(
+                    Modal::SshPrompt { .. }
+                        | Modal::RemoteConnections { .. }
+                        | Modal::ArchivePassword { .. }
+                        | Modal::CreateArchive(_)
+                )
             )
     }
 

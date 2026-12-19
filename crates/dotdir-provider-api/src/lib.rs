@@ -65,9 +65,17 @@ fn response<T: serde::de::DeserializeOwned>(
 }
 impl Worker {
     pub fn start(binary: &std::path::Path, role: &str) -> Result<Self> {
+        Self::start_with_env(binary, role, &[])
+    }
+    pub fn start_with_env(
+        binary: &std::path::Path,
+        role: &str,
+        env: &[(&str, std::ffi::OsString)],
+    ) -> Result<Self> {
         use std::process::{Command, Stdio};
         ensure!(binary.is_absolute(), "Expected verified provider path");
         let mut cmd = Command::new(binary);
+        cmd.envs(env.iter().map(|(k, v)| (*k, v)));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

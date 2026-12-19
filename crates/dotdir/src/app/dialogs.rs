@@ -611,6 +611,10 @@ impl DotDir {
                     op.token.cancel();
                 }
             }
+            Some(Modal::SshPrompt { request, input, .. }) => {
+                request.cancel.cancel();
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
             Some(Modal::ArchivePassword { request, input }) => {
                 request.cancel.cancel();
                 input.update(cx, |input, cx| input.set_value("", window, cx));
