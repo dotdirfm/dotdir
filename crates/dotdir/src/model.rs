@@ -96,7 +96,7 @@ fn parent_entry(path: &Location) -> Option<Entry> {
 
 #[cfg(test)]
 pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Result<Vec<Entry>> {
-    read_sorted(path, hidden, sort, &Sorting::default())
+    read_sorted(path, hidden, sort, &Sorting::default(), &CancelToken::new())
 }
 use crate::sorting::Sorting;
 fn read_sorted(
@@ -104,10 +104,12 @@ fn read_sorted(
     hidden: bool,
     sort: SortOrder,
     rules: &Sorting,
+    cancel: &CancelToken,
 ) -> anyhow::Result<Vec<Entry>> {
-    let items = dotdir_core::ops::entries(
+    let items = dotdir_core::ops::entries_cancellable(
         path.to_str()
             .ok_or_else(|| anyhow::anyhow!("Folder is not valid UTF-8"))?,
+        cancel,
     )?
     .into_iter()
     .filter(|e| hidden || !e.hidden)
@@ -162,7 +164,7 @@ pub fn read_location_sorted_cancellable(
         anyhow::bail!("Folder read cancelled");
     }
     match path {
-        Location::Local(path) => read_sorted(path, hidden, sort, rules),
+        Location::Local(path) => read_sorted(path, hidden, sort, rules, cancel),
         Location::Archive { archive, member } => {
             let items = archive
                 .list_cancellable(member, filesystems, cancel)?

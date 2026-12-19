@@ -1757,6 +1757,14 @@ fn switch_panel_binding() -> KeyBinding {
 
 pub fn bind(cx: &mut App, path: &std::path::Path) {
     cx.bind_keys([
+        #[cfg(target_os = "macos")]
+        KeyBinding::new(
+            "cmd-,",
+            RunCommand {
+                id: "settings".into(),
+            },
+            Some("DotDir"),
+        ),
         KeyBinding::new(
             primary!("shift-p"),
             RunCommand {

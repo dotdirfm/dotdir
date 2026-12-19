@@ -3,7 +3,10 @@
 /// All operations return data structures. Serialization to proto::Writer
 /// (for the elevated helper) or to napi JS values (for the addon) is
 /// handled by the respective callers.
-use crate::error::FsError;
+use crate::{copy::CancelToken, error::FsError};
+
+#[cfg(target_os = "macos")]
+mod bulk;
 use log::{debug, warn};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -98,7 +101,7 @@ impl EntryKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EntryInfo {
     /// The name for display. Bytes that are not valid Unicode are replaced,
     /// so never build a path from it; use `file_name`.
@@ -256,21 +259,6 @@ fn is_executable_extension(_name: &str) -> bool {
     false
 }
 
-#[cfg(unix)]
-fn entry_nlink(path: &Path) -> u32 {
-    fs::symlink_metadata(path)
-        .map(|m| {
-            use std::os::unix::fs::MetadataExt;
-            m.nlink() as u32
-        })
-        .unwrap_or(1)
-}
-
-#[cfg(not(unix))]
-fn entry_nlink(_path: &Path) -> u32 {
-    1
-}
-
 fn is_hidden(name: &str, #[allow(unused)] full_path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -297,12 +285,30 @@ fn is_hidden(name: &str, #[allow(unused)] full_path: &Path) -> bool {
 // ── Operations ───────────────────────────────────────────────────────
 
 pub fn entries(dir_path: &str) -> Result<Vec<EntryInfo>, FsError> {
-    let path = path_for_fs(dir_path);
-    debug!("[ops::entries] start {:?}", path);
-    let dir = fs::read_dir(&path).map_err(FsError::from_io)?;
-    let mut result = Vec::new();
+    entries_cancellable(dir_path, &CancelToken::new())
+}
 
-    for entry in dir {
+pub fn entries_cancellable(
+    dir_path: &str,
+    cancel: &CancelToken,
+) -> Result<Vec<EntryInfo>, FsError> {
+    let path = path_for_fs(dir_path);
+    #[cfg(target_os = "macos")]
+    if let Some(entries) = bulk::read(&path, cancel) {
+        return Ok(entries);
+    }
+    if cancel.is_cancelled() {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+    }
+    portable_entries(&path, cancel)
+}
+
+fn portable_entries(path: &Path, cancel: &CancelToken) -> Result<Vec<EntryInfo>, FsError> {
+    let mut result = Vec::new();
+    for entry in fs::read_dir(path).map_err(FsError::from_io)? {
+        if cancel.is_cancelled() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
         let entry = match entry {
             Ok(e) => e,
             Err(e) => {
@@ -313,63 +319,70 @@ pub fn entries(dir_path: &str) -> Result<Vec<EntryInfo>, FsError> {
                 continue;
             }
         };
-        let file_name = entry.file_name();
-        let name = file_name.to_string_lossy().into_owned();
-        let ft = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(e) => {
-                warn!(
-                    "[ops::entries] skipping {:?}/{}: file_type failed: {}",
-                    path, name, e
-                );
-                continue;
-            }
-        };
-        let kind = entry_kind(&ft);
-
-        // stat() follows symlinks — gives target size/mtime/mode
         let full_path = entry.path();
-        let (size, mtime_ms, mut mode) = match fs::metadata(&full_path) {
-            Ok(meta) => (
-                meta.len() as f64,
-                metadata_mtime_ms(&meta),
-                entry_mode(&meta),
-            ),
+        let file_name = entry.file_name();
+        match entry.metadata() {
+            Ok(meta) => result.push(from_metadata(file_name, &full_path, meta)),
             Err(e) => {
                 debug!("[ops::entries] metadata failed for {:?}: {}", full_path, e);
-                (0.0, 0.0, 0)
+                if let Ok(ft) = entry.file_type() {
+                    result.push(info(file_name, &full_path, entry_kind(&ft), None, 1));
+                }
             }
-        };
-        // On platforms without execute bits (e.g. Windows), use executable extension heuristic
-        if kind == EntryKind::File && mode & 0o111 == 0 && is_executable_extension(&name) {
-            mode |= 0o111;
         }
-
-        let nlink = entry_nlink(&full_path);
-        let hidden = is_hidden(&name, &full_path);
-
-        let link_target = if kind == EntryKind::Symlink {
-            fs::read_link(&full_path)
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned())
-        } else {
-            None
-        };
-
-        result.push(EntryInfo {
-            name,
-            file_name,
-            kind,
-            size,
-            mtime_ms,
-            mode,
-            nlink,
-            hidden,
-            link_target,
-        });
     }
-    debug!("[ops::entries] done {:?} ({} entries)", path, result.len());
     Ok(result)
+}
+
+fn from_metadata(file_name: std::ffi::OsString, path: &Path, meta: fs::Metadata) -> EntryInfo {
+    let kind = entry_kind(&meta.file_type());
+    #[cfg(unix)]
+    let nlink = std::os::unix::fs::MetadataExt::nlink(&meta) as u32;
+    #[cfg(not(unix))]
+    let nlink = 1;
+    // Directory entry metadata describes the link itself. Follow it only
+    // for the target size, mode and timestamp, retaining the link count.
+    let target = if kind == EntryKind::Symlink {
+        fs::metadata(path).ok()
+    } else {
+        Some(meta)
+    };
+    info(file_name, path, kind, target, nlink)
+}
+
+fn info(
+    file_name: std::ffi::OsString,
+    path: &Path,
+    kind: EntryKind,
+    meta: Option<fs::Metadata>,
+    nlink: u32,
+) -> EntryInfo {
+    let name = file_name.to_string_lossy().into_owned();
+    let (size, mtime_ms, mut mode) = meta
+        .as_ref()
+        .map(|m| (m.len() as f64, metadata_mtime_ms(m), entry_mode(m)))
+        .unwrap_or_default();
+    if kind == EntryKind::File && mode & 0o111 == 0 && is_executable_extension(&name) {
+        mode |= 0o111;
+    }
+    let link_target = if kind == EntryKind::Symlink {
+        fs::read_link(path)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    EntryInfo {
+        hidden: is_hidden(&name, path),
+        name,
+        file_name,
+        kind,
+        size,
+        mtime_ms,
+        mode,
+        nlink,
+        link_target,
+    }
 }
 
 pub fn stat(file_path: &str) -> Result<StatResult, FsError> {
