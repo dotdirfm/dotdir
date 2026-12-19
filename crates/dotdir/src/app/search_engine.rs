@@ -1,4 +1,4 @@
-//! A single traversal policy for disk and mounted archive members.
+//! A single traversal policy for disk, SFTP mounts and archive members.
 use super::*;
 use anyhow::{Result, ensure};
 
@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 
+const REMOTE_ENTRIES: usize = 50_000;
+const REMOTE_DEPTH: usize = 64;
+const REMOTE_FILE: u64 = 4 << 20;
+const REMOTE_TOTAL: u64 = 64 << 20;
 const FILE_LIMIT: u64 = 64 << 20;
 const ARCHIVE_BUDGET: u64 = 512 << 20;
 const MEMBER_LIMIT: usize = 250_000;
@@ -193,6 +197,10 @@ struct Worker<'a> {
     visited: usize,
     members: usize,
     replacement_budget: Cell<usize>,
+    remote_entries: usize,
+    remote_reserved: u64,
+    remote_bytes: u64,
+    started: Instant,
     budget: u64,
     seen: HashSet<Location>,
     last: Cell<Instant>,
@@ -218,6 +226,10 @@ pub fn run(
         visited: 0,
         members: 0,
         replacement_budget: Cell::new(64 << 20),
+        remote_entries: 0,
+        remote_reserved: 0,
+        remote_bytes: 0,
+        started: Instant::now(),
         budget: ARCHIVE_BUDGET,
         seen: HashSet::new(),
         last: Cell::new(Instant::now()),
@@ -229,7 +241,8 @@ pub fn run(
         let result = match root {
             Location::Local(path) => w.disk(path),
             Location::Archive { .. } => w.archive(root, Path::new("")),
-            _ => Err(anyhow::anyhow!("Choose a local or archive folder")),
+            Location::Provider(p) if p.scheme() == "sftp" && p.mount_root().is_some() => w.sftp(p),
+            _ => Err(anyhow::anyhow!(tr_static!("search-unsupported-root"))),
         };
         if let Err(e) = result {
             w.skip(format!("{} · {e:#}", root.input_path()))
@@ -289,6 +302,21 @@ impl Worker<'_> {
             checked = self.visited,
             skipped = self.skipped
         );
+        let summary = if self
+            .q
+            .roots
+            .iter()
+            .any(|r| matches!(r, Location::Provider(p) if p.scheme()=="sftp"))
+        {
+            crate::tr!(
+                "search-remote-progress",
+                status = summary,
+                bytes = self.remote_bytes,
+                elapsed = self.started.elapsed().as_millis() as u64
+            )
+        } else {
+            summary
+        };
         let _ = self.send.send_blocking(Batch {
             groups: self.groups.take(),
             total: self.count.get(),
@@ -298,6 +326,47 @@ impl Worker<'_> {
             done,
         });
         self.last.set(Instant::now());
+    }
+    // Each listing is relative to one selected mount. The SFTP worker uses
+    // lstat, rejects non-regular reads and validates canonical parents.
+    fn sftp(&mut self, root: &ProviderPath) -> Result<()> {
+        let mut pending = vec![(root.clone(), PathBuf::new(), 0)];
+        while let Some((dir, prefix, depth)) = pending.pop() {
+            if self.stop() {
+                break;
+            }
+            let entries = match self.fs.read_directory_cancellable(&dir, &self.cancel) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    self.skip(format!("{dir} · {e:#}"));
+                    continue;
+                }
+            };
+            for entry in entries {
+                if self.stop() {
+                    return Ok(());
+                }
+                ensure!(
+                    self.remote_entries < REMOTE_ENTRIES,
+                    tr_static!("search-remote-limit")
+                );
+                self.remote_entries += 1;
+                let rel = prefix.join(&entry.name);
+                if !self.q.allowed(&rel) {
+                    continue;
+                }
+                let child = dir.checked_child(&entry.name)?;
+                if entry.directory && self.q.options.recursive {
+                    if depth + 1 < REMOTE_DEPTH {
+                        pending.push((child.clone(), rel.clone(), depth + 1));
+                    } else {
+                        self.skip(tr_static!("search-remote-limit").into());
+                    }
+                }
+                self.item(Location::Provider(child), &rel, entry.directory, entry.size);
+            }
+        }
+        Ok(())
     }
     fn disk(&mut self, root: &Path) -> Result<()> {
         ensure!(root.is_dir(), "Folder unavailable");
@@ -382,7 +451,7 @@ impl Worker<'_> {
         let names = matches!(self.q.content, Content::Names);
         let candidate = (!folder || (names && self.q.options.folders))
             && (self.q.include.is_empty() || self.q.include.matches(rel));
-        let descend = !folder && self.q.options.archives;
+        let descend = !folder && self.q.options.archives && !matches!(path, Location::Provider(_));
         if !candidate && !descend {
             return;
         }
@@ -433,7 +502,9 @@ impl Worker<'_> {
         }
         if read || probe {
             let required = if read { size } else { size.min(32774) };
-            let result = if required > self.budget || required > FILE_LIMIT {
+            let result = if let Location::Provider(p) = &path {
+                self.remote_candidate(p, size, limit, &mut found)
+            } else if required > self.budget || required > FILE_LIMIT {
                 Err(anyhow::anyhow!("Archive read limit exceeded"))
             } else {
                 self.budget -= required;
@@ -474,6 +545,32 @@ impl Worker<'_> {
             if let Err(e) = result {
                 self.skip(format!("{} · {e:#}", path.input_path()))
             }
+        }
+    }
+    fn remote_candidate(
+        &mut self,
+        p: &ProviderPath,
+        size: u64,
+        limit: usize,
+        found: &mut Matches,
+    ) -> Result<()> {
+        ensure!(
+            size <= REMOTE_FILE && size <= REMOTE_TOTAL - self.remote_reserved,
+            tr_static!("search-remote-limit")
+        );
+        // Charge attempts too, including interrupted transfers.
+        self.remote_reserved += size;
+        // Do not allow a growing file to exceed the listing's allocation.
+        let bytes = self.fs.read_file(p, size as usize, &self.cancel)?;
+        self.remote_bytes += bytes.len() as u64;
+        ensure!(
+            bytes.len() as u64 == size,
+            tr_static!("search-remote-changed")
+        );
+        if let Content::Bytes(re, width) = &self.q.content {
+            self.hex(&mut bytes.as_slice(), re, *width, limit, found)
+        } else {
+            self.bytes(&bytes, limit, found)
         }
     }
     fn read_candidate(
@@ -1286,5 +1383,81 @@ mod tests {
         assert_eq!(groups.len(), 1);
         fs::write(&path, zip(&[("c", b"replacement")])).unwrap();
         assert_ne!(groups[0].revision, Some(fs::metadata(path).unwrap().into()));
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+    use crate::filesystems::{LibraryMount, LibrarySource};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct Fixture(AtomicUsize);
+    impl LibrarySource for Fixture {
+        fn list(&self) -> Result<Vec<u8>> {
+            Ok(serde_json::to_vec(&serde_json::json!([
+                {"name":"closed","directory":true},
+                {"name":"denied.txt","size":1},
+                {"name":"big.txt","size":REMOTE_FILE+1},
+                {"name":".ignored.txt","size":1},
+                {"name":"binary.txt","size":4},
+                {"name":"文件.txt","size":6}
+            ]))?)
+        }
+        fn read(&self, name: &str) -> Result<Vec<u8>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            match name {
+                "文件.txt" => Ok(b"x\nfind".to_vec()),
+                "binary.txt" => Ok(vec![0; 4]),
+                "denied.txt" => anyhow::bail!("permission denied"),
+                _ => panic!("unexpected read"),
+            }
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn mounted_search_is_bounded_and_keeps_partial_matches() {
+        let fixture = Arc::new(Fixture::default());
+        let mut fs = Filesystems::new(Default::default());
+        fs.configure_library_mounts(vec![LibraryMount {
+            scheme: "sftp".into(),
+            directory: "mount".into(),
+            source: fixture.clone(),
+        }]);
+        let mount = ProviderPath::root("sftp").child("mount".into());
+        let search = |text: &str, cancel: CancelToken| {
+            let q = Query::new(
+                vec![Location::Provider(mount.clone())],
+                "*.txt",
+                text,
+                Options::default(),
+            )
+            .unwrap();
+            let (tx, rx) = async_channel::unbounded();
+            run(&q, fs.clone(), Default::default(), cancel, tx);
+            let mut hits = vec![];
+            loop {
+                let b = rx.recv_blocking().unwrap();
+                hits.extend(b.groups);
+                if b.done {
+                    return (hits, b.errors);
+                }
+            }
+        };
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        assert!(search("find", cancelled).0.is_empty());
+        assert_eq!(search("", CancelToken::new()).0.len(), 4);
+        assert_eq!(fixture.0.load(Ordering::Relaxed), 0);
+        let (groups, errors) = search("find", CancelToken::new());
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0].path,
+            Location::Provider(mount.child("文件.txt".into()))
+        );
+        assert_eq!(groups[0].hits[0].position.line, 1);
+        assert!(errors.iter().any(|s| s.contains("permission denied")));
+        assert!(errors.iter().any(|s| s.contains("big.txt")));
+        assert!(errors.iter().any(|s| s.contains("closed")));
+        assert_eq!(fixture.0.load(Ordering::Relaxed), 3);
     }
 }

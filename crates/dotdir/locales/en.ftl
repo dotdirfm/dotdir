@@ -5767,3 +5767,14 @@ ssh-continue = Continue
 
 # OpenSSH requested the account password again after an unsuccessful attempt.
 ssh-retry = Password rejected. Try again.
+
+# Search error when the chosen provider cannot be traversed or no mount was selected.
+search-unsupported-root = Choose a local folder, an archive or a folder on one SSH connection.
+# Search progress. $status is the localized search summary, $bytes counts downloaded file content and $elapsed is total elapsed time in milliseconds.
+search-remote-progress = { $status } · SFTP { $bytes } B · { $elapsed } ms
+# Partial results notice when a remote file, depth, entry count or total download exceeds the search limit.
+search-remote-limit = SSH search limit reached (50,000 entries, 64 levels, 4 MiB per file, 64 MiB total).
+# Search error when an SSH file changes length after listing.
+search-remote-changed = The remote file changed during the search.
+# Replace dialog validation for read-only SSH search results.
+search-remote-no-replace = Search and replace is unavailable over SSH. Open individual matches to edit them.

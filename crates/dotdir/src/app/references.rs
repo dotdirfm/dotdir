@@ -824,6 +824,73 @@ impl DotDir {
         .children(preview)
         .into_any_element()
     }
+    pub(crate) fn remote_result_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(key, "f3" | "f4") || self.has_dialog() {
+            return false;
+        }
+        let pane = &self.panes[self.active];
+        let Some(TabContent::References(page)) = pane.tabs.get(pane.active).map(|t| &t.content)
+        else {
+            return false;
+        };
+        if page.text_search.is_none() {
+            return false;
+        }
+        let filter = page.search.read(cx).value().to_lowercase();
+        let snapshot = page.groups.borrow();
+        let Some(groups) = snapshot.as_ref() else {
+            return false;
+        };
+        let Some((i, j)) = page
+            .selected
+            .filter(|(i, _)| groups.get(*i).is_some_and(|g| g.matches(&filter)))
+            .or_else(|| {
+                groups
+                    .iter()
+                    .position(|g| g.matches(&filter))
+                    .map(|i| (i, 0))
+            })
+        else {
+            return false;
+        };
+        let g = &groups[i];
+        let Some(hit) = g.hits.get(j) else {
+            return false;
+        };
+        if !matches!(&g.path,Location::Provider(p) if p.scheme()=="sftp") {
+            return false;
+        }
+        let (id, path, pos, target) = (page.id, g.path.clone(), hit.position, hit.target);
+        drop(snapshot);
+        if let Some(page) = self.reference_page(id) {
+            page.selected = Some((i, j));
+            page.collapsed.remove(&i);
+        }
+        let dest = 1 - self.active;
+        match target {
+            Target::Name(true) | Target::Byte(_) => self.visit_reference(id, i, j, window, cx),
+            Target::Name(false) => {
+                self.open_document_into(dest, path, key == "f3", FileTab::Permanent, window, cx)
+            }
+            Target::Text(encoding) => self.open_position_preview(
+                dest,
+                path,
+                Some(pos),
+                PositionSource::RemoteResult {
+                    encoding,
+                    readonly: key == "f3",
+                },
+                window,
+                cx,
+            ),
+        }
+        true
+    }
     fn visit_reference(
         &mut self,
         id: u64,

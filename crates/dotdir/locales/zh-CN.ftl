@@ -1993,3 +1993,9 @@ ssh-trust = 信任并连接
 ssh-continue = 继续
 
 ssh-retry = 密码被拒绝，请重试。
+
+search-unsupported-root = 请选择本地文件夹、压缩包或单个 SSH 连接中的文件夹。
+search-remote-progress = { $status } · SFTP { $bytes } 字节 · { $elapsed } 毫秒
+search-remote-limit = 已达到 SSH 搜索限制（50,000 项、64 层、每个文件 4 MiB、总计 64 MiB）。
+search-remote-changed = 搜索期间远程文件已更改。
+search-remote-no-replace = SSH 不支持搜索并替换。请逐个打开匹配项进行编辑。

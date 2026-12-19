@@ -1137,6 +1137,13 @@ impl Render for DotDir {
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
+                if m == Modifiers::default()
+                    && this.remote_result_key(&event.keystroke.key, window, cx)
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 if !m.control
                     && !m.platform
                     && !m.alt
