@@ -302,6 +302,51 @@ function revealRange(this: vscode.TextEditor, range: vscode.Range, alignment = 0
     alignment,
   }).catch(console.error);
 }
+// Incoming snapshots update the cache directly. Only assignments made by an
+// extension should send a request back to the desktop.
+const editorSelections = new WeakMap<object, readonly vscode.Selection[]>();
+export function writableSelections<
+  T extends { document: vscode.TextDocument; selection: vscode.Selection },
+>(editor: T) {
+  const assign = (items: readonly vscode.Selection[]) => {
+    if (
+      !Array.isArray(items) ||
+      !items.length ||
+      items.length > 1024 ||
+      items.some((s) => !s?.anchor || !s?.active)
+    )
+      throw new TypeError("Expected one to 1024 selections");
+    const selections = items.map((s) => new Selection(asPoint(s.anchor), asPoint(s.active)));
+    editorSelections.set(editor, selections);
+    if (process.env.DOTDIR_EDITOR_SELECTIONS === "1") {
+      void windowRequest({
+        kind: "document",
+        action: "selections",
+        uri: editor.document.uri.toString(),
+        version: editor.document.version,
+        ranges: selections.map(({ anchor, active }) => ({ start: anchor, end: active })),
+      }).catch(console.error);
+    }
+  };
+  editorSelections.set(editor, [editor.selection]);
+  return Object.defineProperties(editor, {
+    selection: {
+      configurable: true,
+      get: () => editorSelections.get(editor)![0],
+      set: (selection: vscode.Selection) => {
+        assign([selection]);
+      },
+    },
+    selections: {
+      configurable: true,
+      get: () => editorSelections.get(editor)!.slice(),
+      set: assign,
+    },
+  });
+}
+export function syncSelection(editor: object, selection: vscode.Selection) {
+  editorSelections.set(editor, [selection]);
+}
 function managedEditor(document: TextDocument, snapshot: DocumentSnapshot) {
   const editor = {
     document,
@@ -343,6 +388,7 @@ function managedEditor(document: TextDocument, snapshot: DocumentSnapshot) {
       return !!updated;
     },
   };
+  writableSelections(editor);
   optionSnapshots.set(editor, snapshot.options);
   return editor as typeof editor & { visibleRanges?: Range[]; diffInformation?: Diff[] };
 }
@@ -651,8 +697,7 @@ function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number 
         const selections = item.selections.map(
           (s) => new Selection(asPoint(s.anchor), asPoint(s.active)),
         );
-        editor.selection = selections[0];
-        Object.defineProperty(editor, "selections", { configurable: true, value: selections });
+        editorSelections.set(editor, selections);
         pending.push(() =>
           editorEvents.selection.fire({ textEditor: editor, selections, kind: undefined }),
         );

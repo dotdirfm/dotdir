@@ -82,6 +82,8 @@ import {
   managedShowTextDocument,
   pickPaths,
   registerTextDocumentContentProvider,
+  syncSelection,
+  writableSelections,
   revealRange,
   setDecorations,
   setEditorOptions,
@@ -1703,7 +1705,7 @@ function collectEditorEdits(
 }
 
 function textEditor(job: Job, snapshot: Snapshot) {
-  return {
+  const editor = {
     ...editorState(snapshot),
     setDecorations,
     insertSnippet,
@@ -1727,7 +1729,9 @@ function textEditor(job: Job, snapshot: Snapshot) {
       );
       const applied = ack.then((updated) => {
         if (!updated) return false;
-        Object.assign(this, editorState(updated));
+        const next = editorState(updated);
+        this.document = next.document;
+        syncSelection(this, next.selection);
         return true;
       });
       job.transactions.push(applied);
@@ -1735,6 +1739,7 @@ function textEditor(job: Job, snapshot: Snapshot) {
       return applied;
     },
   };
+  return writableSelections(editor);
 }
 
 // These optional workbench surfaces have no consumer here. Allow extensions

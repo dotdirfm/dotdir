@@ -445,7 +445,9 @@ impl Host {
         let extension = invocation.extension.clone();
         let command = invocation.command.clone();
         self.send(Request::Run(invocation))?;
-        self.metrics.row(&extension);
+        if let Some(row) = self.metrics.row(&extension) {
+            row.running(self.current);
+        }
         self.pending = Some(Pending {
             started: Instant::now(),
             id,
@@ -821,7 +823,15 @@ pub(crate) fn extension_node(node: &Path) -> Command {
         "DOTDIR_SERVICE_PROTOCOL",
         dotdir_extension_api::services::VERSION.to_string(),
     );
-    command.env("DOTDIR_HOST_METRICS", "1");
+    command.env("DOTDIR_EDITOR_SELECTIONS", "1");
+    command.env(
+        "DOTDIR_HOST_METRICS",
+        if super::diagnostics::enabled() {
+            "1"
+        } else {
+            "0"
+        },
+    );
     command.env("DOTDIR_INTERACTIVE_SERVICES", "1");
     command.env("DOTDIR_LOCAL_MUTATIONS", "1");
     if let Some(identity) = HOST_IDENTITY.get() {

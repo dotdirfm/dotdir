@@ -1455,6 +1455,13 @@ without restarting when you change a user setting.
 
 Open **F11 → Extension Tools → Extension Logs** to see recent extension output, startup events,
 and errors from this DotDir run. Use **Copy Logs** to copy the log history.
+
+The inspector above the logs shows activation time, the latest command duration,
+pending time, failures and host restarts for up to 128 extensions. Several extensions
+can share a host. **Copy metrics** copies extension IDs and measurements separately
+from the raw logs. Start DotDir with `DOTDIR_DISABLE_HOST_METRICS=1` to disable
+collection.
+
 Open **F11 → Extension Tools → Browse Logs**, or enter `ext-logs://` in **⌘L**, to browse the same
 logs in a file panel. Each extension has a folder with a read-only `output.log`
 containing its retained output for this session. Open it with **Enter** or **F3**.
@@ -1479,6 +1486,19 @@ URLs such as `webdav://office/projects` or `s3://backups/2026`. Passwords
 and S3 secret access keys go into the system credential store. S3 can also
 use an AWS profile. On Linux, saving credentials requires a running
 Secret Service.
+
+For SSH, run **SSH: New Connection** from the command palette. Browsing uses
+SFTP and works with accounts that have no shell. The SSH terminal has a separate
+session. Use the panel's SFTP status to cancel a listing or reconnect. Your open
+drafts stay in the editor. If a save loses its connection, check the remote file
+before retrying. The server may already have applied the change. DotDir checks
+the remote revision on a manual retry.
+
+Press **Alt+F7** in an SFTP folder to search by name or content. Switch to the
+results pane and use **F3** to preview or **F4** to edit at the matching line.
+Search visits up to 50,000 entries and 64 directory levels. Content reads allow
+4 MiB per file and 64 MiB per search. Results can be incomplete if the connection
+drops or a folder denies access.
 
 FTPS uses explicit TLS. An SMB connection opens a named share, and an S3
 connection opens a named bucket. S3 prefixes appear as folders, so each

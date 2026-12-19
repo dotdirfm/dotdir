@@ -1703,20 +1703,25 @@ impl DotDir {
                 );
             }
             Modal::ExtensionLogs => {
-                let log = format!(
-                    "{}\n{}\n\n{}",
-                    tr_static!("extension-inspector"),
-                    self.extension_report(),
-                    self.extension_logs.snapshot()
+                let output = div()
+                    .whitespace_normal()
+                    .child(SharedString::from(self.extension_logs.snapshot()));
+                content = content.child(tr_static!("extension-inspector")).child(
+                    div()
+                        .id("extension-metrics")
+                        .overflow_y_scroll()
+                        .max_h(window.viewport_size().height * 0.21)
+                        .font_family("Menlo")
+                        .text_size(px(11.))
+                        .child(SharedString::from(self.extension_report())),
                 );
-                let output = div().whitespace_normal().child(SharedString::from(log));
                 content = content.child(
                     div()
                         .id("extension-log-output")
                         .track_scroll(&self.extension_log_scroll)
                         .overflow_y_scroll()
                         .h(px(400.))
-                        .max_h(window.viewport_size().height * 0.55)
+                        .max_h(window.viewport_size().height * 0.32)
                         .p(px(10.))
                         .border_1()
                         .border_color(p.inactive_outline())

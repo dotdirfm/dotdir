@@ -158,6 +158,33 @@ out.push(
   "",
   "Restart means the harness killed one host during activation and relaunched it with the same disposable profile. The stock application was excluded from this fault test.",
 );
+const pins = JSON.parse(read("scripts/compatibility/packages.json"));
+const evidence = read("scripts/compatibility/lifecycle.jsonl").trim().split("\n").map(JSON.parse);
+assert.deepEqual(evidence.map(({ id, version }) => [id, version]), pins.map(({ id, version }) => [id, version]));
+out.push(
+  "",
+  "## Pinned Open VSX packages",
+  "",
+  "The [macOS lifecycle sample](../scripts/compatibility/lifecycle.jsonl) covers activation, configuration defaults, command discovery and disposal. Only explicitly named commands were executed. See the [reproduction instructions](../scripts/compatibility/README.md).",
+  "",
+  "Package | Version | First run | Restart | Command | Runtime limitation",
+  "--- | --- | --- | --- | --- | ---",
+);
+for (const row of evidence) {
+  const { id, version, first, restart, status } = row;
+  for (const run of [first, restart]) {
+    assert.ok(["unavailable", "failed", "passed"].includes(run?.status ?? status));
+    if (run?.status === "passed") {
+      assert.equal(run.active, true);
+      if (id === "yzhang.markdown-all-in-one") {
+        assert.equal(run.command, "toggleBold");
+        assert.equal(run.selection, "0..7");
+      }
+    }
+  }
+  out.push([id, version, first?.status ?? status, restart?.status ?? status,
+    first?.command ?? "—", first?.runtime ?? restart?.runtime ?? row.reason ?? "—"].join(" | "));
+}
 const report = "docs/vscode-compatibility.md";
 const generated = out.join("\n") + "\n";
 if (process.argv.includes("--write")) fs.writeFileSync(report, generated);

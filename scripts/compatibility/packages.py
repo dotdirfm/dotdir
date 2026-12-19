@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import json
+import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,24 +17,35 @@ PINS = json.loads((HERE / "packages.json").read_text())
 
 
 def launch(root, name):
-    # Use an OS sandbox in addition to Node permissions. Never inherit tokens.
+    # Use Seatbelt for Node and all descendants. Pyright patches path.resolve,
+    # which Node's JS permission mode freezes. No access to other executables,
+    # user file contents, sockets or inherited secrets.
+    profile = root / "profile"
     sandbox = f"""(version 1)(deny default)(import "dyld-support.sb")
-    (allow process-exec (literal "{NODE}"))
-    (allow sysctl-read mach-lookup process-info* file-read-metadata file-map-executable)
-    (allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/dev")
-       (literal "{NODE}") (subpath "{root}"))
-    (allow file-write* (subpath "{root}") (literal "/dev/null"))"""
-    result = root / "result.json"
+    (allow process-fork)
+    (allow process-exec (literal {json.dumps(str(NODE))}))
+    (allow sysctl-read file-read-metadata file-map-executable)
+    (allow file-read* (subpath "/System") (subpath "/usr/lib") (literal "/dev/null") (literal "/dev/urandom")
+       (literal {json.dumps(str(NODE))}) (subpath {json.dumps(str(root))}))
+    (allow file-write* (subpath {json.dumps(str(profile))}) (literal "/dev/null"))"""
+    result = profile / "result.json"
     result.unlink(missing_ok=True)
-    env = dict(HOME=str(root), TMPDIR=str(root), DOTDIR_SERVICE_PROTOCOL="1",
+    env = dict(VSCODE_NLS_CONFIG='{"locale":"en"}', HOME=str(profile), TMPDIR=str(profile), DOTDIR_SERVICE_PROTOCOL="1",
                DOTDIR_INTERACTIVE_SERVICES="1", DOTDIR_VSCODE_LANGUAGE="1",
-               DOTDIR_HOST_METRICS="1")
+               DOTDIR_HOST_METRICS="1", DOTDIR_EDITOR_SELECTIONS="1")
     try:
-        proc = subprocess.run(["/usr/bin/sandbox-exec", "-p", sandbox, NODE,
-            "--permission", f"--allow-fs-read={root}", f"--allow-fs-write={root}",
-            root / "probe.mjs", root, name.lower()], cwd=root, env=env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        if proc.returncode or not result.exists():
+        proc = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", sandbox, NODE,
+            root / "probe.mjs", profile, name.lower()], cwd=profile, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            proc.wait(timeout=20)
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        if proc.returncode or result.is_symlink() or not result.is_file() or result.stat().st_size > 65536:
             return dict(status="failed", reason="process", exit=proc.returncode)
         return json.loads(result.read_text())
     except subprocess.TimeoutExpired:
@@ -59,8 +72,8 @@ def exercise(pin, cache, download):
             members = [info for info in z.infolist() if info.filename.startswith("extension/")]
             assert sum(info.file_size for info in members) < 512 << 20
             z.extractall(root, members)
-        ws = root / "workspace"
-        ws.mkdir()
+        ws = root / "profile" / "workspace"
+        ws.mkdir(parents=True)
         (ws / "fixture.txt").write_text("fixture\n")
         adapter = ADAPTER.read_text()
         entry = "startTransport();\n"
@@ -76,7 +89,13 @@ if __name__ == "__main__":
     parser.add_argument("--only")
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
+    if args.only and not any(p["id"]==args.only for p in PINS):
+        parser.error("unknown pinned package")
+    failed = False
     for pin in PINS:
         if not args.only or pin["id"] == args.only:
-            print(json.dumps(dict(id=pin["id"], version=pin["version"],
-                **exercise(pin, args.cache, args.download))), flush=True)
+            result = exercise(pin, args.cache, args.download)
+            print(json.dumps(dict(id=pin["id"], version=pin["version"], **result)), flush=True)
+            failed |= any(row.get("status") == "failed" for row in
+                          [result, result.get("first", {}), result.get("restart", {})])
+    raise SystemExit(int(failed))

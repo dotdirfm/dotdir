@@ -45,3 +45,21 @@ shutdown | pass | pass | pass | pass
 restart | pass | pass | untested | untested
 
 Restart means the harness killed one host during activation and relaunched it with the same disposable profile. The stock application was excluded from this fault test.
+
+## Pinned Open VSX packages
+
+The [macOS lifecycle sample](../scripts/compatibility/lifecycle.jsonl) covers activation, configuration defaults, command discovery and disposal. Only explicitly named commands were executed. See the [reproduction instructions](../scripts/compatibility/README.md).
+
+Package | Version | First run | Restart | Command | Runtime limitation
+--- | --- | --- | --- | --- | ---
+rust-lang.rust-analyzer | 0.4.3159 | passed | passed | — | server-unavailable
+ms-python.python | 2026.14.0 | passed | passed | — | —
+ms-pyright.pyright | 1.1.402 | passed | passed | — | —
+dbaeumer.vscode-eslint | 3.0.34 | passed | passed | — | —
+esbenp.prettier-vscode | 12.4.0 | passed | passed | — | —
+eamodio.gitlens | 2026.12.180408 | passed | passed | — | —
+usernamehw.errorlens | 3.30.0 | passed | passed | — | —
+EditorConfig.EditorConfig | 0.18.2 | passed | passed | — | —
+mhutchie.git-graph | 1.30.0 | passed | passed | — | git-unavailable
+yzhang.markdown-all-in-one | 3.6.2 | passed | passed | toggleBold | —
+redhat.vscode-yaml | 2.1.2026121808 | passed | passed | — | —

@@ -283,6 +283,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn extension_selections_are_directional_versioned_and_atomic(cx: &mut TestAppContext) {
+        cx.add_window(|window, cx| {
+            let doc = document(
+                window,
+                cx,
+                Location::Local("sample.txt".into()),
+                None,
+                "a😀bcdef",
+            );
+            let range = |a, b| {
+                lsp_types::Range::new(
+                    lsp_types::Position::new(0, a),
+                    lsp_types::Position::new(0, b),
+                )
+            };
+            assert!(doc.apply_selections(doc.version, &[range(3, 0), range(4, 5)], cx));
+            assert_eq!(doc.input.read(cx).selection_offsets(), vec![(5, 0), (6, 7)]);
+            assert!(!doc.apply_selections(doc.version + 1, &[range(0, 0)], cx));
+            assert!(!doc.apply_selections(doc.version, &[range(1, 1), range(3, 99)], cx));
+            assert_eq!(doc.input.read(cx).selection_offsets(), vec![(5, 0), (6, 7)]);
+            Harness { document: doc }
+        });
+    }
+
+    #[gpui_kit::test]
     fn missing_dirty_document_keeps_its_buffer(cx: &mut TestAppContext) {
         cx.add_window(|window, cx| {
             let mut doc = document(

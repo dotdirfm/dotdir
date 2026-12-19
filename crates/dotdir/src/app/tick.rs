@@ -866,6 +866,7 @@ impl DotDir {
             changed |= terminal.poll_output(now);
         }
         let logs_changed = if matches!(self.modal, Some(Modal::ExtensionLogs)) {
+            changed |= self.vscode_host.pending.is_some();
             let revision = self.extension_logs.revision();
             let changed = self.extension_log_revision != revision;
             self.extension_log_revision = revision;

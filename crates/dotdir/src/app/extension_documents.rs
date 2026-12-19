@@ -119,6 +119,40 @@ impl Document {
         value
     }
 
+    pub(super) fn apply_selections(
+        &self,
+        version: u64,
+        ranges: &[lsp_types::Range],
+        cx: &mut App,
+    ) -> bool {
+        if self.version != version || !(1..=1024).contains(&ranges.len()) {
+            return false;
+        }
+        self.input.update(cx, |editor, cx| {
+            let text = editor.text();
+            // Validate every UTF-16 endpoint before touching the editor.
+            let Some(offsets) = ranges
+                .iter()
+                .map(|r| {
+                    let anchor = extension_adapter::offset_at(text, r.start)?;
+                    let active = extension_adapter::offset_at(text, r.end)?;
+                    Some((anchor.min(active)..anchor.max(active), active < anchor))
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                return false;
+            };
+            // Both editors keep the first selection as the primary one.
+            let mut cursors = offsets.into_iter();
+            let (range, reversed) = cursors.next().unwrap();
+            editor.set_selected_range_with_direction(range, reversed, cx);
+            for (range, reversed) in cursors {
+                editor.add_selection_with_direction(range, reversed, cx);
+            }
+            true
+        })
+    }
+
     pub(super) fn extension_revision(&self, cx: &App) -> String {
         format!("{}:{}", self.id, self.input.read(cx).document_revision())
     }
@@ -737,6 +771,7 @@ impl DotDir {
                 return;
             }
             Request::Options { uri, .. }
+            | Request::Selections { uri, .. }
             | Request::Reveal { uri, .. }
             | Request::SetLanguage { uri, .. }
             | Request::Open { uri, .. }
@@ -793,6 +828,12 @@ impl DotDir {
                 }
                 self.sync_editor_options(window, cx);
                 reply.send(json!(true))
+            }
+            Request::Selections {
+                version, ranges, ..
+            } => {
+                let applied = self.documents[&id].apply_selections(version, &ranges, cx);
+                reply.send(json!(applied));
             }
             Request::Reveal {
                 range, alignment, ..

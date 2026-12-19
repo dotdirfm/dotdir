@@ -4092,8 +4092,18 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// replaces the selection instead.
     /// The view scrolls to the new selection.
     pub fn add_selection(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.add_selection_with_direction(range, false, cx);
+    }
+
+    /// Add another selection, preserving which endpoint is the caret.
+    pub fn add_selection_with_direction(
+        &mut self,
+        range: Range<usize>,
+        reversed: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.is_multi_line() {
-            self.set_selected_range(range, cx);
+            self.set_selected_range_with_direction(range, reversed, cx);
             return;
         }
 
@@ -4121,10 +4131,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         M::clear_inline_completion(self, cx);
         let id = self.selections.generate_id();
         let mut selection = CursorSelection::new(id, start, end);
-        selection.column_anchor = self.preferred_column_for(end);
+        selection.reversed = reversed && start != end;
+        let head = if reversed { start } else { end };
+        selection.column_anchor = self.preferred_column_for(head);
         self.selections.add(selection);
         self.selections.merge_overlapping();
-        self.scroll_to(end, None, cx);
+        self.scroll_to(head, None, cx);
         cx.notify();
     }
 
