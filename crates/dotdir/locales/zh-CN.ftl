@@ -2006,3 +2006,9 @@ sftp-authenticating = SFTP 正在验证身份 · 取消
 sftp-connected = SFTP 已连接 · 重新连接
 sftp-disconnected = SFTP 已断开 · 重新连接
 sftp-failed = SFTP 不可用 · 重试读取目录
+
+extension-inspector = VS Code 命令宿主 · 共享进程 · 耗时（毫秒）
+extension-report-copy = 复制指标
+diagnostics-bisect = 二分排查
+diagnostics-back = 扩展
+diagnostics-copy-logs = 复制日志

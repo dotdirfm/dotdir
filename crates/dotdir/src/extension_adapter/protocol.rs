@@ -108,6 +108,12 @@ pub(crate) use dotdir_extension_api::services::{Edit, WorkspaceTextEdit};
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    ActivationMetric {
+        extension: String,
+        reason: super::diagnostics::Reason,
+        elapsed: u64,
+        failed: bool,
+    },
     Window {
         #[serde(deserialize_with = "dotdir_extension_api::services::decode")]
         event: crate::extension_window::Event,
@@ -198,6 +204,7 @@ pub(crate) struct Pending {
     pub text: Rope,
     pub extension: String,
     pub command: String,
+    pub started: Instant,
     pub(crate) deadline: Instant,
 }
 

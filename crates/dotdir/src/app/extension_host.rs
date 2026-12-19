@@ -1590,6 +1590,20 @@ impl DotDir {
             extension_adapter::Reply::Context { key, value } => {
                 self.vscode_host.set_context(key, value);
             }
+            extension_adapter::Reply::ActivationMetric {
+                extension,
+                reason,
+                elapsed,
+                failed,
+            } => {
+                self.vscode_host.activation_metric(
+                    event.process,
+                    &extension,
+                    reason,
+                    elapsed,
+                    failed,
+                );
+            }
             extension_adapter::Reply::Log { extension, message } => {
                 self.extension_logs
                     .source(
@@ -1705,6 +1719,7 @@ impl DotDir {
             extension_adapter::Reply::Done { id, error } => {
                 if let Some(pending) = self.vscode_host.pending.take_if(|pending| pending.id == id)
                 {
+                    self.vscode_host.finished_command(&pending, error.is_some());
                     if let Some(error) = error {
                         self.report_vscode_error(
                             &pending.extension,

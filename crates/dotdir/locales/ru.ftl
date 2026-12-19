@@ -2015,3 +2015,9 @@ sftp-authenticating = Вход по SFTP · Отмена
 sftp-connected = SFTP подключён · Переподключить
 sftp-disconnected = Нет связи по SFTP · Переподключить
 sftp-failed = SFTP недоступен · Повторить чтение
+
+extension-inspector = Общие процессы команд VS Code · время в мс
+extension-report-copy = Копировать показатели
+diagnostics-bisect = Найти сбойное расширение
+diagnostics-back = Расширения
+diagnostics-copy-logs = Копировать журнал

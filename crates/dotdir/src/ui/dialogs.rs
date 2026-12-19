@@ -1703,13 +1703,13 @@ impl DotDir {
                 );
             }
             Modal::ExtensionLogs => {
-                let log = self.extension_logs.snapshot();
-                let output = if log.is_empty() {
-                    text(tr_static!("dialogs-render-modal-no-extension-output-yet"))
-                        .text_color(p.muted)
-                } else {
-                    div().whitespace_normal().child(SharedString::from(log))
-                };
+                let log = format!(
+                    "{}\n{}\n\n{}",
+                    tr_static!("extension-inspector"),
+                    self.extension_report(),
+                    self.extension_logs.snapshot()
+                );
+                let output = div().whitespace_normal().child(SharedString::from(log));
                 content = content.child(
                     div()
                         .id("extension-log-output")
@@ -1729,15 +1729,41 @@ impl DotDir {
                     div()
                         .flex()
                         .gap(px(8.))
+                        .flex_wrap()
+                        .child(self.button(
+                            "extension-report",
+                            tr_static!("extension-report-copy"),
+                            |this, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    this.extension_report(),
+                                ))
+                            },
+                            cx,
+                        ))
+                        .child(self.button(
+                            "diagnostics-reload",
+                            tr_static!("dialogs-render-modal-reload-extensions"),
+                            |this, _, cx| this.reload_shared_extensions(cx),
+                            cx,
+                        ))
+                        .child(self.button(
+                            "diagnostics-bisect",
+                            tr_static!("diagnostics-bisect"),
+                            |this, w, cx| {
+                                this.dismiss(w, cx);
+                                this.run("bisect", w, cx);
+                            },
+                            cx,
+                        ))
                         .child(self.button(
                             "extension-log-back",
-                            "Back to Extensions",
+                            tr_static!("diagnostics-back"),
                             |this, window, cx| this.open_marketplace(window, cx),
                             cx,
                         ))
                         .child(self.button(
                             "copy-extension-log",
-                            "Copy Logs",
+                            tr_static!("diagnostics-copy-logs"),
                             |this, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     this.extension_logs.snapshot(),

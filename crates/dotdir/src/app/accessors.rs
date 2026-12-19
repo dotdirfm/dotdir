@@ -30,6 +30,9 @@ impl DotDir {
         cx.notify();
     }
 
+    pub(crate) fn extension_report(&self) -> String {
+        self.vscode_host.diagnostics()
+    }
     pub fn id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;

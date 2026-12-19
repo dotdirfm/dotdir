@@ -5791,3 +5791,14 @@ sftp-connected = SFTP connected · Reconnect
 sftp-disconnected = SFTP disconnected · Reconnect
 # Retry only the last directory listing, never a file transfer.
 sftp-failed = SFTP unavailable · Retry listing
+
+# Heading for per-extension timings and counts. Host IDs identify shared processes.
+extension-inspector = VS Code command hosts · shared processes · times in ms
+# Copy numerical diagnostics without raw extension logs.
+extension-report-copy = Copy metrics
+# Start interactive extension troubleshooting.
+diagnostics-bisect = Bisect
+# Return to the marketplace from extension logs.
+diagnostics-back = Extensions
+# Copy the raw extension log, separate from the metrics.
+diagnostics-copy-logs = Copy logs

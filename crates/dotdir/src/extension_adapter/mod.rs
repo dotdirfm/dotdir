@@ -34,6 +34,7 @@ use std::{
 };
 
 pub(crate) mod adapter;
+mod diagnostics;
 mod host;
 mod manifest;
 mod protocol;
