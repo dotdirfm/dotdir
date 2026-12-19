@@ -48,41 +48,57 @@ pub struct Forward {
 struct Channel {
     process: Child,
     socket: TcpStream,
+    #[cfg(windows)]
     input: thread::JoinHandle<()>,
+    #[cfg(windows)]
     output: thread::JoinHandle<()>,
 }
 
 impl Channel {
     fn start(socket: TcpStream, args: &[String]) -> io::Result<Self> {
-        let mut read = socket.try_clone()?;
-        let mut write = socket.try_clone()?;
+        let read = socket.try_clone()?;
+        let write = socket.try_clone()?;
         let mut command = Command::new(ssh::executable());
+        command.args(args).stderr(if cfg!(test) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
+        #[cfg(unix)]
+        {
+            // Give OpenSSH the full-duplex socket directly. A browser may
+            // send a tiny request and wait indefinitely without closing stdin.
+            use std::os::fd::OwnedFd;
+            let process = command
+                .stdin(OwnedFd::from(read))
+                .stdout(OwnedFd::from(write))
+                .spawn()?;
+            Ok(Self { process, socket })
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
+            let mut process = command
+                .creation_flags(0x08000000)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut stdin = process.stdin.take().unwrap();
+            let mut stdout = process.stdout.take().unwrap();
+            let input = thread::spawn(move || {
+                let _ = io::copy(&mut &read, &mut stdin);
+            });
+            let output = thread::spawn(move || {
+                let _ = io::copy(&mut stdout, &mut &write);
+                let _ = write.shutdown(Shutdown::Both);
+            });
+            Ok(Self {
+                process,
+                socket,
+                input,
+                output,
+            })
         }
-        let mut process = command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut stdin = process.stdin.take().unwrap();
-        let mut stdout = process.stdout.take().unwrap();
-        let input = thread::spawn(move || {
-            let _ = io::copy(&mut read, &mut stdin);
-        });
-        let output = thread::spawn(move || {
-            let _ = io::copy(&mut stdout, &mut write);
-            let _ = write.shutdown(Shutdown::Both);
-        });
-        Ok(Self {
-            process,
-            socket,
-            input,
-            output,
-        })
     }
     fn finish(mut self, abort: bool) {
         if abort {
@@ -90,8 +106,11 @@ impl Channel {
             let _ = self.process.kill();
         }
         let _ = self.process.wait();
-        let _ = self.output.join();
-        let _ = self.input.join();
+        #[cfg(windows)]
+        {
+            let _ = self.output.join();
+            let _ = self.input.join();
+        }
     }
 }
 
@@ -126,6 +145,7 @@ impl Forward {
                     for i in (0..channels.len()).rev() {
                         match channels[i].process.try_wait() {
                             Ok(None) => continue,
+                            #[cfg(windows)]
                             Ok(Some(_)) if !channels[i].output.is_finished() => continue,
                             Ok(Some(status)) => {
                                 if !status.success() {
@@ -255,7 +275,9 @@ mod tests {
             let mut client = connect()?;
             client.write_all(b"ping")?;
             let mut data = [0; 4];
-            client.read_exact(&mut data)?;
+            client
+                .read_exact(&mut data)
+                .expect("receive echo without closing the client write half");
             assert_eq!(&data, b"pong");
             assert!(!tunnel.failed());
             drop(tunnel);
