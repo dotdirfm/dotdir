@@ -1607,3 +1607,6 @@ mod schema_tests {
         assert_eq!(schema_language(&json, Path::new("/tmp/notes.yaml")), None);
     }
 }
+
+#[cfg(test)]
+mod interaction_tests;

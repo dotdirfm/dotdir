@@ -19,10 +19,18 @@ thread_local! {
 }
 
 pub(crate) fn active() -> bool {
+    #[cfg(test)]
+    if MainThreadMarker::new().is_none() {
+        return true;
+    }
     NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).isActive()
 }
 
 pub(crate) fn update(id: u64, jobs: Option<Jobs>) {
+    #[cfg(test)]
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
     let frame = DOCK.with_borrow_mut(|dock| {
         if let Some(jobs) = jobs.filter(|j| j.busy || j.failed) {
             dock.windows.insert(id, jobs);
