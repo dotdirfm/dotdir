@@ -306,6 +306,96 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn cancelled_untitled_save_as_and_late_success_keep_latest_draft(cx: &mut TestAppContext) {
+        use crate::workspace::{DraftTarget, SavedTab};
+        let handle = cx.add_window(|w, cx| Harness {
+            document: document(
+                w,
+                cx,
+                Location::Provider(
+                    ProviderPath::root("untitled")
+                        .checked_child("draft")
+                        .unwrap(),
+                ),
+                Some(("untitled:draft".into(), "rust".into())),
+                "",
+            ),
+        });
+        handle
+            .update(cx, |h, w, cx| {
+                let mut store = crate::document::DocumentStore::default();
+                let placeholder = document(w, cx, Location::Local("other".into()), None, "");
+                store.register(std::mem::replace(&mut h.document, placeholder));
+                let doc = store.get_mut(&1).unwrap();
+                doc.input
+                    .update(cx, |input, cx| input.set_value("first", w, cx));
+                doc.version += 1;
+                assert!(doc.claim_save());
+                let old = doc.save.ticket().unwrap();
+                assert!(doc.recovery_draft(true, cx).is_some());
+                doc.cancel_save();
+                assert!(doc.dirty() && !doc.saving());
+                assert!(!doc.protected_on_close(false));
+                assert!(doc.recovery_draft(false, cx).is_none());
+                assert!(doc.claim_save());
+                let retry = doc.save.ticket().unwrap();
+                doc.input
+                    .update(cx, |input, cx| input.set_value("later edit", w, cx));
+                doc.version += 1;
+                assert!(store.pending_save(1, old).is_none());
+                assert!(
+                    store
+                        .release_unused(&Default::default(), |_| false)
+                        .is_empty()
+                );
+                let doc = store.pending_save(1, retry).unwrap();
+                doc.fail_save();
+                assert!(doc.dirty() && !doc.saving());
+                assert_eq!(doc.saved(), ContentHash::new(b""));
+                let Some(SavedTab::Draft(d)) = doc.recovery_draft(true, cx) else {
+                    panic!("lost draft")
+                };
+                assert_eq!(&*d.text, "later edit");
+                assert!(matches!(&d.target,DraftTarget::Untitled{uri,..} if uri=="untitled:draft"));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn failed_publish_keeps_local_buffer_and_external_bytes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("target");
+        let alias = dir.path().join("alias");
+        std::fs::write(&path, "baseline").unwrap();
+        std::fs::hard_link(&path, &alias).unwrap();
+        let original = Location::Local(path.clone());
+        let handle = cx.add_window(move |w, cx| Harness {
+            document: document(w, cx, original, None, "baseline"),
+        });
+        handle
+            .update(cx, |h, w, cx| {
+                let doc = &mut h.document;
+                doc.input
+                    .update(cx, |input, cx| input.set_value("mine", w, cx));
+                doc.version += 1;
+                for expected in ["baseline", "external"] {
+                    assert!(doc.claim_save());
+                    assert!(crate::operations::save_document(&path, doc.saved(), "mine").is_err());
+                    doc.fail_save();
+                    assert!(doc.dirty() && !doc.saving());
+                    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+                    assert_eq!(doc.input.read(cx).value().to_string(), "mine");
+                    if expected == "baseline" {
+                        assert_eq!(std::fs::read(&alias).unwrap(), b"baseline");
+                        std::fs::remove_file(&alias).unwrap();
+                        std::fs::write(&path, "external").unwrap();
+                    }
+                }
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn save_as_retargets_and_clears_the_untitled_marker(cx: &mut TestAppContext) {
         let target = Location::Local(std::path::PathBuf::from("/tmp/dotdir-save-as.txt"));
         let handle = cx.add_window(move |window, cx| {

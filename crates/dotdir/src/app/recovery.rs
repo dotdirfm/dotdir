@@ -1,6 +1,41 @@
 use super::*;
 
 impl Document {
+    pub(super) fn protected_on_close(&self, keep: bool) -> bool {
+        keep && self.recoverable()
+    }
+
+    pub(super) fn recovery_draft(&self, keep: bool, cx: &App) -> Option<SavedTab> {
+        if !self.dirty() || !self.protected_on_close(keep) {
+            return None;
+        }
+        let input = self.input.read(cx);
+        let mut cache = self.draft_cache.borrow_mut();
+        if cache.as_ref().is_none_or(|(v, _)| *v != self.version) {
+            *cache = Some((self.version, input.value().to_string().into()));
+        }
+        Some(SavedTab::Draft(Box::new(workspace::TextDraft {
+            id: self.id,
+            target: match (&self.path, &self.untitled) {
+                (Location::Local(path), None) => workspace::DraftTarget::Local(path.clone()),
+                (Location::Provider(path), Some((uri, language))) => {
+                    workspace::DraftTarget::Untitled {
+                        path: path.clone(),
+                        uri: uri.clone(),
+                        language: language.clone(),
+                    }
+                }
+                _ => return None,
+            },
+            codec: self.codec,
+            saved: self.saved(),
+            settings_root: self.settings_draft_root.clone(),
+            language: self.language_override.clone(),
+            forced_text: self.forced_text,
+            cursor: CursorPosition::capture(input),
+            text: cache.as_ref().unwrap().1.clone(),
+        })))
+    }
     fn recoverable(&self) -> bool {
         !self.readonly
             && matches!(
@@ -28,9 +63,11 @@ impl DotDir {
     }
     pub(super) fn has_unprotected_changes(&self, keep: bool, cx: &App) -> bool {
         self.panes.iter().flat_map(|p| &p.tabs).any(|tab| {
-            if keep
-                && let TabContent::Document(id) = tab.content
-                && self.documents.get(&id).is_some_and(Document::recoverable)
+            if let TabContent::Document(id) = tab.content
+                && self
+                    .documents
+                    .get(&id)
+                    .is_some_and(|doc| doc.protected_on_close(keep))
             {
                 return false;
             }
@@ -43,35 +80,7 @@ impl DotDir {
             return None;
         };
         let doc = self.documents.get(&id)?;
-        if !doc.dirty() || !doc.recoverable() || self.hot_exit() == "off" {
-            return None;
-        }
-        let input = doc.input.read(cx);
-        let mut cache = doc.draft_cache.borrow_mut();
-        if cache.as_ref().is_none_or(|(v, _)| *v != doc.version) {
-            *cache = Some((doc.version, input.value().to_string().into()));
-        }
-        Some(SavedTab::Draft(Box::new(workspace::TextDraft {
-            id,
-            target: match (&doc.path, &doc.untitled) {
-                (Location::Local(path), None) => workspace::DraftTarget::Local(path.clone()),
-                (Location::Provider(path), Some((uri, language))) => {
-                    workspace::DraftTarget::Untitled {
-                        path: path.clone(),
-                        uri: uri.clone(),
-                        language: language.clone(),
-                    }
-                }
-                _ => return None,
-            },
-            codec: doc.codec,
-            saved: doc.saved(),
-            settings_root: doc.settings_draft_root.clone(),
-            language: doc.language_override.clone(),
-            forced_text: doc.forced_text,
-            cursor: CursorPosition::capture(input),
-            text: cache.as_ref().unwrap().1.clone(),
-        })))
+        doc.recovery_draft(self.hot_exit() != "off", cx)
     }
     pub(super) fn restore_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut restored = std::collections::HashMap::new();
