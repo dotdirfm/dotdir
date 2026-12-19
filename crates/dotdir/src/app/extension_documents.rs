@@ -125,21 +125,13 @@ impl Document {
         ranges: &[lsp_types::Range],
         cx: &mut App,
     ) -> bool {
-        if self.version != version || !(1..=1024).contains(&ranges.len()) {
+        if self.version != version {
             return false;
         }
         self.input.update(cx, |editor, cx| {
             let text = editor.text();
             // Validate every UTF-16 endpoint before touching the editor.
-            let Some(offsets) = ranges
-                .iter()
-                .map(|r| {
-                    let anchor = extension_adapter::offset_at(text, r.start)?;
-                    let active = extension_adapter::offset_at(text, r.end)?;
-                    Some((anchor.min(active)..anchor.max(active), active < anchor))
-                })
-                .collect::<Option<Vec<_>>>()
-            else {
+            let Some(offsets) = dotdir_editor_core::selections(text, ranges) else {
                 return false;
             };
             // Both editors keep the first selection as the primary one.

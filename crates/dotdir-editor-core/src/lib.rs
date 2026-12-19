@@ -270,3 +270,117 @@ mod tests {
         assert_eq!(text.to_string(), "ab cd");
     }
 }
+
+/// Keep each part's byte span separate for hit testing, including multibyte labels.
+pub fn hint_label(
+    h: &lsp_types::InlayHint,
+    text: &Rope,
+) -> Option<(usize, String, Vec<Range<usize>>)> {
+    let at = offset_at(text, h.position)?;
+    let mut label = String::new();
+    if h.padding_left == Some(true) {
+        label.push(' ');
+    }
+    let mut parts = Vec::new();
+    let mut append = |s: &str| {
+        let start = label.len();
+        label.push_str(s);
+        parts.push(start..label.len());
+    };
+    match &h.label {
+        lsp_types::InlayHintLabel::String(s) => append(s),
+        lsp_types::InlayHintLabel::LabelParts(items) => {
+            for part in items {
+                append(&part.value);
+            }
+        }
+    }
+    if parts.iter().all(Range::is_empty) || label.chars().any(char::is_control) {
+        return None;
+    }
+    if h.padding_right == Some(true) {
+        label.push(' ');
+    }
+    Some((at, label, parts))
+}
+
+pub fn merge_labels<T: Clone, K: Eq + std::hash::Hash>(
+    groups: &[Vec<T>],
+    key: impl Fn(&T) -> (usize, K),
+) -> Vec<T> {
+    let mut seen = std::collections::HashSet::new();
+    let mut labels: Vec<_> = groups
+        .iter()
+        .flatten()
+        .filter(|item| seen.insert(key(item)))
+        .cloned()
+        .collect();
+    labels.sort_by_key(|item| key(item).0);
+    labels
+}
+
+/// Decorations are independent layers. Preserve empty attachment anchors,
+/// overlaps and provider order. Invalid endpoints invalidate just this layer.
+pub fn decoration_range(text: &Rope, range: lsp_types::Range) -> Option<Range<usize>> {
+    let start = offset_at(text, range.start)?;
+    let end = offset_at(text, range.end)?;
+    (start <= end).then_some(start..end)
+}
+
+/// Validate the whole selection update before the view mutates any cursors.
+/// Endpoints here are anchor and active, even when the selection runs backward.
+pub fn selections(text: &Rope, ranges: &[lsp_types::Range]) -> Option<Vec<(Range<usize>, bool)>> {
+    if !(1..=1024).contains(&ranges.len()) {
+        return None;
+    }
+    ranges
+        .iter()
+        .map(|r| {
+            let anchor = offset_at(text, r.start)?;
+            let active = offset_at(text, r.end)?;
+            Some((anchor.min(active)..anchor.max(active), active < anchor))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    fn span(start: u32, end: u32) -> lsp_types::Range {
+        lsp_types::Range::new(Position::new(0, start), Position::new(0, end))
+    }
+    #[test]
+    fn overlapping_layers_and_reversed_cursors() {
+        let text = Rope::from("e\u{301}🦀abc");
+        assert_eq!(decoration_range(&text, span(0, 4)), Some(0..7));
+        assert_eq!(decoration_range(&text, span(2, 5)), Some(3..8));
+        assert_eq!(decoration_range(&text, span(2, 2)), Some(3..3));
+        assert_eq!(decoration_range(&text, span(4, 2)), None);
+        assert_eq!(
+            selections(&text, &[span(4, 2), span(5, 6)]),
+            Some(vec![(3..7, true), (8..9, false)])
+        );
+        assert!(selections(&text, &[span(0, 1), span(3, 4)]).is_none());
+        let plan = Plan::prepare(
+            &text,
+            [
+                (Position::new(0, 0), Position::new(0, 2), "X".into()),
+                (Position::new(0, 5), Position::new(0, 6), "YZ".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan.text, "X🦀aYZ");
+        assert_eq!(
+            (plan.offsets.translate(7), plan.offsets.translate(9)),
+            (5, 8)
+        );
+    }
+    #[test]
+    fn merge_keeps_distinct_labels_at_the_same_anchor() {
+        let groups = vec![vec![(3, "a"), (0, "b")], vec![(3, "a"), (3, "c")]];
+        assert_eq!(
+            merge_labels(&groups, |item| *item),
+            vec![(0, "b"), (3, "a"), (3, "c")]
+        );
+    }
+}
