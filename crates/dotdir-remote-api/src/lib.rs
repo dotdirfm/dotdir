@@ -192,6 +192,11 @@ pub enum UploadPublication {
 }
 
 pub trait Backend: Send + Sync {
+    /// Last known health of the shared metadata session. Never probe the
+    /// network or wait for a request from the rendering thread.
+    fn metadata_connected(&self) -> bool {
+        true
+    }
     fn upload_publication(&self) -> UploadPublication;
 
     fn entries(&self, path: &str, cancel: &CancelToken) -> Result<Vec<Entry>>;

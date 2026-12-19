@@ -713,6 +713,13 @@ impl Directory {
         }
     }
 
+    pub(crate) fn cancel_listing(&mut self) {
+        self.cancel.cancel();
+        self.generation += 1;
+        self.loading = false;
+        self.previous_listing = None;
+    }
+
     pub(crate) fn loading_cancel(&self) -> CancelToken {
         self.cancel.clone()
     }
@@ -1776,6 +1783,22 @@ mod tests {
         directory.navigate(remote);
         let (display, retained) = directory.into_display(Instant::now());
         assert!(retained.is_none() && display.entries.is_empty());
+    }
+
+    #[test]
+    fn cancelled_listing_ignores_late_results_and_preserves_selection() {
+        let mut d = numbered_directory(4);
+        d.cursor = 2;
+        let before = d.entries.clone();
+        d.begin_loading();
+        let token = d.loading_cancel();
+        let generation = d.generation;
+        d.cancel_listing();
+        d.apply(generation, Ok(vec![]));
+        assert!(token.is_cancelled());
+        assert!(!d.loading);
+        assert!(std::sync::Arc::ptr_eq(&before, &d.entries));
+        assert_eq!(d.cursor, 2);
     }
 
     #[test]

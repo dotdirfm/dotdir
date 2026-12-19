@@ -2008,3 +2008,10 @@ search-remote-progress = { $status } · SFTP { $bytes } Б · { $elapsed } мс
 search-remote-limit = Достигнут предел поиска по SSH (50 000 объектов, 64 уровня, 4 МиБ на файл, всего 64 МиБ).
 search-remote-changed = Удалённый файл изменился во время поиска.
 search-remote-no-replace = Поиск с заменой недоступен по SSH. Откройте нужные файлы для редактирования.
+
+sftp-cancelled = Чтение папки отменено.
+sftp-connecting = Подключение SFTP · Отмена
+sftp-authenticating = Вход по SFTP · Отмена
+sftp-connected = SFTP подключён · Переподключить
+sftp-disconnected = Нет связи по SFTP · Переподключить
+sftp-failed = SFTP недоступен · Повторить чтение

@@ -1999,3 +1999,10 @@ search-remote-progress = { $status } · SFTP { $bytes } 字节 · { $elapsed } �
 search-remote-limit = 已达到 SSH 搜索限制（50,000 项、64 层、每个文件 4 MiB、总计 64 MiB）。
 search-remote-changed = 搜索期间远程文件已更改。
 search-remote-no-replace = SSH 不支持搜索并替换。请逐个打开匹配项进行编辑。
+
+sftp-cancelled = 已取消读取文件夹。
+sftp-connecting = SFTP 正在连接 · 取消
+sftp-authenticating = SFTP 正在验证身份 · 取消
+sftp-connected = SFTP 已连接 · 重新连接
+sftp-disconnected = SFTP 已断开 · 重新连接
+sftp-failed = SFTP 不可用 · 重试读取目录

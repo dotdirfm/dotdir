@@ -186,6 +186,13 @@ fn done(r: Reply) -> Result<()> {
     Ok(())
 }
 impl Backend for Client {
+    fn metadata_connected(&self) -> bool {
+        match self.session.try_lock() {
+            Ok(session) => session.as_ref().is_some_and(|s| s.healthy),
+            Err(std::sync::TryLockError::WouldBlock) => true,
+            Err(_) => false,
+        }
+    }
     fn upload_publication(&self) -> UploadPublication {
         self.mode
     }

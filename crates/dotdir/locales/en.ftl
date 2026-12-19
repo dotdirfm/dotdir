@@ -5778,3 +5778,16 @@ search-remote-limit = SSH search limit reached (50,000 entries, 64 levels, 4 MiB
 search-remote-changed = The remote file changed during the search.
 # Replace dialog validation for read-only SSH search results.
 search-remote-no-replace = Search and replace is unavailable over SSH. Open individual matches to edit them.
+
+# The user stopped a folder listing.
+sftp-cancelled = Folder listing cancelled.
+# Panel action during a remote directory request.
+sftp-connecting = SFTP connecting · Cancel
+# Panel action while SSH requests authentication.
+sftp-authenticating = SFTP authenticating · Cancel
+# Panel action to open a new SFTP connection.
+sftp-connected = SFTP connected · Reconnect
+# Panel action when the shared SFTP worker is unavailable.
+sftp-disconnected = SFTP disconnected · Reconnect
+# Retry only the last directory listing, never a file transfer.
+sftp-failed = SFTP unavailable · Retry listing

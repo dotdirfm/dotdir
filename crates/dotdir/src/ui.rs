@@ -932,6 +932,35 @@ impl DotDir {
         use gpui_kit::component::tooltip::Tooltip;
         let location = self.pane_location(pane);
         let directory = self.directory(pane);
+        if let Some(d) = directory
+            && let Location::Provider(path) = &d.path
+            && path.scheme() == "sftp"
+            && let Some(state) = self.mount_status(path)
+        {
+            use crate::filesystems::MountStatus;
+            let (id, generation) = (d.id, d.generation);
+            let label = match state {
+                MountStatus::Authenticating if d.loading => tr_static!("sftp-authenticating"),
+                _ if d.loading => tr_static!("sftp-connecting"),
+                _ if d.error.is_some() => tr_static!("sftp-failed"),
+                MountStatus::Connected => tr_static!("sftp-connected"),
+                _ => tr_static!("sftp-disconnected"),
+            };
+            return Some(
+                div().ml_auto().child(
+                    div()
+                        .id(("sftp-status", pane))
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child(label)
+                        .on_click(move |_, _, cx| {
+                            let _ =
+                                owner.update(cx, |this, cx| this.retry_listing(id, generation, cx));
+                        }),
+                ),
+            );
+        }
         let retained = directory
             .and_then(|d| d.retained_path(std::time::Instant::now()))
             .and_then(Location::local);
