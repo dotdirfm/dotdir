@@ -857,13 +857,13 @@ impl DotDir {
             self.focus_modal(window, cx);
         }
         self.sync_previews(window, cx);
-        if self
+        let now = std::time::Instant::now();
+        for terminal in self
             .terminals
             .iter()
             .chain(self.terminal_bridge.editors.values())
-            .any(|t| t.dirty.swap(false, Ordering::Relaxed))
         {
-            changed = true;
+            changed |= terminal.poll_output(now);
         }
         let logs_changed = if matches!(self.modal, Some(Modal::ExtensionLogs)) {
             let revision = self.extension_logs.revision();
