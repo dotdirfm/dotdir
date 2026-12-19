@@ -1330,6 +1330,7 @@ impl DotDir {
                         PromptKind::ArchiveCache => {
                             Some(tr_static!("dialogs-render-modal-minutes"))
                         }
+                        PromptKind::SshForward(_) => Some(tr_static!("ssh-forward-ports")),
                         PromptKind::RemoteArchiveCache => {
                             Some(tr_static!("dialogs-render-modal-megabytes"))
                         }

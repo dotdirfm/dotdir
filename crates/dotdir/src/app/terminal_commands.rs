@@ -1,6 +1,90 @@
 use super::*;
 
 impl DotDir {
+    pub(super) fn ssh_forward(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tunnel) = &self.ssh_forward {
+            let title = crate::tr!(
+                "ssh-forward-owner",
+                name = tunnel.profile.name.clone(),
+                host = tunnel.profile.field("host").to_owned()
+            );
+            let route = format!(
+                "127.0.0.1:{} → 127.0.0.1:{}",
+                tunnel.ports.local, tunnel.ports.remote
+            );
+            let info = if tunnel.failed() {
+                format!("{route}\n{}", tr_static!("ssh-forward-failed"))
+            } else {
+                route
+            };
+            let answer = w.prompt(
+                PromptLevel::Info,
+                &title,
+                Some(&info),
+                &[
+                    PromptButton::cancel(crate::tr!("dialogs-render-modal-cancel")),
+                    PromptButton::new(crate::tr!("ssh-forward-stop")),
+                    PromptButton::new(crate::tr!("ssh-forward-retry")),
+                ],
+                cx,
+            );
+            cx.spawn_in(w, async move |this, cx| {
+                let Ok(choice @ (1 | 2)) = answer.await else {
+                    return;
+                };
+                let _ = this.update_in(cx, |app, _, cx| {
+                    let Some(tunnel) = app.ssh_forward.take() else {
+                        return;
+                    };
+                    let profile = tunnel.profile.clone();
+                    let ports = tunnel.ports;
+                    drop(tunnel);
+                    if choice == 2 {
+                        if !app.settings.remote_connections.contains(&profile) {
+                            return app.error(tr_static!("ssh-select"), cx);
+                        }
+                        match dotdir_remote::forward::Forward::start(profile, ports) {
+                            Ok(next) => app.ssh_forward = Some(next),
+                            Err(e) => app.report_error(tr_static!("ssh-forward"), &e, cx),
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let Location::Provider(path) = self.pane_location(self.active) else {
+            return self.error(tr_static!("ssh-select"), cx);
+        };
+        let Some(profile) = self
+            .settings
+            .remote_connections
+            .iter()
+            .find(|p| {
+                path.scheme() == "sftp"
+                    && p.protocol == "sftp"
+                    && path.mount_root().is_some_and(|m| m.name() == Some(&p.name))
+            })
+            .cloned()
+        else {
+            return self.error(tr_static!("ssh-select"), cx);
+        };
+        let title = crate::tr!(
+            "ssh-forward-owner",
+            name = profile.name.clone(),
+            host = profile.field("host").to_owned()
+        );
+        self.prompt(
+            PromptKind::SshForward(profile),
+            &title,
+            crate::tr!("ssh-forward-info"),
+            "8080:3000".into(),
+            w,
+            cx,
+        );
+    }
+
     pub(super) fn ssh_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Location::Provider(path) = self.pane_location(self.active) else {
             return self.error(tr_static!("ssh-select"), cx);

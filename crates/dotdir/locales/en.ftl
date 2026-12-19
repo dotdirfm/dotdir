@@ -5815,3 +5815,20 @@ crumb-parent-opposite = Open Containing Folder in Opposite Panel
 crumb-copy-path = Copy Path
 # Copy only the name of the clicked breadcrumb.
 crumb-copy-name = Copy Name
+
+# Command palette action to create or manage the window's SSH tunnel.
+ssh-forward = SSH: Local Port Forwarding
+# Forwarding dialog title. $name is the saved connection and $host its SSH host or alias.
+ssh-forward-owner = Port forwarding · { $name } ({ $host })
+# Explanation before starting an SSH listener. Both local and remote addresses are loopback.
+ssh-forward-info = Forward 127.0.0.1 to the remote 127.0.0.1 using SSH keys. Each client connects on demand. Run this command again to stop or retry. Closing the window stops forwarding.
+# Input label for two port numbers separated by a literal colon.
+ssh-forward-ports = Local port:remote port
+# Validation error for the two colon-separated TCP port numbers.
+ssh-forward-invalid = Enter two ports from 1 to 65535, for example 8080:3000.
+# Warning if a client failed to connect through the active forward.
+ssh-forward-failed = A connection failed. Check SSH key access, host verification and the remote service.
+# Button that closes the listener and its SSH connections.
+ssh-forward-stop = Stop forwarding
+# Button to recreate the listener and close existing client connections.
+ssh-forward-retry = Restart forwarding

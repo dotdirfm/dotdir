@@ -147,6 +147,38 @@ fn interaction_split(cx: &mut TestAppContext) {
         })
     });
     wait(cx, |a| a.directory(0).is_some_and(|d| d.entries.len() >= 4));
+    // Exercise the actual command and localized management buttons without
+    // initiating a connection to the network.
+    let addr = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            a.settings.remote_connections.push(
+                serde_json::from_str(r#"{"protocol":"sftp","name":"mount","host":"fixture"}"#)
+                    .unwrap(),
+            );
+            a.run("ssh-forward", w, cx);
+            assert!(a.has_dialog());
+            a.dialog_input.update(cx, |input, cx| {
+                input.set_value(format!("{}:3000", addr.port()), w, cx)
+            });
+            a.accept_modal(w, cx);
+            assert!(a.ssh_forward.is_some());
+        })
+    });
+    for answer in [
+        crate::tr!("ssh-forward-retry"),
+        crate::tr!("ssh-forward-stop"),
+    ] {
+        assert!(std::net::TcpListener::bind(addr).is_err());
+        cx.dispatch_action(command("ssh-forward"));
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer(&answer);
+        cx.run_until_parked();
+    }
+    assert!(std::net::TcpListener::bind(addr).is_ok());
     let (listing, selected) = cx.update(|_, cx| {
         app.update(cx, |a, _| {
             let dir = a.directory_mut(0).unwrap();

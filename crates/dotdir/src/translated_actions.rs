@@ -49,6 +49,7 @@ pub(crate) fn title(original: &str) -> &str {
         "Extensions: Start or Continue Bisect" => tr_static!("bisect"),
         "Extensions: Reset Bisect" => tr_static!("bisect-reset"),
         "SSH: New Connection" => tr_static!("ssh-connect"),
+        "SSH: Local Port Forwarding" => tr_static!("ssh-forward"),
         "SSH: Open Terminal" => tr_static!("ssh-terminal"),
         "Remote Connections" => tr_static!("action-remote-connections"),
         "Copy Item Under Cursor" => tr_static!("action-copy-item-under-cursor"),

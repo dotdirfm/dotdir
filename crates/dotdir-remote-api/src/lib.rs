@@ -9,6 +9,7 @@ use url::Url;
 use zeroize::Zeroizing;
 pub mod askpass;
 mod client;
+pub mod forward;
 pub mod ssh;
 pub mod wire;
 #[derive(schemars::JsonSchema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

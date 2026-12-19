@@ -95,6 +95,7 @@ impl DotDir {
             "undo-files" => self.undo_files(window, cx),
             "bisect" => self.bisect_command(false, window, cx),
             "bisect-reset" => self.bisect_command(true, window, cx),
+            "ssh-forward" => self.ssh_forward(window, cx),
             "ssh-terminal" => self.ssh_terminal(window, cx),
             "ssh-connect" => self.open_ssh_form(window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),

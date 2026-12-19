@@ -323,6 +323,7 @@ impl DotDir {
                     .configure_archive_generation(Arc::new(crate::archive_registry::generation));
                 filesystems
             },
+            ssh_forward: None,
             ssh_requests: VecDeque::new(),
             password_requests: VecDeque::new(),
             folder_sizes: FolderSizes::default(),

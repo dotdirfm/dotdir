@@ -2019,3 +2019,12 @@ crumb-parent-tab = 在新标签页中打开所在文件夹
 crumb-parent-opposite = 在另一面板中打开所在文件夹
 crumb-copy-path = 复制路径
 crumb-copy-name = 复制名称
+
+ssh-forward = SSH: 本地端口转发
+ssh-forward-owner = 端口转发 · { $name } ({ $host })
+ssh-forward-info = 使用 SSH 密钥将本地 127.0.0.1 转发至远程 127.0.0.1。客户端按需连接。再次执行此命令可停止或重启转发。关闭窗口将停止转发。
+ssh-forward-ports = 本地端口:远程端口
+ssh-forward-invalid = 请输入两个介于 1 和 65535 之间的端口，例如 8080:3000。
+ssh-forward-failed = 连接失败。请检查 SSH 密钥、主机验证和远程服务。
+ssh-forward-stop = 停止转发
+ssh-forward-retry = 重启转发

@@ -1494,6 +1494,24 @@ drafts stay in the editor. If a save loses its connection, check the remote file
 before retrying. The server may already have applied the change. DotDir checks
 the remote revision on a manual retry.
 
+To reach a development server through SSH, open its SFTP folder and run
+**SSH: Local Port Forwarding** from the command palette. Enter `8080:3000`
+to reach the remote service on port 3000 at `http://127.0.0.1:8080`.
+The listener and destination both use IPv4 loopback. Other users on the
+local machine may be able to reach that listener. Keep service authentication
+enabled.
+
+Each window can own one forward. Run the command again from any pane in that
+window to inspect the route, restart it or stop it. Closing the window stops
+the forward. Restarting disconnects existing clients. SFTP and terminal sessions
+stay independent.
+
+The listener opens immediately. Each client starts a separate system OpenSSH
+connection on demand, up to 16 at once. The host must already be verified, key
+authentication must work without a password prompt and the server must permit
+TCP forwarding. DotDir disables SSH agent forwarding. If the service refuses a
+connection, the management dialog shows a warning.
+
 Press **Alt+F7** in an SFTP folder to search by name or content. Switch to the
 results pane and use **F3** to preview or **F4** to edit at the matching line.
 Search visits up to 50,000 entries and 64 directory levels. Content reads allow

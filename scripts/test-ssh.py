@@ -61,12 +61,16 @@ async def main(base):
             if (dest_host, dest_port) == ("127.0.0.1", port):
                 jumps += 1
                 return True
-            return False
+            return (dest_host, dest_port) == ('127.0.0.1', echo_port)
 
         def public_key_auth_supported(self):
             return True
 
-        def validate_public_key(self, username, key):
+        async def validate_public_key(self, username, key):
+            if username == 'slow':
+                (base / 'authenticating').touch()
+                await asyncio.sleep(30)
+                return False
             return username in ('sample', 'files') and key == identity.convert_to_public()
 
     async def shell(process):
@@ -80,12 +84,22 @@ async def main(base):
         else:
             process.exit(1)
 
-    async with await asyncssh.create_server(
+    async def echo(reader, writer):
+        try:
+            if await reader.readexactly(4) == b'ping':
+                writer.write(b'pong')
+                await writer.drain()
+                await reader.read()
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(echo, '127.0.0.1', 0) as service, await asyncssh.create_server(
         Fixture, '127.0.0.1', 0, server_host_keys=[host],
         sftp_factory=lambda channel: Interrupted(channel, chroot=os.fsencode(root)),
         process_factory=shell,
     ) as server:
         port = server.get_port()
+        echo_port = service.sockets[0].getsockname()[1]
         for name, key in [('known_hosts', host), ('rotated', rotated)]:
             (base / name).write_bytes(f'[127.0.0.1]:{port} '.encode() + key.export_public_key())
         # First contact must present the actual fingerprint to the helper.
@@ -121,6 +135,20 @@ Host fixture via-jump files-only
         )
         if await child.wait() or dropped != {"listing", "preview", "upload", "ack"} or not jumps or (root / 'fixture.txt').read_bytes() != b'saved remotely':
             raise SystemExit(f'SSH fixture failed: {dropped}')
+        # Hold an independent SFTP channel through refusal, cancellation and retry.
+        known = base / 'known_hosts'
+        known.write_bytes(f'[127.0.0.1]:{port} '.encode() + host.export_public_key())
+        async with asyncssh.connect('127.0.0.1', port, username='sample', client_keys=[identity],
+                                    known_hosts=str(known), config=None, agent_path=None) as session:
+            async with session.start_sftp_client() as sftp:
+                await sftp.stat('fixture.txt')
+                forward = await asyncio.create_subprocess_exec(
+                    'cargo', 'test', '--locked', '-p', 'dotdir-remote-api', '--lib',
+                    'forwarding_fixture', '--', '--ignored', '--nocapture',
+                    env={**os.environ, 'DOTDIR_TEST_SSH_CONFIG': str(config), 'DOTDIR_TEST_ECHO': str(echo_port)})
+                if await forward.wait():
+                    raise SystemExit('SSH forwarding fixture failed')
+                assert (await sftp.stat('fixture.txt')).size == len(b'saved remotely')
         assert published == [b"/fixture.txt", b"/lost-ack"], published
         assert (root / "lost-ack").read_bytes() == b"new"
 
