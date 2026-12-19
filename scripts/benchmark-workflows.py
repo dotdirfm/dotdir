@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import platform
 import queue
+import re
+import sys
 import statistics
 import subprocess
 import tempfile
@@ -75,19 +77,51 @@ def summary(values):
             "p95": sorted(values)[math.ceil(.95*len(values))-1]}
 
 
+def ssh_sample():
+    output = subprocess.check_output(
+        [sys.executable, Path(__file__).with_name("test-ssh.py")],
+        stderr=subprocess.STDOUT, text=True)
+    fields = {k: int(v) for line in output.splitlines() if line.startswith("SFTP loopback ")
+              for k, v in re.findall(r"(\w+)=(\d+)", line)}
+    return {key: fields[key] for key in ("handshake_us", "list_1000_us", "payload_bytes", "read_us")}
+
+
+def markdown(report, baseline):
+    lines = ["# Desktop workflow measurements", "",
+             f"{report['commit']} · {report['build']} · {report['platform']} · {report['machine']} · {report['cpus']} CPUs",
+             "", "Fresh and reused profiles share OS caches. Budgets are exploratory. Changes compare p95.",
+             "", "Dataset | Metric | n | Median | p95 | Budget | Change",
+             "--- | --- | ---: | ---: | ---: | ---: | ---:"]
+    for case, result in report["results"].items():
+        previous = baseline.get("results", {}).get(case, {}).get("summary", {})
+        budgets = {"key_ms": 16, "startup_to_listing_ms": 800 if case.endswith("first") else 400,
+                   "worker_ms": {"10000": 150, "100000": 1000}.get(case.split("-")[0])}
+        for name, metric in result["summary"].items():
+            old = previous.get(name, {}).get("p95")
+            change = f"{metric['p95']/old-1:+.1%}" if old else "—"
+            lines.append(f"{case} | {name} | {metric['n']} | {metric['median']:.2f} | "
+                         f"{metric['p95']:.2f} | {budgets.get(name) or '—'} | {change}")
+    return "\n".join(lines)+"\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--entries", type=int, nargs="+", default=[10000, 100000])
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--output", type=Path, default=Path("target/workflow.json"))
+    parser.add_argument("--ssh", action="store_true")
+    parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
+    baseline = json.loads(args.baseline.read_text()) if args.baseline else {}
     binary = args.binary.resolve()
     assert args.samples > 0 and all(1 <= n <= 100000 for n in args.entries)
     report = dict(platform=platform.platform(), machine=platform.machine(), cpus=os.cpu_count(),
                   commit=subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip(),
                   build=binary.parent.name, sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                   results={})
+    if baseline and any(baseline[k] != report[k] for k in ("machine", "platform", "cpus", "build")):
+        parser.error("baseline must use the same platform, CPU count and build type")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for count in args.entries:
@@ -108,6 +142,13 @@ def main():
                 report["results"][f"{count}-{phase}"] = dict(raw=rows, summary=stats)
                 args.output.write_text(json.dumps(report, indent=2)+"\n")
                 print(count, phase, {k:round(v["median"],2) for k,v in stats.items()},flush=True)
+
+    if args.ssh:
+        rows = [ssh_sample() for _ in range(args.samples)]
+        report["results"]["sftp-loopback"] = dict(raw=rows, summary={
+            k: summary([r[k] for r in rows]) for k in rows[0]})
+        args.output.write_text(json.dumps(report, indent=2)+"\n")
+    args.output.with_suffix(".md").write_text(markdown(report, baseline))
 
 
 if __name__ == "__main__":
