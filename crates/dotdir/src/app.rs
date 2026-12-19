@@ -147,7 +147,7 @@ pub(crate) mod webview_tabs;
 mod window_lifecycle;
 mod workspace_trust;
 pub(crate) use messages::{FileTab, Message, PendingExtension, PositionSource};
-pub(crate) use panes::{OppositeFile, Pane, Tab, TabContent, TabStripScroll};
+pub(crate) use panes::{BreadcrumbScroll, OppositeFile, Pane, Tab, TabContent, TabStripScroll};
 
 fn vscode_running() -> &'static str {
     tr_static!("app-vscode-running-running-vs-code-extension")
@@ -610,6 +610,7 @@ pub(crate) struct DotDir {
     pub modal_focus: FocusHandle,
     pub overlay_focus: FocusHandle,
     pub panes: [Pane; 2],
+    pub breadcrumb_scrolls: [std::cell::RefCell<BreadcrumbScroll>; 2],
     pub tab_strip_scrolls: [TabStripScroll; 2],
     pub(crate) file_press: Option<crate::panels::FilePress>,
     pub(crate) file_tab_hover: Option<crate::panels::TabHover>,

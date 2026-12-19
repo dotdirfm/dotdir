@@ -735,7 +735,7 @@ impl DotDir {
         }
         let browser = self.browser(pane).expect("directory tab").clone();
         let d = browser.current();
-        let breadcrumbs = self.render_breadcrumbs(pane, &d.path, false, cx);
+        let breadcrumbs = self.render_breadcrumbs(pane, &d.path, false, window, cx);
         let mut header = div()
             .flex()
             .flex_shrink_0()

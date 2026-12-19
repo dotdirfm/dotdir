@@ -2021,3 +2021,10 @@ extension-report-copy = Копировать показатели
 diagnostics-bisect = Найти сбойное расширение
 diagnostics-back = Расширения
 diagnostics-copy-logs = Копировать журнал
+
+crumb-open-tab = Открыть в новой вкладке
+crumb-open-opposite = Открыть на другой панели
+crumb-parent-tab = Открыть папку файла в новой вкладке
+crumb-parent-opposite = Открыть папку файла на другой панели
+crumb-copy-path = Копировать путь
+crumb-copy-name = Копировать имя

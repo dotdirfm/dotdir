@@ -2012,3 +2012,10 @@ extension-report-copy = 复制指标
 diagnostics-bisect = 二分排查
 diagnostics-back = 扩展
 diagnostics-copy-logs = 复制日志
+
+crumb-open-tab = 在新标签页中打开
+crumb-open-opposite = 在另一面板中打开
+crumb-parent-tab = 在新标签页中打开所在文件夹
+crumb-parent-opposite = 在另一面板中打开所在文件夹
+crumb-copy-path = 复制路径
+crumb-copy-name = 复制名称

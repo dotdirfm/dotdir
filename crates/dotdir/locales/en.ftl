@@ -5802,3 +5802,16 @@ diagnostics-bisect = Bisect
 diagnostics-back = Extensions
 # Copy the raw extension log, separate from the metrics.
 diagnostics-copy-logs = Copy logs
+
+# Open the clicked breadcrumb folder in another tab of this pane.
+crumb-open-tab = Open in New Tab
+# Open the clicked breadcrumb folder in the other file pane.
+crumb-open-opposite = Open in Opposite Panel
+# Open the parent folder of the final file breadcrumb in a new tab.
+crumb-parent-tab = Open Containing Folder in New Tab
+# Open the parent folder of the final file breadcrumb in the other file pane.
+crumb-parent-opposite = Open Containing Folder in Opposite Panel
+# Copy the complete path up to the clicked breadcrumb, including its name.
+crumb-copy-path = Copy Path
+# Copy only the name of the clicked breadcrumb.
+crumb-copy-name = Copy Name

@@ -190,6 +190,7 @@ impl DotDir {
             overlay_focus: cx.focus_handle(),
             panes,
             tab_strip_scrolls: Default::default(),
+            breadcrumb_scrolls: Default::default(),
             file_press: None,
             file_tab_hover: None,
             panel_scrolls: HashMap::new(),
