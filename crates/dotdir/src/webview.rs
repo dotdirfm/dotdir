@@ -64,6 +64,28 @@ const BRIDGE: &str = r#"(()=>{
  });
  }});
 })()"#;
+// Compare the exact URL constructed for this panel. A reload may append
+// a revision query and a fragment, but may never change the resource.
+fn panel_document(page: &str, sender: &str) -> bool {
+    !page.is_empty() && sender.split(['?', '#']).next() == Some(page)
+}
+
+// Wry 0.58 uses the sending frame request on WKWebView and WebMessage
+// Source on WebView2. WebKitGTK reports the top-level page only, so this
+// check there cannot authenticate individual frames. Never use JSON to
+// establish sender identity.
+fn panel_event(page: &str, sender: &str, embedded: bool, body: &str) -> Option<Value> {
+    if !panel_document(page, sender) {
+        return None;
+    }
+    let value: Value = serde_json::from_str(body).ok()?;
+    match value.get("event")?.as_str()? {
+        "message" | "saveState" => Some(value),
+        "activate" | "palette" | "switchPanel" if embedded => Some(value),
+        _ => None,
+    }
+}
+
 struct Page {
     content: Arc<RwLock<Content>>,
     url: String,
@@ -99,14 +121,13 @@ impl Page {
         let resources = content.clone();
         let page = url.clone();
         let ready = emit.clone();
+        let sender_page = url.clone();
         let builder = WebViewBuilder::new()
             .with_incognito(true)
             .with_custom_protocol("dotdir".into(), move |_, request| {
                 resources.read().unwrap().serve(request.uri().path())
             })
-            .with_navigation_handler(move |target| {
-                target.split(['?', '#']).next() == Some(page.as_str())
-            })
+            .with_navigation_handler(move |target| panel_document(&page, &target))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, wry::PageLoadEvent::Finished) {
@@ -136,15 +157,12 @@ impl Page {
                     &BRIDGE.replace("__INITIAL_STATE__", &first["savedState"].to_string()),
                 )
                 .with_ipc_handler(move |request| {
-                    if let Ok(value) = serde_json::from_str::<Value>(request.body())
-                        && (value["event"] == "message"
-                            || value["event"] == "saveState"
-                            || embedded
-                                && matches!(
-                                    value["event"].as_str(),
-                                    Some("activate" | "palette" | "switchPanel")
-                                ))
-                    {
+                    if let Some(value) = panel_event(
+                        &sender_page,
+                        &request.uri().to_string(),
+                        embedded,
+                        request.body(),
+                    ) {
                         emit(value)
                     }
                 })
@@ -556,5 +574,36 @@ mod tests {
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             assert_eq!(content.serve(&path(&link)).status(), 404);
         }
+    }
+}
+
+#[test]
+fn panel_events_require_the_current_document() {
+    for page in ["dotdir://abc/index.html", "http://dotdir.abc/index.html"] {
+        for kind in ["message", "saveState", "activate", "palette", "switchPanel"] {
+            let body = json!({"event":kind,"origin":page}).to_string();
+            for suffix in ["", "?v=3", "#line", "?v=4#section"] {
+                let sender = format!("{page}{suffix}");
+                assert!(panel_event(page, &sender, true, &body).is_some());
+                assert_eq!(
+                    panel_event(page, &sender, false, &body).is_some(),
+                    matches!(kind, "message" | "saveState")
+                );
+            }
+            for sender in [
+                "",
+                "about:blank",
+                "dotdir://other/index.html",
+                "dotdir://abc/resource",
+                "http://dotdir.abc:9000/index.html",
+                "http://dotdir.abc.example/index.html",
+                "http://dotdir.abc/index.html/extra",
+            ] {
+                assert!(panel_event(page, sender, true, &body).is_none());
+            }
+        }
+        assert!(panel_event(page, page, true, "{}").is_none());
+        assert!(panel_event(page, page, true, "broken").is_none());
+        assert!(panel_event(page, page, true, r#"{"event":"ready"}"#).is_none());
     }
 }

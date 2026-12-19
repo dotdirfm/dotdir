@@ -173,6 +173,10 @@ Linux includes a standalone webview window for displays that cannot embed one.
 On macOS and Windows, only the standalone integration tests need this helper.
 For those tests, build with `cargo build -p dotdir --features standalone-webview`
 and point `DOTDIR_TEST_WEBVIEW_EXE` at the resulting executable.
+For the ignored Rust custom-editor tests, also set `DOTDIR_TEST_VSIX` to the
+signed VS Code Compatibility adapter package for your platform and
+`DOTDIR_TEST_PUBLIC_DER` to the matching Ed25519 public key in DER format.
+The same adapter variables are required for the cancelled untitled save test.
 
 Install the native TypeScript extension from **F11 → DotDir**. To build the
 standalone server for extension packaging, run `cargo dist extension typescript`.
