@@ -2,8 +2,8 @@ use super::*;
 use dotdir_editor_core::merge_labels;
 use gpui_kit::base::input::InjectionOwner;
 use gpui_kit::component::input::Rope;
-use lsp_types::{InlayHint as Hint, InlayHintLabel as Label};
 use lsp_types::Position;
+use lsp_types::{InlayHint as Hint, InlayHintLabel as Label};
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
@@ -305,7 +305,7 @@ impl DotDir {
 #[cfg(test)]
 #[core::prelude::v1::test]
 fn hints_keep_provider_order_at_equal_offsets() {
-    let a = (2, "a".into());
+    let a = (2, SharedString::from("a"));
     let b = (2, "b".into());
     let c = (1, "c".into());
     assert_eq!(
