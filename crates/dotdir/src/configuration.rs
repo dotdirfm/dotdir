@@ -123,6 +123,11 @@ impl Catalog {
     }
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
+        // Extensions enumerate these maps even with no configured excludes.
+        // Keep the adapter defaults separate from DotDir's search mask UI.
+        for key in ["search.exclude", "files.exclude"] {
+            catalog.defaults.insert(key.to_owned(), json!({}));
+        }
         catalog.declare("files","Files",&json!({"properties":{
             "files.hotExit":{
                 "title":tr_static!("configuration-builtin-hot-exit"),"scope":"application","type":"string",

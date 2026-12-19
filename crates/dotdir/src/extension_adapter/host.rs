@@ -125,6 +125,7 @@ pub(crate) fn optional_packages(
 }
 
 pub(crate) struct Host {
+    pub(super) metrics: super::diagnostics::Metrics,
     pub(super) listeners: std::collections::BTreeSet<u64>,
     save_id: u64,
     save_reply: Option<async_channel::Sender<SaveEdits>>,
@@ -153,6 +154,7 @@ impl Host {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         Self {
+            metrics: Default::default(),
             initialized: false,
             saving_process: 0,
             directory: None,
@@ -443,7 +445,11 @@ impl Host {
         let extension = invocation.extension.clone();
         let command = invocation.command.clone();
         self.send(Request::Run(invocation))?;
+        if let Some(row) = self.metrics.row(&extension) {
+            row.running(self.current);
+        }
         self.pending = Some(Pending {
+            started: Instant::now(),
             id,
             document: document.into(),
             version,
@@ -573,6 +579,14 @@ impl Host {
         let pending = self
             .pending
             .take_if(|p| self.routes.get(&p.extension) == Some(&id));
+        if let Some(p) = &pending {
+            self.finished_command(p, true);
+        }
+        for (ext, owner) in &self.routes {
+            if *owner == id {
+                self.metrics.stopped(ext);
+            }
+        }
         self.processes.remove(&id);
         self.routes.retain(|_, owner| *owner != id);
         self.listeners.remove(&id);
@@ -610,7 +624,12 @@ impl Host {
         self.listeners.clear();
         self.save_reply = None;
         self.initialized = false;
-        self.pending = None;
+        if let Some(p) = self.pending.take() {
+            self.finished_command(&p, true);
+        }
+        for ext in self.routes.keys() {
+            self.metrics.stopped(ext);
+        }
         self.processes.clear();
         self.routes.clear();
         self.unavailable.clear();
@@ -803,6 +822,15 @@ pub(crate) fn extension_node(node: &Path) -> Command {
     command.env(
         "DOTDIR_SERVICE_PROTOCOL",
         dotdir_extension_api::services::VERSION.to_string(),
+    );
+    command.env("DOTDIR_EDITOR_SELECTIONS", "1");
+    command.env(
+        "DOTDIR_HOST_METRICS",
+        if super::diagnostics::enabled() {
+            "1"
+        } else {
+            "0"
+        },
     );
     command.env("DOTDIR_INTERACTIVE_SERVICES", "1");
     command.env("DOTDIR_LOCAL_MUTATIONS", "1");

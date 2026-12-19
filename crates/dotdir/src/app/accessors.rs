@@ -1,6 +1,38 @@
 use super::*;
 
 impl DotDir {
+    pub(crate) fn mount_status(
+        &self,
+        path: &ProviderPath,
+    ) -> Option<crate::filesystems::MountStatus> {
+        self.filesystems.mount_status(path)
+    }
+
+    pub(crate) fn retry_listing(&mut self, id: u64, generation: u64, cx: &mut Context<Self>) {
+        let Some(d) = self
+            .directory_by_id(id)
+            .filter(|d| d.generation == generation)
+        else {
+            return;
+        };
+        let Location::Provider(p) = d.path.clone() else {
+            return;
+        };
+        if p.scheme() != "sftp" {
+            return;
+        }
+        if d.loading {
+            d.cancel_listing();
+            d.error = Some(tr_static!("sftp-cancelled").into());
+        } else if self.filesystems.reset_mount(&p) {
+            self.reload(id);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn extension_report(&self) -> String {
+        self.vscode_host.diagnostics()
+    }
     pub fn id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;

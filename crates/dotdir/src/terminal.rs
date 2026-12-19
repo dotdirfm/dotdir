@@ -116,6 +116,7 @@ struct PendingCommand {
 }
 
 pub struct Terminal {
+    parser: Arc<Mutex<Processor>>,
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
     pub prompt: completion::Prompt,
@@ -369,8 +370,9 @@ impl Terminal {
         let (tx, notifications) = mpsc::channel();
         let (grid, changed, exited) = (term.clone(), dirty.clone(), closed.clone());
         let capture = stream.clone();
+        let parser: Arc<Mutex<Processor>> = Arc::new(Mutex::new(Processor::new()));
+        let reader_parser = parser.clone();
         std::thread::spawn(move || {
-            let mut parser: Processor = Processor::new();
             let mut bytes = [0; 16384];
             loop {
                 match reader.read(&mut bytes) {
@@ -379,6 +381,7 @@ impl Terminal {
                         // Process a command-start marker before any output following
                         // it in the same read. The real PTY still handles all input.
                         let mut stream = capture.lock().unwrap();
+                        let mut parser = reader_parser.lock().unwrap();
                         let mut term = grid.lock().unwrap();
                         for part in bytes[..n].split_inclusive(|b| *b == 7) {
                             let echo = stream.feed(part);
@@ -392,6 +395,11 @@ impl Terminal {
                         changed.store(true, Ordering::Relaxed);
                     }
                 }
+            }
+            let mut parser = reader_parser.lock().unwrap();
+            if parser.sync_timeout().sync_timeout().is_some() {
+                parser.stop_sync(&mut *grid.lock().unwrap());
+                changed.store(true, Ordering::Release);
             }
             exited.store(true, Ordering::Relaxed);
             let _ = tx.send(());
@@ -421,6 +429,7 @@ impl Terminal {
             title,
             term,
             writer,
+            parser,
             master: Some(pair.master),
             virtual_io: None,
             child: Some(child),
@@ -1356,6 +1365,43 @@ mod tests {
         assert_eq!(terminal.exit_code(), Some(7));
     }
     #[test]
+    fn real_pty_flushes_during_silence_and_on_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut term = Terminal::configured(
+            1,
+            dir.path(),
+            &serde_json::json!({"shell":"/bin/sh","args":["-c",
+                "printf '\\033[?2026hSTALLED'; read -r line; printf '\\033[?2026hFINAL'"]}),
+            &[],
+        )
+        .unwrap();
+        let output = |t: &Terminal| {
+            t.snapshot()
+                .iter()
+                .flatten()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !output(&term).contains("STALLED") {
+            assert!(Instant::now() < deadline, "silent PTY did not flush");
+            term.poll_output(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!term.closed.load(Ordering::Relaxed));
+        term.write(b"\r").unwrap();
+        // Do not poll the parser again. Only the reader's EOF path can flush.
+        while !term.closed.load(Ordering::Relaxed) {
+            assert!(Instant::now() < deadline, "shell failed to exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let out = output(&term);
+        for marker in ["STALLED", "FINAL"] {
+            assert_eq!(out.matches(marker).count(), 1, "{out}");
+        }
+    }
+
+    #[test]
     fn real_pty_handles_ansi_output_and_resize() {
         let dir = tempfile::tempdir().unwrap();
         let mut terminal = Terminal::spawn(1, dir.path(), Some("/bin/sh")).unwrap();
@@ -1401,7 +1447,6 @@ impl Write for Input {
     }
 }
 struct Virtual {
-    parser: Processor,
     input: mpsc::Receiver<String>,
 }
 impl Terminal {
@@ -1433,10 +1478,8 @@ impl Terminal {
             size,
             master: None,
             child: None,
-            virtual_io: Some(Virtual {
-                parser: Processor::new(),
-                input,
-            }),
+            parser: Arc::new(Mutex::new(Processor::new())),
+            virtual_io: Some(Virtual { input }),
             dirty: Arc::new(AtomicBool::new(true)),
             closed: Arc::new(AtomicBool::new(false)),
             exit_code: None,
@@ -1459,16 +1502,39 @@ impl Terminal {
             _notifications: mpsc::channel().1,
         }
     }
+    // The PTY reader can block forever after DECSET 2026. Check VTE's
+    // current deadline on the existing maintenance tick, never a stale timer.
+    pub(crate) fn poll_output(&self, now: std::time::Instant) -> bool {
+        if let Ok(mut parser) = self.parser.try_lock()
+            && parser
+                .sync_timeout()
+                .sync_timeout()
+                .is_some_and(|deadline| now >= deadline)
+            && let Ok(mut term) = self.term.try_lock()
+        {
+            parser.stop_sync(&mut *term);
+            self.dirty.store(true, Ordering::Release);
+        }
+        self.dirty.swap(false, Ordering::Acquire)
+    }
+
     pub fn virtual_output(&mut self, text: &str) {
-        if let Some(io) = &mut self.virtual_io {
+        if self.virtual_io.is_some() {
             self.stream.lock().unwrap().progress.feed(text.as_bytes());
-            io.parser
+            self.parser
+                .lock()
+                .unwrap()
                 .advance(&mut *self.term.lock().unwrap(), text.as_bytes());
             self.dirty.store(true, Ordering::Relaxed);
         }
     }
     pub fn virtual_finish(&mut self, code: u32) {
         if self.virtual_io.is_some() {
+            let mut parser = self.parser.lock().unwrap();
+            if parser.sync_timeout().sync_timeout().is_some() {
+                parser.stop_sync(&mut *self.term.lock().unwrap());
+                self.dirty.store(true, Ordering::Release);
+            }
             self.exit_code = Some(code);
             self.closed.store(true, Ordering::Relaxed)
         }
@@ -1816,4 +1882,41 @@ fn waiting_command_stays_with_shell_until_next_prompt() {
     t.closed.store(true, Ordering::Relaxed);
     assert!(t.take_ready_command().is_err());
     assert!(t.take_ready_command().unwrap().is_none());
+}
+
+#[test]
+fn synchronized_output_obeys_current_deadline_and_eof() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "sync");
+    let line = |t: &Terminal| {
+        t.snapshot()[0]
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    let deadline = |t: &Terminal| {
+        t.parser
+            .lock()
+            .unwrap()
+            .sync_timeout()
+            .sync_timeout()
+            .unwrap()
+    };
+    t.virtual_output("a\x1b[?20");
+    t.virtual_output("26hb");
+    let first = deadline(&t);
+    assert_eq!(line(&t), "a");
+    t.virtual_output("\x1b[?2026lc");
+    assert_eq!(line(&t), "abc");
+    t.virtual_output("\x1b[?2026hd");
+    let second = deadline(&t);
+    t.poll_output(first.min(second - std::time::Duration::from_nanos(1)));
+    assert_eq!(line(&t), "abc");
+    assert!(t.poll_output(second));
+    assert!(!t.poll_output(second));
+    assert_eq!(line(&t), "abcd");
+    t.virtual_output("\x1b[?2026he");
+    t.virtual_finish(0);
+    assert_eq!(line(&t), "abcde");
 }

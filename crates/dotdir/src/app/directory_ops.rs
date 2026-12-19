@@ -50,6 +50,8 @@ impl DotDir {
                     &prefs,
                     settings_root.as_deref().or(canonical.as_deref()),
                 );
+                #[cfg(feature = "workflow-bench")]
+                let started = Instant::now();
                 let result = read_location_sorted_cancellable(
                     &path,
                     &filesystems,
@@ -58,6 +60,10 @@ impl DotDir {
                     &rules,
                     &cancel,
                 );
+                #[cfg(feature = "workflow-bench")]
+                if crate::workflow_bench() {
+                    eprintln!("workflow worker {}", started.elapsed().as_micros());
+                }
                 if cancel.is_cancelled() {
                     return;
                 }

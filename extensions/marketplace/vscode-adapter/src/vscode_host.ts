@@ -82,6 +82,8 @@ import {
   managedShowTextDocument,
   pickPaths,
   registerTextDocumentContentProvider,
+  syncSelection,
+  writableSelections,
   revealRange,
   setDecorations,
   setEditorOptions,
@@ -1163,6 +1165,7 @@ function registerOwnedProvider<T>(
 async function activatePackage(
   record: ExtensionRecord | undefined,
   caller?: ExtensionRecord,
+  reason: "command" | "event" | "restore" | "api" = "api",
 ): Promise<unknown> {
   if (!record) throw Error("Extension is unavailable in this host");
   if (record.active) return record.exports;
@@ -1171,6 +1174,8 @@ async function activatePackage(
   }
   if (caller?.activating) caller.waiting.add(record);
   try {
+    const started =
+      !record.activating && process.env.DOTDIR_HOST_METRICS === "1" ? performance.now() : undefined;
     record.activating ??= Promise.resolve()
       .then(() =>
         commandLog.run(record.metadata.id, async () => {
@@ -1214,6 +1219,14 @@ async function activatePackage(
       )
       .finally(() => {
         record.activating = undefined;
+        if (started !== undefined)
+          send({
+            type: "activation_metric",
+            extension: record.metadata.id,
+            reason: caller ? "dependency" : reason,
+            elapsed: Math.round(performance.now() - started),
+            failed: !record.active,
+          });
       });
     return await record.activating;
   } finally {
@@ -1692,7 +1705,7 @@ function collectEditorEdits(
 }
 
 function textEditor(job: Job, snapshot: Snapshot) {
-  return {
+  const editor = {
     ...editorState(snapshot),
     setDecorations,
     insertSnippet,
@@ -1716,7 +1729,9 @@ function textEditor(job: Job, snapshot: Snapshot) {
       );
       const applied = ack.then((updated) => {
         if (!updated) return false;
-        Object.assign(this, editorState(updated));
+        const next = editorState(updated);
+        this.document = next.document;
+        syncSelection(this, next.selection);
         return true;
       });
       job.transactions.push(applied);
@@ -1724,6 +1739,7 @@ function textEditor(job: Job, snapshot: Snapshot) {
       return applied;
     },
   };
+  return writableSelections(editor);
 }
 
 // These optional workbench surfaces have no consumer here. Allow extensions
@@ -2915,7 +2931,7 @@ async function run(request: import("./generated.js").Invocation) {
   try {
     const record = extensions.get(request.extension);
     if (!record) throw new Error(`Extension is not enabled in this host: ${request.extension}`);
-    await activatePackage(record);
+    await activatePackage(record, undefined, "command");
     await api.commands.executeCommand(
       request.command,
       ...desktopCommandArguments(Object.hasOwn(request, "args") ? [request.args] : []),

@@ -84,7 +84,9 @@ impl Form {
 impl DotDir {
     fn find_root(&self) -> Location {
         let location = self.pane_location(self.active);
-        if location.archive_source().is_some() {
+        if location.archive_source().is_some()
+            || matches!(&location, Location::Provider(p) if p.scheme()=="sftp")
+        {
             location
         } else {
             self.search_root().into()
@@ -555,6 +557,10 @@ impl DotDir {
             o,
         )?;
         if self.find.replace {
+            anyhow::ensure!(
+                !q.roots.iter().any(|r| matches!(r, Location::Provider(_))),
+                tr_static!("search-remote-no-replace")
+            );
             anyhow::ensure!(
                 !self.search_content.read(cx).value().is_empty() && self.find.options.mode != 2,
                 "Replacement requires a text or regular expression search"
@@ -1038,7 +1044,7 @@ fn search_scopes(
         ),
     ] {
         if let Some(path) = path
-            && !matches!(path, Location::Provider(_))
+            && !matches!(&path, Location::Provider(p) if p.scheme()!="sftp" || p.mount_root().is_none())
             && !scopes.iter().any(|(_, v)| v.as_ref() == Some(&path))
         {
             scopes.push((label, Some(path)));

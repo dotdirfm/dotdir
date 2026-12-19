@@ -156,19 +156,31 @@ impl DotDir {
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
         };
-        if self.jump_in_active_document(pane, &path, position, window, cx) {
+        // F4 after F3 must acquire an editable remote snapshot. Never replace
+        // an existing editable document, which may have an unsaved draft.
+        let edit_remote = matches!(
+            &source,
+            PositionSource::RemoteResult {
+                readonly: false,
+                ..
+            }
+        );
+        if !edit_remote && self.jump_in_active_document(pane, &path, position, window, cx) {
             return;
         }
         // Clicking an inactive results pane can leave the destination editor
         // focused. It is still a result visit, not a definition from that editor.
+        let view_only = matches!(&source, PositionSource::RemoteResult { readonly: true, .. });
         let (encoding, history, after) = match source {
             PositionSource::Definition => {
                 (None, self.document_history(cx), self.preview_origin(pane))
             }
-            PositionSource::Result(encoding) => (encoding, Default::default(), None),
+            PositionSource::Result(encoding) | PositionSource::RemoteResult { encoding, .. } => {
+                (encoding, Default::default(), None)
+            }
         };
         let existing = self.panes[pane].tabs.iter().position(|tab| {
-            matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path)
+            matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path && !(edit_remote && self.documents[&id].readonly))
         });
         let index = if let Some(index) = existing.or_else(|| {
             self.panes[pane]
@@ -209,7 +221,7 @@ impl DotDir {
         self.release_unused_documents(cx);
         self.set_tab(pane, index, window, cx);
         // Archive rewrites currently encode text as UTF-8. Keep other encodings read-only.
-        let readonly = encoding.is_some() && path.archive_source().is_some();
+        let readonly = view_only || (encoding.is_some() && path.archive_source().is_some());
         let target = encoding.map_or(FileTab::Existing(id), |e| FileTab::EncodedPreview(id, e));
         self.open_document_into(pane, path, readonly, target, window, cx);
     }

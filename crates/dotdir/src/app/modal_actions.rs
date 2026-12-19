@@ -202,6 +202,16 @@ impl DotDir {
                         cx,
                     )?;
                 }
+                PromptKind::SshForward(profile) => {
+                    let ports = dotdir_remote::forward::Ports::parse(&value)
+                        .context(tr_static!("ssh-forward-invalid"))?;
+                    anyhow::ensure!(
+                        self.settings.remote_connections.contains(&profile),
+                        tr_static!("ssh-select")
+                    );
+                    self.ssh_forward =
+                        Some(dotdir_remote::forward::Forward::start(profile, ports)?);
+                }
                 PromptKind::RemoteArchiveCache => {
                     let megabytes = value
                         .trim()

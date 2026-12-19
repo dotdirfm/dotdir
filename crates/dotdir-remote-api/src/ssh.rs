@@ -19,7 +19,7 @@ fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-pub fn arguments(p: &Profile, terminal: Option<&[String]>) -> Result<Vec<String>> {
+pub(super) fn transport_options(p: &Profile) -> Result<Vec<String>> {
     let host = p.field("host");
     ensure!(
         p.protocol == "sftp" && (valid_name(host) || host.parse::<std::net::Ipv6Addr>().is_ok()),
@@ -44,6 +44,12 @@ pub fn arguments(p: &Profile, terminal: Option<&[String]>) -> Result<Vec<String>
         let port = p.field("port").parse::<std::num::NonZeroU16>()?;
         args.extend(["-p".into(), port.to_string()]);
     }
+    Ok(args)
+}
+
+pub fn arguments(p: &Profile, terminal: Option<&[String]>) -> Result<Vec<String>> {
+    let mut args = transport_options(p)?;
+    let host = p.field("host");
     if let Some(parts) = terminal {
         ensure!(
             parts.iter().all(|s| component(s)),

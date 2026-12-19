@@ -5621,8 +5621,14 @@ ssh-select = Open an SSH / SFTP folder first.
 # Confirm remote shell startup. $host is the OpenSSH host name or alias.
 ssh-terminal-confirm = Open an SSH shell on { $host }?
 
-# Message when the installed remote provider does not support SFTP.
-ssh-install-remote = Install or update Remote Connections in F11 to use SSH.
+# SSH is unavailable. $minimum is the first supported Remote Connections version.
+ssh-install-remote = Install or enable Remote Connections { $minimum } or later in F11 to use SSH.
+
+# SSH sign-in warning. $installed is the active provider version and $minimum is the required version.
+ssh-update-remote = Remote Connections { $installed } can time out while you enter a password. Update to { $minimum } or later in F11, then reconnect.
+
+# Opens the extension listing so the user can review the update before installing it.
+ssh-manage-remote = Open Remote Connections in F11
 
 # F1 command explaining warnings in the selected filename or current editor line.
 unicode-inspect = Inspect Unicode Warnings
@@ -5761,3 +5767,68 @@ ssh-continue = Continue
 
 # OpenSSH requested the account password again after an unsuccessful attempt.
 ssh-retry = Password rejected. Try again.
+
+# Search error when the chosen provider cannot be traversed or no mount was selected.
+search-unsupported-root = Choose a local folder, an archive or a folder on one SSH connection.
+# Search progress. $status is the localized search summary, $bytes counts downloaded file content and $elapsed is total elapsed time in milliseconds.
+search-remote-progress = { $status } · SFTP { $bytes } B · { $elapsed } ms
+# Partial results notice when a remote file, depth, entry count or total download exceeds the search limit.
+search-remote-limit = SSH search limit reached (50,000 entries, 64 levels, 4 MiB per file, 64 MiB total).
+# Search error when an SSH file changes length after listing.
+search-remote-changed = The remote file changed during the search.
+# Replace dialog validation for read-only SSH search results.
+search-remote-no-replace = Search and replace is unavailable over SSH. Open individual matches to edit them.
+
+# The user stopped a folder listing.
+sftp-cancelled = Folder listing cancelled.
+# Panel action during a remote directory request.
+sftp-connecting = SFTP connecting · Cancel
+# Panel action while SSH requests authentication.
+sftp-authenticating = SFTP authenticating · Cancel
+# Panel action to open a new SFTP connection.
+sftp-connected = SFTP connected · Reconnect
+# Panel action when the shared SFTP worker is unavailable.
+sftp-disconnected = SFTP disconnected · Reconnect
+# Retry only the last directory listing, never a file transfer.
+sftp-failed = SFTP unavailable · Retry listing
+
+# Heading for per-extension timings and counts. Host IDs identify shared processes.
+extension-inspector = VS Code command hosts · shared processes · times in ms
+# Copy numerical diagnostics without raw extension logs.
+extension-report-copy = Copy metrics
+# Start interactive extension troubleshooting.
+diagnostics-bisect = Bisect
+# Return to the marketplace from extension logs.
+diagnostics-back = Extensions
+# Copy the raw extension log, separate from the metrics.
+diagnostics-copy-logs = Copy logs
+
+# Open the clicked breadcrumb folder in another tab of this pane.
+crumb-open-tab = Open in New Tab
+# Open the clicked breadcrumb folder in the other file pane.
+crumb-open-opposite = Open in Opposite Panel
+# Open the parent folder of the final file breadcrumb in a new tab.
+crumb-parent-tab = Open Containing Folder in New Tab
+# Open the parent folder of the final file breadcrumb in the other file pane.
+crumb-parent-opposite = Open Containing Folder in Opposite Panel
+# Copy the complete path up to the clicked breadcrumb, including its name.
+crumb-copy-path = Copy Path
+# Copy only the name of the clicked breadcrumb.
+crumb-copy-name = Copy Name
+
+# Command palette action to create or manage the window's SSH tunnel.
+ssh-forward = SSH: Local Port Forwarding
+# Forwarding dialog title. $name is the saved connection and $host its SSH host or alias.
+ssh-forward-owner = Port forwarding · { $name } ({ $host })
+# Explanation before starting an SSH listener. Both local and remote addresses are loopback.
+ssh-forward-info = Forward 127.0.0.1 to the remote 127.0.0.1 using SSH keys. Each client connects on demand. Run this command again to stop or retry. Closing the window stops forwarding.
+# Input label for two port numbers separated by a literal colon.
+ssh-forward-ports = Local port:remote port
+# Validation error for the two colon-separated TCP port numbers.
+ssh-forward-invalid = Enter two ports from 1 to 65535, for example 8080:3000.
+# Warning if a client failed to connect through the active forward.
+ssh-forward-failed = A connection failed. Check SSH key access, host verification and the remote service.
+# Button that closes the listener and its SSH connections.
+ssh-forward-stop = Stop forwarding
+# Button to recreate the listener and close existing client connections.
+ssh-forward-retry = Restart forwarding

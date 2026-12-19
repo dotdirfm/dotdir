@@ -478,10 +478,11 @@ fn custom_fixture(
     fs::create_dir(&package)?;
     fs::write(package.join("package.json"),json!({"name":"custom","publisher":"fixture","version":"1.0.0","main":"main.cjs","contributes":{"customEditors":[{"viewType":"fixture.edit","displayName":"Fixture","selector":[{"filenamePattern":"*.fixture"}]}]}}).to_string())?;
     fs::write(package.join("main.cjs"), source)?;
-    let settings = Settings {
+    let mut settings = Settings {
         enabled: vec!["fixture.custom".into()],
         ..Default::default()
     };
+    super::adapter::install_fixture(&root, &mut settings)?;
     let packages = discover(&root, &settings);
     let (send, recv) = mpsc::channel();
     let mut host = Host::new(
@@ -509,7 +510,7 @@ fn custom_fixture(
     Ok((temp, path, host, recv))
 }
 #[test]
-#[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
+#[ignore = "requires Node, DOTDIR_TEST_VSIX, DOTDIR_TEST_PUBLIC_DER and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
 fn custom_editor_text_changes() -> anyhow::Result<()> {
     use crate::{app::extension_documents::Request, extension_window::Event};
     use serde_json::json;
@@ -567,7 +568,7 @@ fn custom_editor_text_changes() -> anyhow::Result<()> {
     Ok(())
 }
 #[test]
-#[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
+#[ignore = "requires Node, DOTDIR_TEST_VSIX, DOTDIR_TEST_PUBLIC_DER and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
 fn custom_editor_two_native_views() -> anyhow::Result<()> {
     use crate::extension_window::Event;
     use serde_json::json;
@@ -660,7 +661,7 @@ fn custom_editor_two_native_views() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "requires Node.js 22.15 or newer"]
+#[ignore = "requires Node.js 22.15 or newer, DOTDIR_TEST_VSIX and DOTDIR_TEST_PUBLIC_DER"]
 fn cancelled_untitled_save_keeps_the_document_open() -> anyhow::Result<()> {
     use crate::app::extension_documents::Request;
     use crate::extension_window::Event;
@@ -694,10 +695,11 @@ fn cancelled_untitled_save_keeps_the_document_open() -> anyhow::Result<()> {
             };
         "#,
     )?;
-    let settings = Settings {
+    let mut settings = Settings {
         enabled: vec!["fixture.documents".into()],
         ..Default::default()
     };
+    super::adapter::install_fixture(&root, &mut settings)?;
     let packages = discover(&root, &settings);
     let (send, recv) = mpsc::channel();
     let mut host = Host::new(

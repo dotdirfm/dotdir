@@ -857,15 +857,16 @@ impl DotDir {
             self.focus_modal(window, cx);
         }
         self.sync_previews(window, cx);
-        if self
+        let now = std::time::Instant::now();
+        for terminal in self
             .terminals
             .iter()
             .chain(self.terminal_bridge.editors.values())
-            .any(|t| t.dirty.swap(false, Ordering::Relaxed))
         {
-            changed = true;
+            changed |= terminal.poll_output(now);
         }
         let logs_changed = if matches!(self.modal, Some(Modal::ExtensionLogs)) {
+            changed |= self.vscode_host.pending.is_some();
             let revision = self.extension_logs.revision();
             let changed = self.extension_log_revision != revision;
             self.extension_log_revision = revision;

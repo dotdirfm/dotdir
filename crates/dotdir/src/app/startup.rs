@@ -190,6 +190,7 @@ impl DotDir {
             overlay_focus: cx.focus_handle(),
             panes,
             tab_strip_scrolls: Default::default(),
+            breadcrumb_scrolls: Default::default(),
             file_press: None,
             file_tab_hover: None,
             panel_scrolls: HashMap::new(),
@@ -322,6 +323,7 @@ impl DotDir {
                     .configure_archive_generation(Arc::new(crate::archive_registry::generation));
                 filesystems
             },
+            ssh_forward: None,
             ssh_requests: VecDeque::new(),
             password_requests: VecDeque::new(),
             folder_sizes: FolderSizes::default(),
@@ -407,6 +409,75 @@ impl DotDir {
             this.panels_visible = true;
         }
         this.focus_pane(this.active, window, cx);
+        #[cfg(feature = "workflow-bench")]
+        if crate::workflow_bench() {
+            Probe::Listing.schedule(window, cx);
+        }
         this
+    }
+}
+
+// Included only in dedicated workflow benchmark builds. Success markers are
+// emitted on the frame after the expected state becomes visible to render.
+#[cfg(feature = "workflow-bench")]
+enum Probe {
+    Listing,
+    Key(Instant),
+    Editor(Instant),
+    Switch(Instant),
+}
+
+#[cfg(feature = "workflow-bench")]
+impl Probe {
+    fn schedule(self, w: &mut Window, cx: &mut Context<DotDir>) {
+        let view = cx.weak_entity();
+        w.on_next_frame(move |w, cx| {
+            let _ = view.update(cx, |app, cx| {
+                let next = match self {
+                    Self::Listing
+                        if (0..2).all(|p| {
+                            app.directory(p)
+                                .is_some_and(|d| !d.loading && d.error.is_none())
+                        }) =>
+                    {
+                        eprintln!("workflow listed");
+                        // Dispatch outside the entity update to allow key handlers to borrow it.
+                        w.defer(cx, |w, cx| {
+                            w.dispatch_keystroke(Keystroke::parse("end").unwrap(), cx);
+                        });
+                        Self::Key(Instant::now())
+                    }
+                    Self::Key(t)
+                        if app
+                            .directory(0)
+                            .is_some_and(|d| d.cursor > 0 && d.cursor + 1 == d.entries.len()) =>
+                    {
+                        eprintln!("workflow key {}", t.elapsed().as_micros());
+                        let started = Instant::now();
+                        app.open_document(
+                            0,
+                            crate::profile::config().join("probe.txt"),
+                            false,
+                            w,
+                            cx,
+                        );
+                        Self::Editor(started)
+                    }
+                    Self::Editor(t) if app.active_document().is_some() => {
+                        eprintln!("workflow editor {}", t.elapsed().as_micros());
+                        let started = Instant::now();
+                        app.set_tab(0, 0, w, cx);
+                        Self::Switch(started)
+                    }
+                    Self::Switch(t) if app.directory(0).is_some() => {
+                        eprintln!("workflow switch {}", t.elapsed().as_micros());
+                        return;
+                    }
+                    state => state,
+                };
+                next.schedule(w, cx);
+            });
+        });
+        w.refresh();
     }
 }

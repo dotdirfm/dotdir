@@ -103,13 +103,15 @@ export function startTransport() {
         configurationReplies.get(message.id)?.(message.result);
         configurationReplies.delete(message.id);
       } else if (message.type === "restore_panel") {
-        void restorePanel(message, () => activatePackage(extensions.get(message.extension)));
+        void restorePanel(message, () =>
+          activatePackage(extensions.get(message.extension), undefined, "restore"),
+        );
       } else if (message.type === "uri_callback") {
         void deliverCallback(message.extension, message.uri, true);
       } else if (message.type === "activate") {
         const record = extensions.get(message.extension);
         if (record) {
-          void activatePackage(record).catch((error) =>
+          void activatePackage(record, undefined, "event").catch((error) =>
             commandLog.run(message.extension, () =>
               console.error("Extension activation failed:", error),
             ),

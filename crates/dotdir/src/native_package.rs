@@ -800,7 +800,48 @@ fn localize_fields(value: &mut serde_json::Value, messages: &crate::vscode_nls::
     }
 }
 
+pub(crate) const REMOTE_ID: &str = "dotdirfm.remote";
+// 1.2.0 advertises SFTP but enforces the parser's ten-second handshake
+// timeout even while the user is answering a desktop password prompt.
+const SSH_MINIMUM: node_semver::Version = node_semver::Version::new(1, 2, 1);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SshRequirement {
+    Unavailable,
+    Update(node_semver::Version),
+}
+impl SshRequirement {
+    pub fn message(&self) -> String {
+        let minimum = SSH_MINIMUM.to_string();
+        match self {
+            Self::Unavailable => crate::tr!("ssh-install-remote", minimum = minimum),
+            Self::Update(installed) => crate::tr!(
+                "ssh-update-remote",
+                installed = installed.to_string(),
+                minimum = minimum
+            ),
+        }
+    }
+}
+
 impl Services {
+    // Consult the active registration, not merely the newest directory on disk.
+    pub fn ssh_requirement(&self) -> Option<SshRequirement> {
+        let version = self.remotes.get("sftp").and_then(|(_, owner)| {
+            if owner.id != REMOTE_ID {
+                return None;
+            }
+            self.matching(Capability::Filesystem)
+                .find(|(s, _)| *s == owner)
+                .and_then(|(_, manifest)| manifest["version"].as_str())
+                .and_then(crate::extension_inventory::version_key)
+        });
+        match version {
+            Some(v) if v >= SSH_MINIMUM => None,
+            Some(v) => Some(SshRequirement::Update(v)),
+            None => Some(SshRequirement::Unavailable),
+        }
+    }
     pub fn from_packages(
         directory: &Path,
         packages: &crate::extension_inventory::Packages,
@@ -893,8 +934,16 @@ impl Services {
             .iter()
             .map(|(scheme, (_, service))| {
                 let Service { id, root } = service.clone();
-                let ssh_prompts = id == "dotdirfm.remote" && scheme == "sftp";
-                let binary = Arc::new(move || provider_binary(&root, &id, Capability::Filesystem));
+                let ssh_prompts = id == REMOTE_ID && scheme == "sftp";
+                // Enforce the same minimum for restored tabs, direct URIs and
+                // background operations which never go through a connection form.
+                let blocked = ssh_prompts.then(|| self.ssh_requirement()).flatten();
+                let binary = Arc::new(move || {
+                    if let Some(reason) = &blocked {
+                        anyhow::bail!(reason.message());
+                    }
+                    provider_binary(&root, &id, Capability::Filesystem)
+                });
                 (
                     scheme.clone(),
                     crate::filesystems::RemotePackage {
@@ -1544,4 +1593,59 @@ fn independent_panels_require_valid_enabled_declarations() {
     );
     assert_eq!(errors.len(), 1);
     assert_eq!(active.panels().count(), 2);
+}
+
+#[test]
+fn ssh_minimum_tracks_active_provider_and_only_blocks_sftp() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let raw = include_str!("../../../extensions/marketplace/remote/extension.yaml");
+    let base = inventory_fixture(raw)?;
+    let inventory = |version: &str, enabled: bool| {
+        let mut manifest = base.clone();
+        manifest["version"] = version.into();
+        let packages = std::collections::BTreeMap::from([(
+            REMOTE_ID.to_owned(),
+            (
+                crate::extension_inventory::version_key(version),
+                dir.path().to_owned(),
+                manifest,
+            ),
+        )]);
+        let enabled = if enabled {
+            vec![REMOTE_ID.to_owned()]
+        } else {
+            vec![]
+        };
+        Services::from_packages(dir.path(), &packages, &enabled, |_| {})
+    };
+    assert_eq!(
+        Services::default().ssh_requirement(),
+        Some(SshRequirement::Unavailable)
+    );
+    assert_eq!(
+        inventory("1.2.1", false).ssh_requirement(),
+        Some(SshRequirement::Unavailable)
+    );
+    assert_eq!(
+        inventory("unknown", true).ssh_requirement(),
+        Some(SshRequirement::Unavailable)
+    );
+    for version in ["1.2.0", "1.2.1-rc.1"] {
+        let services = inventory(version, true);
+        let reason = services.ssh_requirement().unwrap();
+        assert!(matches!(reason, SshRequirement::Update(_)));
+        let packages = services.remote_packages();
+        let denied = reason.message();
+        assert_eq!((packages["sftp"].binary)().unwrap_err().to_string(), denied);
+        // Fixture root has no executable, other protocols still reach ordinary verification.
+        assert_ne!((packages["ftp"].binary)().unwrap_err().to_string(), denied);
+    }
+    for version in ["1.2.1", "1.2.1+build", "1.2.10", "1.10.0", "2.0.0"] {
+        assert_eq!(
+            inventory(version, true).ssh_requirement(),
+            None,
+            "{version}"
+        );
+    }
+    Ok(())
 }

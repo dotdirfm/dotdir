@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+workflow-bench = []
 visual-tests = ["gpui-kit/test-support"]
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]

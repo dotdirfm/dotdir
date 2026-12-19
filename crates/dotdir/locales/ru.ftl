@@ -1943,7 +1943,11 @@ ssh-connect = SSH: новое подключение
 ssh-terminal = SSH: открыть терминал
 ssh-select = Сначала откройте папку SSH / SFTP.
 ssh-terminal-confirm = Открыть терминал SSH на { $host }?
-ssh-install-remote = Для SSH установите или обновите расширение «Удалённые подключения» в F11.
+ssh-install-remote = Чтобы использовать SSH, установите или включите Remote Connections версии { $minimum } или новее в F11.
+
+ssh-update-remote = В Remote Connections { $installed } время ожидания может истечь при вводе пароля. Обновите расширение до версии { $minimum } или новее в F11 и подключитесь снова.
+
+ssh-manage-remote = Открыть Remote Connections в F11
 unicode-inspect = Проверить символы Юникода
 unicode-empty = Подозрительных символов нет.
 unicode-dismiss = Закрыть
@@ -1998,3 +2002,38 @@ ssh-trust = Доверять и подключиться
 ssh-continue = Продолжить
 
 ssh-retry = Пароль отклонён. Попробуйте ещё раз.
+
+search-unsupported-root = Выберите локальную папку, архив или папку в одном SSH-подключении.
+search-remote-progress = { $status } · SFTP { $bytes } Б · { $elapsed } мс
+search-remote-limit = Достигнут предел поиска по SSH (50 000 объектов, 64 уровня, 4 МиБ на файл, всего 64 МиБ).
+search-remote-changed = Удалённый файл изменился во время поиска.
+search-remote-no-replace = Поиск с заменой недоступен по SSH. Откройте нужные файлы для редактирования.
+
+sftp-cancelled = Чтение папки отменено.
+sftp-connecting = Подключение SFTP · Отмена
+sftp-authenticating = Вход по SFTP · Отмена
+sftp-connected = SFTP подключён · Переподключить
+sftp-disconnected = Нет связи по SFTP · Переподключить
+sftp-failed = SFTP недоступен · Повторить чтение
+
+extension-inspector = Общие процессы команд VS Code · время в мс
+extension-report-copy = Копировать показатели
+diagnostics-bisect = Найти сбойное расширение
+diagnostics-back = Расширения
+diagnostics-copy-logs = Копировать журнал
+
+crumb-open-tab = Открыть в новой вкладке
+crumb-open-opposite = Открыть на другой панели
+crumb-parent-tab = Открыть папку файла в новой вкладке
+crumb-parent-opposite = Открыть папку файла на другой панели
+crumb-copy-path = Копировать путь
+crumb-copy-name = Копировать имя
+
+ssh-forward = SSH: Перенаправление локального порта
+ssh-forward-owner = Перенаправление порта · { $name } ({ $host })
+ssh-forward-info = Перенаправление с 127.0.0.1 на удалённый 127.0.0.1 по SSH с ключом. Подключение по запросу клиента. Повторите команду для остановки или перезапуска. При закрытии окна перенаправление прекратится.
+ssh-forward-ports = Локальный порт:удалённый порт
+ssh-forward-invalid = Укажите два порта от 1 до 65535, например 8080:3000.
+ssh-forward-failed = Ошибка подключения. Проверьте ключ SSH, доверие к серверу и удалённый сервис.
+ssh-forward-stop = Остановить перенаправление
+ssh-forward-retry = Перезапустить перенаправление

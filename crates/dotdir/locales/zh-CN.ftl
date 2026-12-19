@@ -1934,7 +1934,11 @@ ssh-connect = SSH：新建连接
 ssh-terminal = SSH：打开终端
 ssh-select = 请先打开 SSH / SFTP 文件夹。
 ssh-terminal-confirm = 在 { $host } 上打开 SSH 终端？
-ssh-install-remote = 请在 F11 中安装或更新“远程连接”以使用 SSH。
+ssh-install-remote = 请在 F11 中安装或启用 Remote Connections { $minimum } 或更高版本以使用 SSH。
+
+ssh-update-remote = Remote Connections { $installed } 可能会在输入密码时超时。请在 F11 中更新至 { $minimum } 或更高版本，然后重新连接。
+
+ssh-manage-remote = 在 F11 中打开 Remote Connections
 unicode-inspect = 检查 Unicode 警告
 unicode-empty = 此处没有 Unicode 警告。
 unicode-dismiss = 关闭
@@ -1989,3 +1993,38 @@ ssh-trust = 信任并连接
 ssh-continue = 继续
 
 ssh-retry = 密码被拒绝，请重试。
+
+search-unsupported-root = 请选择本地文件夹、压缩包或单个 SSH 连接中的文件夹。
+search-remote-progress = { $status } · SFTP { $bytes } 字节 · { $elapsed } 毫秒
+search-remote-limit = 已达到 SSH 搜索限制（50,000 项、64 层、每个文件 4 MiB、总计 64 MiB）。
+search-remote-changed = 搜索期间远程文件已更改。
+search-remote-no-replace = SSH 不支持搜索并替换。请逐个打开匹配项进行编辑。
+
+sftp-cancelled = 已取消读取文件夹。
+sftp-connecting = SFTP 正在连接 · 取消
+sftp-authenticating = SFTP 正在验证身份 · 取消
+sftp-connected = SFTP 已连接 · 重新连接
+sftp-disconnected = SFTP 已断开 · 重新连接
+sftp-failed = SFTP 不可用 · 重试读取目录
+
+extension-inspector = VS Code 命令宿主 · 共享进程 · 耗时（毫秒）
+extension-report-copy = 复制指标
+diagnostics-bisect = 二分排查
+diagnostics-back = 扩展
+diagnostics-copy-logs = 复制日志
+
+crumb-open-tab = 在新标签页中打开
+crumb-open-opposite = 在另一面板中打开
+crumb-parent-tab = 在新标签页中打开所在文件夹
+crumb-parent-opposite = 在另一面板中打开所在文件夹
+crumb-copy-path = 复制路径
+crumb-copy-name = 复制名称
+
+ssh-forward = SSH: 本地端口转发
+ssh-forward-owner = 端口转发 · { $name } ({ $host })
+ssh-forward-info = 使用 SSH 密钥将本地 127.0.0.1 转发至远程 127.0.0.1。客户端按需连接。再次执行此命令可停止或重启转发。关闭窗口将停止转发。
+ssh-forward-ports = 本地端口:远程端口
+ssh-forward-invalid = 请输入两个介于 1 和 65535 之间的端口，例如 8080:3000。
+ssh-forward-failed = 连接失败。请检查 SSH 密钥、主机验证和远程服务。
+ssh-forward-stop = 停止转发
+ssh-forward-retry = 重启转发

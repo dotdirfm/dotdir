@@ -287,3 +287,9 @@ mod tests {
 
 #[cfg(feature = "visual-tests")]
 pub mod visual;
+
+#[cfg(feature = "workflow-bench")]
+fn workflow_bench() -> bool {
+    std::env::var_os("DOTDIR_CONFIG_DIR").is_some()
+        && std::env::var("DOTDIR_WORKFLOW_BENCH").as_deref() == Ok("1")
+}

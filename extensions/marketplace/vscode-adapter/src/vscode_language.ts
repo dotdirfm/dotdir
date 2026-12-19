@@ -19,6 +19,7 @@ import {
   liveGroups,
   managedOpenTextDocument,
   managedShowTextDocument,
+  writableSelections,
   revealRange,
   setDecorations,
   setEditorOptions,
@@ -821,7 +822,7 @@ class LanguageSession {
     // Nested VS Code getters have their own receiver.
     // oxlint-disable-next-line typescript/no-this-alias
     const session = this;
-    return {
+    const editor = {
       document,
       selection,
       viewColumn: 1,
@@ -858,6 +859,7 @@ class LanguageSession {
         });
       },
     };
+    return writableSelections(editor);
   }
 
   constructor(api: HostApi, providersOnly = false) {

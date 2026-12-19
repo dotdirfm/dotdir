@@ -1330,6 +1330,7 @@ impl DotDir {
                         PromptKind::ArchiveCache => {
                             Some(tr_static!("dialogs-render-modal-minutes"))
                         }
+                        PromptKind::SshForward(_) => Some(tr_static!("ssh-forward-ports")),
                         PromptKind::RemoteArchiveCache => {
                             Some(tr_static!("dialogs-render-modal-megabytes"))
                         }
@@ -1703,20 +1704,25 @@ impl DotDir {
                 );
             }
             Modal::ExtensionLogs => {
-                let log = self.extension_logs.snapshot();
-                let output = if log.is_empty() {
-                    text(tr_static!("dialogs-render-modal-no-extension-output-yet"))
-                        .text_color(p.muted)
-                } else {
-                    div().whitespace_normal().child(SharedString::from(log))
-                };
+                let output = div()
+                    .whitespace_normal()
+                    .child(SharedString::from(self.extension_logs.snapshot()));
+                content = content.child(tr_static!("extension-inspector")).child(
+                    div()
+                        .id("extension-metrics")
+                        .overflow_y_scroll()
+                        .max_h(window.viewport_size().height * 0.21)
+                        .font_family("Menlo")
+                        .text_size(px(11.))
+                        .child(SharedString::from(self.extension_report())),
+                );
                 content = content.child(
                     div()
                         .id("extension-log-output")
                         .track_scroll(&self.extension_log_scroll)
                         .overflow_y_scroll()
                         .h(px(400.))
-                        .max_h(window.viewport_size().height * 0.55)
+                        .max_h(window.viewport_size().height * 0.32)
                         .p(px(10.))
                         .border_1()
                         .border_color(p.inactive_outline())
@@ -1729,15 +1735,41 @@ impl DotDir {
                     div()
                         .flex()
                         .gap(px(8.))
+                        .flex_wrap()
+                        .child(self.button(
+                            "extension-report",
+                            tr_static!("extension-report-copy"),
+                            |this, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    this.extension_report(),
+                                ))
+                            },
+                            cx,
+                        ))
+                        .child(self.button(
+                            "diagnostics-reload",
+                            tr_static!("dialogs-render-modal-reload-extensions"),
+                            |this, _, cx| this.reload_shared_extensions(cx),
+                            cx,
+                        ))
+                        .child(self.button(
+                            "diagnostics-bisect",
+                            tr_static!("diagnostics-bisect"),
+                            |this, w, cx| {
+                                this.dismiss(w, cx);
+                                this.run("bisect", w, cx);
+                            },
+                            cx,
+                        ))
                         .child(self.button(
                             "extension-log-back",
-                            "Back to Extensions",
+                            tr_static!("diagnostics-back"),
                             |this, window, cx| this.open_marketplace(window, cx),
                             cx,
                         ))
                         .child(self.button(
                             "copy-extension-log",
-                            "Copy Logs",
+                            tr_static!("diagnostics-copy-logs"),
                             |this, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     this.extension_logs.snapshot(),

@@ -203,7 +203,12 @@ pub(super) fn start(
             let baseline = false;
             // Coalesce bursts. A full batch yields to GPUI before taking more.
             let queued = !rx.is_empty();
-            let first = if baseline {
+            // GPUI tests must only wake the scheduler from its owner thread.
+            // Poll worker completions on the test clock instead of registering a channel waker.
+            let first = if cfg!(test) && !queued {
+                cx.background_executor().timer(ACTIVE).await;
+                rx.try_recv().ok()
+            } else if baseline {
                 cx.background_executor().timer(ACTIVE).await;
                 None
             } else if queued {

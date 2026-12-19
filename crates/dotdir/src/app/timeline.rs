@@ -58,6 +58,11 @@ impl Drop for History {
     }
 }
 impl History {
+    #[cfg(test)]
+    pub(super) fn has_snapshots(&self) -> bool {
+        !self.local.loading && !self.local.rows.is_empty()
+    }
+
     pub fn title(&self) -> String {
         if self.local.all {
             return tr_static!("history-browse").into();

@@ -65,11 +65,13 @@ jobs:
           DOTDIR_REQUIRE_SFTP_SERVER: "1"
         run: |
           sudo apt-get update
-          sudo apt-get install -y openssh-client openssh-sftp-server python3-venv
+          sudo apt-get install -y openssh-client openssh-sftp-server python3-venv clangd
           python3 -m venv "$RUNNER_TEMP/ssh"
           "$RUNNER_TEMP/ssh/bin/pip" install asyncssh==2.24.2
           cargo test --locked -p dotdir-remote -p dotdir-remote-api --no-default-features --features sftp --lib
           "$RUNNER_TEMP/ssh/bin/python" scripts/test-ssh.py
+      - name: Exercise the opt-in SSH language server prototype on loopback
+        run: '"$RUNNER_TEMP/ssh/bin/python" scripts/lsp-comparison/test_ssh_bridge.py'
       - name: Check dotdir-storage dependency boundary
         run: |
           # Keep transitive package names at column zero, without tree glyphs.
@@ -115,3 +117,22 @@ jobs:
           # The executable only calls dotdir::run(). Fail if this suite ever moves again.
           cargo test --locked -p dotdir --lib | tee "$RUNNER_TEMP/desktop-tests.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/desktop-tests.log"
+      - name: Exercise split-pane input in isolated processes
+        run: |
+          for locale in en ru zh-CN; do
+            echo "split-pane input, locale=$locale" > "$RUNNER_TEMP/interaction-stage.txt"
+            DOTDIR_LOCALE="$locale" DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored --test-threads=1
+          done
+          # Only export a fixed assertion label. Native diagnostics can include local paths.
+          echo "negative control, F3 remapped to Edit" > "$RUNNER_TEMP/interaction-stage.txt"
+          if DOTDIR_TEST_BREAK_F3=1 DOTDIR_CONFIG_DIR="$(mktemp -d)" cargo test --locked -p dotdir --lib interaction_split -- --ignored --test-threads=1 > "$RUNNER_TEMP/control.log" 2>&1; then
+            echo 'The intentionally broken F3 binding was not detected'
+            exit 1
+          fi
+          grep -q 'F3 must open a read-only document' "$RUNNER_TEMP/control.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: interaction-stage
+          path: ${{ runner.temp }}/interaction-stage.txt
+          if-no-files-found: ignore

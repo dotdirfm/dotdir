@@ -531,6 +531,12 @@ impl Filesystems {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn install_test_connection(&self, path: &ProviderPath, connection: Connection) {
+        let mount = self.session_mount(path).unwrap();
+        *mount.connection.lock().unwrap().worker.lock().unwrap() = Some(connection);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn use_test_remote_credentials(&self, profiles: &[Profile], secret: &str) -> Result<()> {
         let cancel = CancelToken::new();
         for profile in profiles {
@@ -538,10 +544,51 @@ impl Filesystems {
             *provider.mounts[&profile.name]
                 .connection
                 .lock()
-                .expect("test connection lock") =
+                .expect("test connection lock")
+                .worker
+                .lock()
+                .unwrap() =
                 Some(profile.connect_with_secret(&test_remote_binary(), secret, &cancel)?);
         }
         Ok(())
+    }
+
+    fn session_mount(&self, path: &ProviderPath) -> Option<&Mount> {
+        self.remote
+            .get(path.scheme())?
+            .mounts
+            .get(path.parts.first()?)
+    }
+    // Rendering must never wait for DNS, host verification or password entry.
+    pub fn mount_status(&self, path: &ProviderPath) -> Option<MountStatus> {
+        let session = self.session_mount(path)?.connection.lock().ok()?.clone();
+        Some(
+            if session
+                .authenticating
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                MountStatus::Authenticating
+            } else {
+                match session.worker.try_lock() {
+                    Ok(slot) if slot.as_ref().is_some_and(|s| s.0.metadata_connected()) => {
+                        MountStatus::Connected
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => MountStatus::Connecting,
+                    _ => MountStatus::Disconnected,
+                }
+            },
+        )
+    }
+
+    // Rotate the cache only. Existing operations retain their original worker
+    // and revision tokens. Never retry a write or block the UI on child exit.
+    pub fn reset_mount(&self, path: &ProviderPath) -> bool {
+        let Some(mount) = self.session_mount(path) else {
+            return false;
+        };
+        let old = std::mem::take(&mut *mount.connection.lock().unwrap());
+        std::thread::spawn(move || drop(old));
+        true
     }
 
     pub fn connected_mount(&self, path: &ProviderPath) -> bool {
@@ -883,7 +930,21 @@ pub fn credential_namespace(settings_path: &Path) -> String {
 
 struct Mount {
     profile: Profile,
-    connection: Mutex<Option<Connection>>,
+    connection: Mutex<Arc<Session>>,
+}
+
+#[derive(Default)]
+struct Session {
+    worker: Mutex<Option<Connection>>,
+    authenticating: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MountStatus {
+    Connecting,
+    Authenticating,
+    Connected,
+    Disconnected,
 }
 
 struct RemoteProvider {
@@ -907,10 +968,15 @@ impl RemoteProvider {
     }
 
     fn connection(&self, mount: &Mount, cancel: &CancelToken) -> Result<Connection> {
-        let mut slot = mount
-            .connection
+        let session = mount.connection.lock().unwrap().clone();
+        let mut slot = session
+            .worker
             .lock()
             .map_err(|_| anyhow::anyhow!("Remote connection is unavailable"))?;
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
+        );
         if let Some(connection) = &*slot {
             return Ok(connection.clone());
         }
@@ -936,16 +1002,36 @@ impl RemoteProvider {
             && std::env::var_os("SSH_ASKPASS_REQUIRE").as_deref()
                 != Some(std::ffi::OsStr::new("never"))
         {
-            dotdir_remote::askpass::connect(
-                &binary,
-                &mount.profile,
-                &self.namespace,
-                cancel,
-                handler.clone(),
-            )?
+            dotdir_remote::askpass::connect(&binary, &mount.profile, &self.namespace, cancel, {
+                let session = Arc::downgrade(&session);
+                let handler = handler.clone();
+                Arc::new(move |prompt| {
+                    if let Some(s) = session.upgrade()
+                        && s.worker.try_lock().is_err()
+                    {
+                        s.authenticating
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    handler(prompt);
+                })
+            })
+            .inspect(|_| {
+                session
+                    .authenticating
+                    .store(false, std::sync::atomic::Ordering::Release)
+            })
+            .inspect_err(|_| {
+                session
+                    .authenticating
+                    .store(false, std::sync::atomic::Ordering::Release)
+            })?
         } else {
             mount.profile.connect(&binary, &self.namespace, cancel)?
         };
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
+        );
         *slot = Some(connection.clone());
         Ok(connection)
     }
@@ -975,9 +1061,13 @@ impl Provider for RemoteProvider {
                 .collect());
         }
         let (mount, parts) = self.mount(path)?;
-        Ok(self
-            .connection(mount, cancel)?
-            .entries(parts, cancel)?
+        let session = mount.connection.lock().unwrap().clone();
+        let entries = self.connection(mount, cancel)?.entries(parts, cancel)?;
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
+        );
+        Ok(entries
             .into_iter()
             .map(|entry| ProviderEntry {
                 name: entry.name,
@@ -994,6 +1084,8 @@ impl Provider for RemoteProvider {
         limit: usize,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
+        let (mount, _) = self.mount(path)?;
+        let session = mount.connection.lock().unwrap().clone();
         let file = self.open(path, cancel)?;
         ensure!(
             file.size <= limit as u64,
@@ -1004,6 +1096,10 @@ impl Provider for RemoteProvider {
         ensure!(
             data.len() as u64 == file.size,
             "Remote file changed during the read"
+        );
+        ensure!(
+            !cancel.is_cancelled() && Arc::ptr_eq(&session, &mount.connection.lock().unwrap()),
+            "Connection cancelled"
         );
         Ok(data)
     }
@@ -1178,6 +1274,38 @@ mod tests {
 
     fn address(uri: &str) -> ProviderPath {
         ProviderPath::parse(uri).unwrap().unwrap()
+    }
+
+    #[test]
+    fn reconnect_rotates_only_the_selected_mount_without_waiting_for_auth() {
+        let mut fs = Filesystems::new(Default::default());
+        let profiles = ["one", "two"].map(|name| Profile {
+            protocol: "sftp".into(),
+            name: name.into(),
+            fields: Default::default(),
+            credential_id: None,
+        });
+        fs.set_remote_profiles(&profiles, Path::new("settings.json"));
+        let [one, two] = ["one", "two"].map(|name| ProviderPath::root("sftp").child(name.into()));
+        let session = |p: &ProviderPath| {
+            fs.session_mount(p)
+                .unwrap()
+                .connection
+                .lock()
+                .unwrap()
+                .clone()
+        };
+        let old = session(&one);
+        let other = session(&two);
+        let _busy = old.worker.lock().unwrap();
+        assert_eq!(fs.mount_status(&one), Some(MountStatus::Connecting));
+        old.authenticating
+            .store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(fs.mount_status(&one), Some(MountStatus::Authenticating));
+        assert!(fs.reset_mount(&one));
+        assert_eq!(fs.mount_status(&one), Some(MountStatus::Disconnected));
+        assert!(!Arc::ptr_eq(&old, &session(&one)));
+        assert!(Arc::ptr_eq(&other, &session(&two)));
     }
 
     #[test]

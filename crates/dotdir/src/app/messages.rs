@@ -31,6 +31,10 @@ pub(crate) enum FileTab {
 pub(crate) enum PositionSource {
     Definition,
     Result(Option<&'static str>),
+    RemoteResult {
+        encoding: Option<&'static str>,
+        readonly: bool,
+    },
 }
 
 impl FileTab {

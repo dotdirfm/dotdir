@@ -1324,6 +1324,48 @@ mod recovery_tests {
             text: text.into(),
         }))
     }
+
+    #[test]
+    fn closing_one_window_preserves_other_windows_queued_draft() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.sqlite3");
+        let mut db = StateDb::open(&path)?;
+        let session = |id, text: &str| {
+            let mut s = WindowSession::from_settings(&Settings::default());
+            s.id = id;
+            s.panes[0].tabs = vec![draft("shared.rs".into(), text)];
+            s
+        };
+        let writer = super::writer::Writer::new(db.writer_connection()?);
+        let lock = rusqlite::Connection::open(&path)?;
+        lock.execute_batch("BEGIN IMMEDIATE")?;
+        for id in [1, 2] {
+            writer.schedule(session(id, "stale"), std::iter::empty())?;
+        }
+        writer.schedule(session(2, "other edit"), std::iter::empty())?;
+        lock.execute_batch("ROLLBACK")?;
+        writer.fence(1)?;
+        db.save_session(&session(1, "closing edit"), std::iter::empty(), None, None)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !db
+            .windows()?
+            .get(&2)
+            .is_some_and(|s| s.drafts().any(|d| &*d.text == "other edit"))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "second window checkpoint missing"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        writer.fence(2)?;
+        let reopened = StateDb::open(&path)?.windows()?;
+        for (id, expected) in [(1, "closing edit"), (2, "other edit")] {
+            assert_eq!(&*reopened[&id].drafts().next().unwrap().text, expected);
+        }
+        Ok(())
+    }
+
     #[test]
     fn busy_profile_reopens_and_preserves_exit_drafts() -> anyhow::Result<()> {
         use rusqlite::{Connection, Error, ErrorCode};

@@ -1,44 +1,130 @@
 use super::*;
 
 impl DotDir {
+    fn breadcrumb_hover(
+        &mut self,
+        pane: usize,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.breadcrumb_scrolls[pane].get_mut();
+        state.hovered = hovered;
+        let scroll = &mut state.scroll;
+        if hovered || state.menu.is_some() {
+            scroll.return_timer = None;
+        } else if scroll.manually_scrolled && scroll.return_timer.is_none() {
+            scroll.return_timer = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let _ = this.update_in(cx, |this, w, cx| {
+                    let state = this.breadcrumb_scrolls[pane].get_mut();
+                    if !state.hovered && state.menu.is_none() {
+                        state.scroll.return_to_active();
+                        w.refresh();
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+
+    fn breadcrumb_menu(
+        menu: PopupMenu,
+        app: &WeakEntity<Self>,
+        pane: usize,
+        path: &Location,
+        file: bool,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let popup = cx.entity();
+        let id = popup.entity_id();
+        let _ = app.update(cx, |this, _| {
+            let state = this.breadcrumb_scrolls[pane].get_mut();
+            state.menu = Some(id);
+            state.scroll.return_timer = None;
+        });
+        let owner = app.clone();
+        window
+            .subscribe(&popup, cx, move |_, _: &DismissEvent, w, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    let state = this.breadcrumb_scrolls[pane].get_mut();
+                    if state.menu == Some(id) {
+                        state.menu = None;
+                        let hovered = state.hovered;
+                        this.breadcrumb_hover(pane, hovered, w, cx);
+                    }
+                });
+            })
+            .detach();
+        let folder = if file {
+            path.parent()
+        } else {
+            Some(path.clone())
+        };
+        let menu = if let Some(folder) = folder {
+            let open = |label, target, new_tab| {
+                let owner = app.clone();
+                let folder = folder.clone();
+                PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        if !this.has_dialog() {
+                            this.open_panel_location(target, folder.clone(), new_tab, w, cx);
+                        }
+                    });
+                })
+            };
+            menu.item(open(
+                if file {
+                    tr_static!("crumb-parent-tab")
+                } else {
+                    tr_static!("crumb-open-tab")
+                },
+                pane,
+                true,
+            ))
+            .item(open(
+                if file {
+                    tr_static!("crumb-parent-opposite")
+                } else {
+                    tr_static!("crumb-open-opposite")
+                },
+                1 - pane,
+                false,
+            ))
+            .separator()
+        } else {
+            menu
+        };
+        let copy = |label, value: String| {
+            PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+            })
+        };
+        menu.item(copy(tr_static!("crumb-copy-path"), path.display()))
+            .item(copy(tr_static!("crumb-copy-name"), path.label()))
+    }
+
     pub(crate) fn render_breadcrumbs(
         &self,
         pane: usize,
         location: &Location,
         file: bool,
+        window: &mut Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = self.palette;
-        let bar = div()
-            .id(("breadcrumbs", pane))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .h(px(34.))
-            .min_w_0()
-            .flex_shrink_0()
-            .px(px(12.))
-            .border_b_1()
-            .border_color(p.inactive_outline())
-            .text_size(px(12.))
-            .overflow_hidden();
-        let mut ancestors = div()
-            .id("breadcrumb-ancestors")
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .min_w_0()
-            .overflow_hidden()
-            .overflow_x_scroll();
+        let mut row = div().flex().items_center().flex_shrink_0().gap(px(5.));
         let crumbs =
             std::iter::successors(Some(location.clone()), Location::parent).collect::<Vec<_>>();
         let depth = crumbs.len();
         let mut separator = "";
         for (index, path) in crumbs.into_iter().rev().enumerate() {
-            let last = index + 1 == depth;
+            let leaf = file && index + 1 == depth;
             let label = path.label();
-            let divider = (!separator.is_empty())
-                .then(|| text(separator).flex_shrink_0().text_color(p.muted));
+            if !separator.is_empty() {
+                row = row.child(text(separator).flex_shrink_0().text_color(p.muted));
+            }
             separator = if path
                 .archive_member()
                 .is_some_and(|member| member.as_os_str().is_empty())
@@ -52,42 +138,76 @@ impl DotDir {
             if index == 0 && label.ends_with(separator) {
                 separator = "";
             }
-            let caption = text(label.clone())
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis();
-            let crumb = if file && last {
-                caption.into_any_element()
-            } else {
+            let owner = cx.weak_entity();
+            let target = path.clone();
+            row = row.child(
                 div()
                     .id(("crumb", index))
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(p.accent))
-                    .child(caption)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.navigate(pane, path.clone(), window, cx)
-                    }))
-                    .into_any_element()
-            };
-            if last {
-                return bar
-                    .when(index > 0, |bar| bar.child(ancestors))
-                    .children(divider)
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .when(index > 0, |s| s.max_w(relative(0.5)))
-                            .child(crumb),
-                    );
-            }
-            ancestors = ancestors
-                .children(divider)
-                .child(div().flex_shrink_0().child(crumb));
+                    .flex_shrink_0()
+                    .aria_label(label.clone())
+                    .child(text(label).whitespace_nowrap())
+                    .when(!leaf, |s| {
+                        s.role(Role::Button)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(p.accent))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.navigate(pane, target.clone(), w, cx)
+                            }))
+                    })
+                    .context_menu(move |menu, w, cx| {
+                        Self::breadcrumb_menu(menu, &owner, pane, &path, leaf, w, cx)
+                    }),
+            );
         }
-        bar
+        let width = self.pane_widths(window)[pane];
+        let mut state = self.breadcrumb_scrolls[pane].borrow_mut();
+        if state.path.as_ref() != Some(location) || (width < state.width && state.menu.is_none()) {
+            state.scroll = Default::default();
+            state.path = Some(location.clone());
+            state.menu = None;
+        }
+        state.width = width;
+        // A zero-width final child anchors the actual end even if a single
+        // component is wider than the viewport. GPUI uses this frame's bounds.
+        state.scroll.follow(1, 0, cx.reduce_motion(), window);
+        let handle = state.scroll.handle.clone();
+        div()
+            .id(("breadcrumbs", pane))
+            .flex()
+            .items_center()
+            .h(px(34.))
+            .min_w_0()
+            .flex_shrink_0()
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.inactive_outline())
+            .text_size(px(12.))
+            .overflow_hidden()
+            .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
+                this.breadcrumb_hover(pane, *hovered, w, cx)
+            }))
+            .child(
+                div()
+                    .id("breadcrumb-path")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .overflow_hidden()
+                    .overflow_x_scroll()
+                    .track_scroll(&handle)
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, w, _| {
+                        let scroll = &mut this.breadcrumb_scrolls[pane].get_mut().scroll;
+                        let delta = event.delta.pixel_delta(w.line_height());
+                        if scroll.handle.max_offset().x > px(0.)
+                            && (delta.x != px(0.) || delta.y != px(0.))
+                        {
+                            scroll.manual_scroll();
+                        }
+                    }))
+                    .child(row)
+                    .child(div().w_0().flex_shrink_0()),
+            )
     }
 
     fn webview_body(
@@ -502,7 +622,7 @@ impl DotDir {
                         .scrollbar_renderer(&state, pane, id, cx.weak_entity());
                 state.update(cx, |editor, _| editor.set_scrollbar_renderer(scrollbar));
                 let code_action_gutter = !readonly && doc.path.local().is_some();
-                let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, cx);
+                let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, window, cx);
                 let status = if doc.saving() {
                     tr_static!("panels-render-pane-saving")
                 } else if doc.readonly {
@@ -886,7 +1006,7 @@ impl DotDir {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_breadcrumbs(pane, path, true, cx))
+                    .child(self.render_breadcrumbs(pane, path, true, window, cx))
                     .child(div().flex_1().min_h_0().child(view.clone()))
                     .into_any_element()
             }
@@ -903,7 +1023,7 @@ impl DotDir {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_breadcrumbs(pane, path, true, cx))
+                    .child(self.render_breadcrumbs(pane, path, true, window, cx))
                     .child(div().flex_1().min_h_0().child(view.clone()))
                     .into_any_element()
             }
@@ -918,7 +1038,7 @@ impl DotDir {
                 .min_h_0()
                 .when(active && !retained, |s| s.track_focus(&self.focus))
                 .key_context("PreviewPane")
-                .child(self.render_breadcrumbs(pane, path, true, cx))
+                .child(self.render_breadcrumbs(pane, path, true, window, cx))
                 .child(view.clone())
                 .child(
                     panel_status(p)
@@ -939,7 +1059,7 @@ impl DotDir {
                 .min_h_0()
                 .when(active && !retained, |s| s.track_focus(&self.focus))
                 .key_context("PreviewPane")
-                .child(self.render_breadcrumbs(pane, path, true, cx))
+                .child(self.render_breadcrumbs(pane, path, true, window, cx))
                 .child(
                     div().flex_1().min_h_0().overflow_hidden().child(
                         if let Some(image) = image {

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "rust-lang.rust-analyzer",
+    "version": "0.4.3159",
+    "url": "https://open-vsx.org/api/rust-lang/rust-analyzer/0.4.3159/file/rust-lang.rust-analyzer-0.4.3159.vsix",
+    "sha256": "547afd48774027d162e766a30af158ae08d98712bc2f7f954be5e48afea5f56a"
+  },
+  {
+    "id": "ms-python.python",
+    "version": "2026.14.0",
+    "url": "https://open-vsx.org/api/ms-python/python/2026.14.0/file/ms-python.python-2026.14.0.vsix",
+    "sha256": "ab95ae47f4ad9e0afac45c49195446a48b4239121f7ce44c8809ae1915203a6e"
+  },
+  {
+    "id": "ms-pyright.pyright",
+    "version": "1.1.402",
+    "url": "https://open-vsx.org/api/ms-pyright/pyright/1.1.402/file/ms-pyright.pyright-1.1.402.vsix",
+    "sha256": "7ffa5a8649fa800b282c25ad70ce290367e036238d52727da7cdcac3d57439e9"
+  },
+  {
+    "id": "dbaeumer.vscode-eslint",
+    "version": "3.0.34",
+    "url": "https://open-vsx.org/api/dbaeumer/vscode-eslint/3.0.34/file/dbaeumer.vscode-eslint-3.0.34.vsix",
+    "sha256": "ca5334d46f6a39079e751ef4601bfc9f86bc3a46483e87291ec609239d161308"
+  },
+  {
+    "id": "esbenp.prettier-vscode",
+    "version": "12.4.0",
+    "url": "https://open-vsx.org/api/esbenp/prettier-vscode/12.4.0/file/esbenp.prettier-vscode-12.4.0.vsix",
+    "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe"
+  },
+  {
+    "id": "eamodio.gitlens",
+    "version": "2026.12.180408",
+    "url": "https://open-vsx.org/api/eamodio/gitlens/2026.12.180408/file/eamodio.gitlens-2026.12.180408.vsix",
+    "sha256": "c8ebab20df37dd4a2d726595cd860b9699dea60d77f311f4908b7ece33245ba8"
+  },
+  {
+    "id": "usernamehw.errorlens",
+    "version": "3.30.0",
+    "url": "https://open-vsx.org/api/usernamehw/errorlens/3.30.0/file/usernamehw.errorlens-3.30.0.vsix",
+    "sha256": "b236000f50998b992289b2d354dcbd4fc99b64c75850eebcbb986f7a210c34f4"
+  },
+  {
+    "id": "EditorConfig.EditorConfig",
+    "version": "0.18.2",
+    "url": "https://open-vsx.org/api/EditorConfig/EditorConfig/0.18.2/file/EditorConfig.EditorConfig-0.18.2.vsix",
+    "sha256": "cbc0370ff204bc16d84a3ee6830536fc04355856fa0e895ab064e1a03cfcb84a"
+  },
+  {
+    "id": "mhutchie.git-graph",
+    "version": "1.30.0",
+    "url": "https://open-vsx.org/api/mhutchie/git-graph/1.30.0/file/mhutchie.git-graph-1.30.0.vsix",
+    "sha256": "a6baa3d5b6231035431d6338286e4de7e25ee214b58edee1c7e2c9423bdb552f"
+  },
+  {
+    "id": "yzhang.markdown-all-in-one",
+    "version": "3.6.2",
+    "url": "https://open-vsx.org/api/yzhang/markdown-all-in-one/3.6.2/file/yzhang.markdown-all-in-one-3.6.2.vsix",
+    "sha256": "75037cc2e0f940ead6cb2db25c5e6f139031885f7dc07d56abe1e0bc0781dd1a"
+  },
+  {
+    "id": "redhat.vscode-yaml",
+    "version": "2.1.2026121808",
+    "url": "https://open-vsx.org/api/redhat/vscode-yaml/2.1.2026121808/file/redhat.vscode-yaml-2.1.2026121808.vsix",
+    "sha256": "a7df73109354b8c8b6bc2dd41a81baf9d16da4535948079deda1ad56e0a5108c"
+  }
+]

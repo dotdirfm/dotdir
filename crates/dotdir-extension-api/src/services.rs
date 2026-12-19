@@ -108,6 +108,12 @@ pub enum Request {
         uri: String,
         values: Value,
     },
+    /// Editor selections in priority order. Start is the anchor, end the caret.
+    Selections {
+        uri: String,
+        version: u64,
+        ranges: Vec<lsp_types::Range>,
+    },
     Reveal {
         uri: String,
         range: lsp_types::Range,

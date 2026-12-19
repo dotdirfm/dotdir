@@ -1,4 +1,5 @@
 use super::*;
+use dotdir_editor_core::merge_labels;
 use gpui_kit::base::input::InjectionOwner;
 use gpui_kit::component::input::Rope;
 use lsp_types::Position;
@@ -29,31 +30,7 @@ struct Item {
 }
 
 fn display(h: &Hint, text: &Rope) -> Option<(usize, SharedString, Vec<Range<usize>>)> {
-    let at = extension_adapter::offset_at(text, h.position)?;
-    let mut label = String::new();
-    if h.padding_left == Some(true) {
-        label.push(' ');
-    }
-    let mut parts = Vec::new();
-    let mut append = |s: &str| {
-        let start = label.len();
-        label.push_str(s);
-        parts.push(start..label.len());
-    };
-    match &h.label {
-        Label::String(s) => append(s),
-        Label::LabelParts(items) => {
-            for part in items {
-                append(&part.value);
-            }
-        }
-    }
-    if parts.iter().all(Range::is_empty) || label.chars().any(char::is_control) {
-        return None;
-    }
-    if h.padding_right == Some(true) {
-        label.push(' ');
-    }
+    let (at, label, parts) = dotdir_editor_core::hint_label(h, text)?;
     Some((at, label.into(), parts))
 }
 
@@ -325,21 +302,10 @@ impl DotDir {
     }
 }
 
-fn merge_labels<T: Clone>(groups: &[Vec<T>], key: impl Fn(&T) -> (usize, SharedString)) -> Vec<T> {
-    let mut seen = std::collections::HashSet::new();
-    let mut labels: Vec<_> = groups
-        .iter()
-        .flatten()
-        .filter(|item| seen.insert(key(item)))
-        .cloned()
-        .collect();
-    labels.sort_by_key(|item| key(item).0);
-    labels
-}
 #[cfg(test)]
 #[core::prelude::v1::test]
 fn hints_keep_provider_order_at_equal_offsets() {
-    let a = (2, "a".into());
+    let a = (2, SharedString::from("a"));
     let b = (2, "b".into());
     let c = (1, "c".into());
     assert_eq!(

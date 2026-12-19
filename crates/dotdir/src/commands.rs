@@ -604,6 +604,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Panels,
     },
     Command {
+        id: "ssh-forward",
+        title: "SSH: Local Port Forwarding",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "ssh-terminal",
         title: "SSH: Open Terminal",
         key: "",

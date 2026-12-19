@@ -248,6 +248,15 @@ pub(crate) struct Pane {
 }
 
 #[derive(Default)]
+pub(crate) struct BreadcrumbScroll {
+    pub path: Option<Location>,
+    pub width: f32,
+    pub hovered: bool,
+    pub menu: Option<EntityId>,
+    pub scroll: TabStripScroll,
+}
+
+#[derive(Default)]
 pub(crate) struct TabStripScroll {
     pub handle: ScrollHandle,
     last_selected: Option<(usize, u64)>,
