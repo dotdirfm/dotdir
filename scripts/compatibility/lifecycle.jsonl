@@ -1,0 +1,11 @@
+{"id": "rust-lang.rust-analyzer", "version": "0.4.3159", "first": {"status": "failed", "reason": "process", "exit": 13}, "restart": {"status": "failed", "reason": "process", "exit": 13}}
+{"id": "ms-python.python", "version": "2026.14.0", "first": {"active": true, "registered": 23, "status": "passed"}, "restart": {"active": true, "registered": 23, "status": "passed"}}
+{"id": "ms-pyright.pyright", "version": "1.1.402", "first": {"stage": "activation", "status": "unavailable", "reason": "ERR_ACCESS_DENIED"}, "restart": {"stage": "activation", "status": "unavailable", "reason": "ERR_ACCESS_DENIED"}}
+{"id": "dbaeumer.vscode-eslint", "version": "3.0.34", "first": {"active": true, "registered": 6, "status": "passed"}, "restart": {"active": true, "registered": 6, "status": "passed"}}
+{"id": "esbenp.prettier-vscode", "version": "12.4.0", "first": {"active": true, "registered": 2, "status": "passed"}, "restart": {"active": true, "registered": 2, "status": "passed"}}
+{"id": "eamodio.gitlens", "version": "2026.12.180408", "first": {"stage": "activation", "status": "unavailable", "reason": "ERR_ACCESS_DENIED"}, "restart": {"stage": "activation", "status": "unavailable", "reason": "ERR_ACCESS_DENIED"}}
+{"id": "usernamehw.errorlens", "version": "3.30.0", "first": {"stage": "activation", "status": "failed", "reason": "TypeError"}, "restart": {"stage": "activation", "status": "failed", "reason": "TypeError"}}
+{"id": "EditorConfig.EditorConfig", "version": "0.18.2", "first": {"active": true, "registered": 1, "status": "passed"}, "restart": {"active": true, "registered": 1, "status": "passed"}}
+{"id": "mhutchie.git-graph", "version": "1.30.0", "first": {"active": true, "registered": 10, "status": "passed"}, "restart": {"active": true, "registered": 10, "status": "passed"}}
+{"id": "yzhang.markdown-all-in-one", "version": "3.6.2", "first": {"stage": "activation", "status": "failed", "reason": "TypeError"}, "restart": {"stage": "activation", "status": "failed", "reason": "TypeError"}}
+{"id": "redhat.vscode-yaml", "version": "2.1.2026121808", "first": {"active": true, "registered": 0, "stage": "dispose", "status": "failed", "reason": "Error"}, "restart": {"active": true, "registered": 0, "stage": "dispose", "status": "failed", "reason": "Error"}}
