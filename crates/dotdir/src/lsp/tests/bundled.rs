@@ -331,6 +331,10 @@ fn native_typescript_languages() {
 fn native_typescript_projects() {
     let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
     let service = crate::native_language::Service::test_for_app(&exe);
+    let mut filesystems = crate::filesystems::Filesystems::new(ExtensionLogs::default());
+    filesystems.configure_library_mounts(
+        crate::native_language::Registry::test(vec![service.clone()]).library_mounts(),
+    );
     let temp = tempfile::tempdir().unwrap();
     let (tx, rx) = mpsc::channel();
     let mut servers = LanguageServers::new(
@@ -437,8 +441,7 @@ fn native_typescript_projects() {
         assert!(uri_to_path(&link.target_uri).is_none());
         let target = buffer.source_location(&link.target_uri).unwrap();
         assert!(!target.editable());
-        let fs = crate::filesystems::Filesystems::new(ExtensionLogs::default());
-        let source = String::from_utf8(target.read_preview(&fs).unwrap()).unwrap();
+        let source = String::from_utf8(target.read_preview(&filesystems).unwrap()).unwrap();
         let pos = link.target_selection_range.start;
         assert!(
             source.lines().nth(pos.line as usize).unwrap()[pos.character as usize..]

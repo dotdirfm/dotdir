@@ -1467,10 +1467,16 @@ mod tests {
 
 #[cfg(any(test, feature = "test-support"))]
 fn test_remote_binary() -> std::path::PathBuf {
+    let name = format!("dotdir-remote{}", std::env::consts::EXE_SUFFIX);
+    // The TypeScript WebDAV probe supplies the app path. Its workers are
+    // siblings of the app, independent of Cargo's test executable layout.
+    if let Some(app) = std::env::var_os("DOTDIR_TEST_BINARY") {
+        return std::path::PathBuf::from(app).with_file_name(name);
+    }
     let executable = std::env::current_exe().unwrap();
     executable
         .parent()
         .and_then(Path::parent)
         .unwrap()
-        .join(format!("dotdir-remote{}", std::env::consts::EXE_SUFFIX))
+        .join(name)
 }
