@@ -77,6 +77,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pnpm_catalog_accepts_tilde_ranges_but_rejects_null() {
+        use rlsp_yaml::{
+            parser::parse_yaml, schema::parse_schema, schema_validation::validate_schema,
+            server::YamlVersion,
+        };
+
+        let schema = parse_schema(&serde_json::json!({
+            "properties": {"catalog": {"anyOf": [
+                {"type": "object", "additionalProperties": {"type": "string"}},
+                {"type": "null"}
+            ]}}
+        }))
+        .unwrap();
+        for (range, valid) in [("~5.9.3", true), ("~", false)] {
+            let text = format!("catalog:\n  archiver: ^7.0.1\n  typescript: {range}\n");
+            let parsed = parse_yaml(&text);
+            assert!(parsed.diagnostics.is_empty());
+            let result = validate_schema(&parsed.documents, &schema, true, YamlVersion::V1_2);
+            assert_eq!(
+                result.diagnostics.is_empty(),
+                valid,
+                "{range}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+
+    #[test]
     fn accepts_describe_and_rejects_remote_roots() {
         let root = serve(Some(PathBuf::from("archive://workspace")))
             .unwrap_err()

@@ -171,7 +171,7 @@ impl Backend {
         Ok(validator)
     }
 
-    fn schema_for<'a>(
+    fn schema_for(
         &self,
         uri: &Url,
         text: &str,
@@ -592,7 +592,7 @@ fn collect_enums(schema: &Value, values: &mut Vec<String>) {
     }
 }
 
-fn node_at<'a>(node: &'a Node<Span>, offset: usize, path: &str) -> Option<(String, bool)> {
+fn node_at(node: &Node<Span>, offset: usize, path: &str) -> Option<(String, bool)> {
     match node {
         Node::Scalar { loc, .. } => (loc.start as usize <= offset && offset <= loc.end as usize)
             .then(|| (path.to_owned(), false)),
