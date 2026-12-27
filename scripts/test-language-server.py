@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("kind", choices=("css", "dockerfile", "tailwindcss"))
+parser.add_argument("kind", choices=("emmet", "docker-compose", "css", "dockerfile", "tailwindcss"))
 templates = {
     "html": ("index.html", "html", '<div class="bg-dot'),
     "css": ("page.css", "css", ".page { @apply bg-dot"),
@@ -21,14 +21,20 @@ templates = {
     "astro": ("Page.astro", "astro", '<div class="bg-dot'),
 }
 parser.add_argument("--v4", choices=templates)
+parser.add_argument("--stylesheet", action="store_true")
 args = parser.parse_args()
 kind, v4 = args.kind, args.v4
 folder = Path(kind).resolve() / "server"
 filename, lang, text, label = {
+    "emmet": ("index.html", "html", "ul>li*3", "ul>li*3"),
+    "docker-compose": ("compose.yaml", "yaml", "services:\n  app:\n    im", "image:"),
     "css": ("style.css", "css", "p { col", "color"),
     "dockerfile": ("Dockerfile", "dockerfile", "FR", "FROM baseImage"),
     "tailwindcss": ("index.html", "html", '<div class="bg-re', "bg-red-500"),
 }[kind]
+if args.stylesheet:
+    assert kind == "emmet"
+    filename, lang, text, label = "style.css", "css", "p { m10", "margin: 10px;"
 if v4:
     assert kind == "tailwindcss"
     label = "bg-dotdir"
@@ -130,7 +136,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for ident in range(2, 32):
             result = send(
                 "textDocument/completion",
-                {"textDocument": doc, "position": {"line": 0, "character": len(text)}},
+                {"textDocument": doc, "position": {"line": text.count("\n"), "character": len(text.split("\n")[-1])}},
                 ident,
             )
             items = result.get("items") if isinstance(result, dict) else result

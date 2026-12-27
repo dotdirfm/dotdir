@@ -76,7 +76,7 @@ Each invocation gets a fresh supervised process and store. The worker shares Was
 
 ### Companion discovery and server helpers
 
-Set `contributes.languageService.role` to `companion` to attach alongside an active local primary service, including one supplied by VS Code. List the primary document language IDs under `languageService.languages`. A companion receives the original path and source even when the primary works on a generated projection. To change only the companion’s wire ID, supply a mapping such as `languageIds: {astro: html}`. A companion can serve existing language IDs without declaring file associations.
+Set `contributes.languageService.role` to `companion` to attach alongside an active local primary service, including one supplied by VS Code. List the primary document language IDs under `languageService.languages`. A companion receives the original path and source even when the primary works on a generated projection. To change only the companion’s wire ID, supply a mapping such as `languageIds: {astro: html}`. A companion can serve existing language IDs without declaring file associations. To limit activation to specific filenames, supply case-insensitive basename globs in `languageService.filePatterns`, for example `[compose.yaml, compose.*.yaml]`. The language ID must still match.
 
 Use `projectMarkers` for literal config filenames or `projectNpmDependencies` for exact npm names. When both are set, the first match walking upward from the document wins. Only the nearest `package.json` participates in npm matching, even if it is malformed. The desktop reads a regular file of up to 256 KiB in a trusted directory and checks dependency, dev, peer and optional dependency entries. The guest receives no file access from this rule.
 

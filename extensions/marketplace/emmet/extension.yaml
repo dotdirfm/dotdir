@@ -1,0 +1,36 @@
+format: 1
+api_version: 1
+id: dotdirfm.emmet
+version: '1.0.0'
+name: Emmet (Zed)
+description: Expand abbreviations into HTML markup and CSS declarations alongside your language server.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: emmet
+      binary: emmet-language-server
+      args: [--stdio]
+      workspaceConfiguration: true
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languageService:
+    protocol: lspV1
+    role: companion
+    languages: [html, css, scss, less]
+    executableSetting: emmet.server.path
+    settings:
+      prefixes: [emmet.]
+  configuration:
+    properties:
+      emmet.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local Emmet language server. Leave empty for automatic discovery or the approved bundled server.

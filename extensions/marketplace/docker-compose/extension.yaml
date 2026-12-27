@@ -1,0 +1,37 @@
+format: 1
+api_version: 1
+id: dotdirfm.docker-compose
+version: '1.0.0'
+name: Docker Compose (Zed)
+description: Complete services and properties in Compose files alongside your YAML server.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: docker-compose
+      binary: docker-compose-langserver
+      args: [--stdio]
+      workspaceConfiguration: true
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languageService:
+    protocol: lspV1
+    role: companion
+    languages: [yaml]
+    filePatterns: [compose.yaml, compose.yml, compose.*.yaml, compose.*.yml, docker-compose.yaml, docker-compose.yml, docker-compose.*.yaml, docker-compose.*.yml]
+    executableSetting: docker-compose.server.path
+    settings:
+      prefixes: [docker-compose.]
+  configuration:
+    properties:
+      docker-compose.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local Docker Compose language server. Leave empty for automatic discovery or the approved bundled server.

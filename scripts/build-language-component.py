@@ -130,6 +130,8 @@ def build():
             (SERVER / "meta.json").write_text(json.dumps({"inputs": {entry: {}, str(helper): {}}}))
         else:
             entry = {
+                "emmet": "@olrtg/emmet-language-server/dist/index.js",
+                "docker-compose": "@microsoft/compose-language-service/dist/cjs/server.js",
                 "css": "vscode-langservers-extracted/lib/css-language-server/node/cssServerMain.js",
                 "dockerfile": "dockerfile-language-server-nodejs/lib/server.js",
             }[ROOT.name]
@@ -152,6 +154,8 @@ def build():
             )
         smoke = [sys.executable, Path(__file__).with_name("test-language-server.py"), ROOT.name]
         subprocess.run(smoke, cwd=ROOT.parent, check=True)
+        if ROOT.name == "emmet":
+            subprocess.run([*smoke, "--stylesheet"], cwd=ROOT.parent, check=True)
         if ROOT.name == "tailwindcss":
             for case in ("html", "css", "jsx", "tsx", "vue", "svelte", "astro"):
                 subprocess.run([*smoke, "--v4", case], cwd=ROOT.parent, check=True)

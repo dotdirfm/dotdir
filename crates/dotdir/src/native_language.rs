@@ -45,6 +45,7 @@ pub(crate) struct Service {
     pub root: PathBuf,
     pub languages: Vec<Language>,
     companion_languages: BTreeMap<String, String>,
+    file_patterns: Option<globset::GlobSet>,
     project_markers: Vec<String>,
     project_npm_dependencies: Vec<String>,
     pub provider_setting: Option<String>,
@@ -169,6 +170,7 @@ impl Service {
             root: root.to_owned(),
             languages,
             companion_languages,
+            file_patterns: file_patterns(contribution).ok()?,
             project_markers: strings(&contribution["projectMarkers"]),
             project_npm_dependencies: strings(&contribution["projectNpmDependencies"]),
             provider_setting: contribution["providerSetting"]
@@ -620,7 +622,33 @@ pub(crate) fn validate_all(manifest: &Value) -> Result<()> {
     Ok(())
 }
 
+fn file_patterns(value: &Value) -> Result<Option<globset::GlobSet>> {
+    let Some(patterns) = value.get("filePatterns") else {
+        return Ok(None);
+    };
+    let items = patterns.as_array().context("Expected file patterns")?;
+    ensure!(
+        value["role"] == "companion" && (1..=32).contains(&items.len()),
+        "Expected 1 to 32 companion filename patterns"
+    );
+    let mut builder = globset::GlobSetBuilder::new();
+    for item in items {
+        let name = item.as_str().context("Expected filename pattern")?;
+        ensure!(
+            !name.is_empty() && name.len() <= 256 && !name.contains(['/', '\\', ':', '\0']),
+            "Expected a basename pattern"
+        );
+        builder.add(
+            globset::GlobBuilder::new(name)
+                .case_insensitive(true)
+                .build()?,
+        );
+    }
+    Ok(Some(builder.build()?))
+}
+
 pub(crate) fn validate(value: &Value) -> Result<()> {
+    file_patterns(value)?;
     ensure!(
         value["protocol"] == "lspV1" && value.is_object(),
         "Invalid native language service protocol"
@@ -816,11 +844,16 @@ impl Registry {
             .map(|(service, language, _)| (service, language))
     }
 
-    pub fn companions(&self, source_language: &str) -> Vec<(&Service, &str)> {
+    pub fn companions(&self, source_language: &str, path: &Path) -> Vec<(&Service, &str)> {
         self.services
             .iter()
             .filter_map(|service| {
                 let language = service.companion_languages.get(source_language)?;
+                if let Some(patterns) = &service.file_patterns
+                    && !patterns.is_match(path.file_name()?)
+                {
+                    return None;
+                }
                 Some((service, language.as_str()))
             })
             .collect()
@@ -996,6 +1029,7 @@ impl Service {
             })
             .collect(),
             companion_languages: BTreeMap::new(),
+            file_patterns: None,
             project_markers: vec![],
             project_npm_dependencies: vec![],
             provider_setting: Some("editor.typescriptProvider".into()),
@@ -1146,12 +1180,57 @@ mod tests {
         );
         assert_eq!(
             registry
-                .companions("fixture")
+                .companions("fixture", Path::new("source"))
                 .iter()
                 .map(|(s, _)| s.id.as_str())
                 .collect::<Vec<_>>(),
             ["example.companion"]
         );
+    }
+
+    #[test]
+    fn marketplace_companions_are_scoped_and_removed_with_their_registration() -> Result<()> {
+        let mut services = vec![];
+        for bytes in [
+            include_bytes!("../../../extensions/marketplace/emmet/extension.yaml").as_slice(),
+            include_bytes!("../../../extensions/marketplace/docker-compose/extension.yaml")
+                .as_slice(),
+        ] {
+            let manifest = dotdir_extension_api::manifest_bytes(bytes)?;
+            validate_all(&manifest)?;
+            services.extend(Service::from_manifest_all(
+                "demo.companion",
+                Path::new("/tmp"),
+                &manifest,
+            ));
+        }
+        let registry = Registry::test(services);
+        for name in [
+            "compose.yaml",
+            "app/docker-compose.yml",
+            "compose.dev.yaml",
+            "docker-compose.override.yml",
+        ] {
+            let path = Path::new(name);
+            assert_eq!(registry.companions("yaml", path).len(), 1);
+            assert!(registry.language(path).is_none());
+            assert!(Registry::default().companions("yaml", path).is_empty());
+        }
+        for name in ["config.yaml", "foo-compose.yml", "compose.yaml.bak"] {
+            assert!(registry.companions("yaml", Path::new(name)).is_empty());
+        }
+        for language in ["html", "css", "less", "scss"] {
+            assert_eq!(registry.companions(language, Path::new("file")).len(), 1);
+        }
+        assert!(
+            registry
+                .companions("rust", Path::new("compose.yaml"))
+                .is_empty()
+        );
+        for patterns in [json!([]), json!(["../*"]), json!(["["]), json!([false])] {
+            assert!(file_patterns(&json!({"role":"companion","filePatterns":patterns})).is_err());
+        }
+        Ok(())
     }
 
     #[test]
@@ -1172,19 +1251,26 @@ mod tests {
             "html",
             "css",
         ] {
-            let matches = registry.companions(id);
+            let matches = registry.companions(id, Path::new("source"));
             assert_eq!(matches.len(), 1);
             assert_eq!(matches[0].1, id);
             assert!(registry.by_id(id).is_none());
         }
         assert!(registry.language(Path::new("Page.tsx")).is_none());
-        assert!(registry.companions("plaintext").is_empty());
+        assert!(
+            registry
+                .companions("plaintext", Path::new("source"))
+                .is_empty()
+        );
         manifest["contributes"]["languageService"]["languageIds"] = json!({"astro": "html"});
         validate_all(&manifest)?;
         let mapped =
             Service::from_manifest("example.mapped", Path::new("/tmp"), &manifest).unwrap();
         let registry = Registry::test(vec![mapped]);
-        assert_eq!(registry.companions("astro")[0].1, "html");
+        assert_eq!(
+            registry.companions("astro", Path::new("source"))[0].1,
+            "html"
+        );
         manifest["contributes"]["languageService"]["languageIds"] = json!({"rust": "html"});
         assert!(validate_all(&manifest).is_err());
         Ok(())

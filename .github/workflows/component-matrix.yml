@@ -11,6 +11,8 @@ on:
       - 'extensions/marketplace/wasm-runtime/**'
       - 'extensions/marketplace/html/extension.yaml'
       - 'extensions/marketplace/css/extension.yaml'
+      - 'extensions/marketplace/emmet/extension.yaml'
+      - 'extensions/marketplace/docker-compose/extension.yaml'
       - 'extensions/marketplace/dockerfile/extension.yaml'
       - 'extensions/marketplace/tailwindcss/extension.yaml'
       - 'scripts/component_sources.py'
