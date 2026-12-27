@@ -18,6 +18,7 @@ native:
       binary: vscode-css-language-server
       args: [--stdio]
       workspaceConfiguration: true
+      labels: [completions, symbols]
       tool:
         node: '>=22.15.0'
 contributes:

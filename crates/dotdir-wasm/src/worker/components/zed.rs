@@ -1,5 +1,7 @@
 //! Typed subset of the Zed extension API 0.7.0 (WIT since_v0.6.0).
 use super::*;
+#[path = "labels.rs"]
+mod labels;
 use wasmtime::component::{ComponentType, Lift, Lower, Resource, ResourceType};
 
 pub(super) fn check_version(bytes: &[u8]) -> Result<()> {
@@ -186,6 +188,9 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
         .get_typed_func::<(), ()>(&mut *store, "init-extension")?
         .call(&mut *store, ())?;
     match &store.data().operation {
+        Operation::Labels { id, target, items } => {
+            labels::call(instance, id.clone(), *target, items.clone(), store)
+        }
         Operation::Configuration { id, .. } => {
             let id = id.clone();
             let config = instance

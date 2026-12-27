@@ -92,6 +92,8 @@ struct Server {
     files: Vec<String>,
     #[serde(default, rename = "workspaceConfiguration")]
     configuration: bool,
+    #[serde(default)]
+    labels: Vec<dotdir_provider_api::component::LabelTarget>,
     id: String,
     binary: String,
     tool: Option<tools::Tool>,
@@ -173,6 +175,11 @@ impl Component {
         grants: Option<grants::Grants>,
     ) -> Result<Reply> {
         ensure!(!stop.cancelled(), "Component cancelled");
+        let timeout = if matches!(operation, Operation::Labels { .. }) {
+            1
+        } else {
+            30
+        };
         let mut worker = Worker::start(binary, "component")?;
         if let Some(grants) = grants {
             worker = worker.with_callback(move |workspace, request| {
@@ -187,7 +194,7 @@ impl Component {
                     module: STANDARD.encode(&self.bytes),
                     operation,
                 },
-                Duration::from_secs(30),
+                Duration::from_secs(timeout),
                 stop,
             )?
             .map_err(anyhow::Error::msg)
@@ -293,6 +300,49 @@ pub(crate) fn launch(
 
 /// Invoked off the UI thread for a trusted session. Its cancellation token
 /// is retired on trust loss or extension removal.
+pub(crate) fn labels(
+    service: &crate::native_language::Service,
+    target: dotdir_provider_api::component::LabelTarget,
+    items: Vec<dotdir_provider_api::component::LabelInput>,
+    stop: &Cancellation,
+) -> Result<Vec<Option<dotdir_provider_api::component::CodeLabel>>> {
+    ensure!(!stop.cancelled(), "Retired session");
+    let policy = crate::policy::current();
+    let launch = provider_launch(&service.root, &service.id, Capability::Language)?;
+    ensure!(
+        Some(&launch.digest) == service.component_digest.as_ref() && launch.digest.is_string(),
+        "Component changed"
+    );
+    let component = launch.component.context("Missing component")?;
+    let server = component
+        .declaration
+        .server
+        .as_ref()
+        .filter(|s| s.labels.contains(&target))
+        .context("Undeclared label hook")?;
+    let count = items.len();
+    let Reply::Labels { items } = component.request(
+        &launch.binary,
+        Operation::Labels {
+            id: server.id.clone(),
+            target,
+            items,
+        },
+        stop,
+        None,
+    )?
+    else {
+        anyhow::bail!("Invalid labels response")
+    };
+    ensure!(
+        items.len() <= count
+            && !stop.cancelled()
+            && Arc::ptr_eq(&policy, &crate::policy::current()),
+        "Invalid or retired labels"
+    );
+    Ok(items)
+}
+
 pub(crate) fn configuration(
     service: &crate::native_language::Service,
     stop: &Cancellation,

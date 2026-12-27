@@ -66,6 +66,7 @@ pub(crate) struct Service {
     pub server_approval: Option<crate::native_package::component::tools::Approval>,
     pub component_workspace: Option<PathBuf>,
     pub component_settings: Value,
+    pub labels: Vec<dotdir_provider_api::component::LabelTarget>,
     pub binary_override: Option<PathBuf>,
     pub external_executable: Option<PathBuf>,
 }
@@ -210,6 +211,10 @@ impl Service {
                 .as_str()
                 .filter(|command| !command.is_empty())
                 .map(str::to_owned),
+            labels: serde_json::from_value(
+                manifest["dotdirNative"]["component"]["server"]["labels"].clone(),
+            )
+            .unwrap_or_default(),
             guest_configuration: manifest["dotdirNative"]["component"]["server"]["workspaceConfiguration"]
                 == true,
             has_server_tool: manifest["dotdirNative"]["component"]["server"]["tool"].is_object(),
@@ -972,6 +977,7 @@ impl Service {
             guest_configuration: false,
             has_server_tool: false,
             component_digest: None,
+            labels: vec![],
             component_workspace: None,
             server_approval: None,
             component_settings: Value::Null,

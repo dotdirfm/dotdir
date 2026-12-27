@@ -91,6 +91,12 @@ Require `dotdirfm.wasm-runtime: ^1.1.0` for these additions to `native.component
 - An optional `tool.source` names an exact HTTPS artifact. A guest can call `download-file` only for that source, uncompressed, as `server.cjs`. DotDir confirms a cache hit on the approved, digest-checked bundled script. There is no network fetch, extraction or guest filesystem write.
 - Each invocation shares a limit of 16 file and artifact requests. Removing a grant or retiring the session cancels pending work.
 
+### Completion and symbol labels
+
+Set `native.component.server.labels: [completions, symbols]` to opt into either or both Zed 0.7 label hooks. The CSS guest demonstrates property completions and selector labels. The desktop sends a single batch of up to 128 entries per server response. It sends presentation fields only. Label calls have no worktree, settings or artifact grants.
+
+Code ranges use UTF-8 byte offsets into the supplied source. The filter range addresses the assembled display text. Syntax highlighting uses the installed grammar and current theme. An explicit LSP filter takes precedence. Invalid ranges, a missing grammar, unsupported hooks and timeouts fall back to ordinary text. Additional entries retain their original labels. Insertions, edits, commands, symbol destinations and completion resolution stay with the original LSP response.
+
 ### Test both interfaces
 
 ```sh

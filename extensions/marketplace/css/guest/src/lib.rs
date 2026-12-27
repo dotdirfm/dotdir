@@ -8,6 +8,41 @@ impl zed::Extension for Server {
         Self
     }
 
+    fn label_for_completion(
+        &self,
+        _: &zed::LanguageServerId,
+        item: zed::lsp::Completion,
+    ) -> Option<zed::CodeLabel> {
+        if !matches!(item.kind, Some(zed::lsp::CompletionKind::Property)) {
+            return None;
+        }
+        let end = item.label.len() as u32;
+        Some(zed::CodeLabel {
+            code: String::new(),
+            spans: vec![
+                zed::CodeLabelSpan::literal(item.label, Some("property".into())),
+                zed::CodeLabelSpan::literal(": …;", Some("comment".into())),
+            ],
+            filter_range: (0..end).into(),
+        })
+    }
+
+    fn label_for_symbol(
+        &self,
+        _: &zed::LanguageServerId,
+        item: zed::lsp::Symbol,
+    ) -> Option<zed::CodeLabel> {
+        let end = item.name.len() as u32;
+        Some(zed::CodeLabel {
+            code: format!("{} {{}}", item.name),
+            spans: vec![
+                zed::CodeLabelSpan::code_range(0..end),
+                zed::CodeLabelSpan::literal(" { … }", Some("comment".into())),
+            ],
+            filter_range: (0..end).into(),
+        })
+    }
+
     fn language_server_command(
         &mut self,
         _: &zed::LanguageServerId,

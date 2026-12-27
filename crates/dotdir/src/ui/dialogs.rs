@@ -1261,11 +1261,12 @@ impl DotDir {
                         );
                     }
                     let item = &request.items[index];
-                    let mut heading = div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(text(item.label.clone()));
+                    let mut heading = div().flex().items_center().gap(px(8.)).child(
+                        action
+                            .styled_symbol(index, cx)
+                            .map(|s| s.into_any_element())
+                            .unwrap_or_else(|| text(item.label.clone()).into_any_element()),
+                    );
                     if let Some(description) = &item.description {
                         heading = heading.child(text(description.clone()).text_color(p.muted));
                     }
