@@ -21,14 +21,17 @@ fn frame_bytes((width, height): (u32, u32)) -> Result<u64> {
 /// Decode into tightly packed BGRA frames, preserving animation delays and EXIF orientation.
 pub fn decode_bgra(
     source: impl BufRead + Seek,
-    format: ImageFormat,
+    format_hint: ImageFormat,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Frame>> {
     ensure!(!cancelled(), "Image preview cancelled");
-    match format {
-        ImageFormat::Gif => animation(GifDecoder::new(source)?, cancelled),
-        ImageFormat::WebP => {
-            let mut decoder = WebPDecoder::new(source)?;
+    // Gallery navigation may only have a filename hint. Check the header
+    // before choosing a decoder so mislabeled animations keep their frames.
+    let reader = ImageReader::with_format(source, format_hint).with_guessed_format()?;
+    match reader.format() {
+        Some(ImageFormat::Gif) => animation(GifDecoder::new(reader.into_inner())?, cancelled),
+        Some(ImageFormat::WebP) => {
+            let mut decoder = WebPDecoder::new(reader.into_inner())?;
             if decoder.has_animation() {
                 let _ = decoder.set_background_color(image::Rgba([0; 4]));
                 animation(decoder, cancelled)
@@ -36,11 +39,30 @@ pub fn decode_bgra(
                 still(decoder, cancelled)
             }
         }
-        _ => still(
-            ImageReader::with_format(source, format).into_decoder()?,
-            cancelled,
-        ),
+        _ => still(reader.into_decoder()?, cancelled),
     }
+}
+
+/// Speculative reads are limited to stills. Check the decoded size before
+/// allocating pixels and leave animated formats to the foreground decoder.
+pub fn prefetch_bgra(
+    source: impl BufRead + Seek,
+    format_hint: ImageFormat,
+    max_bytes: u64,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<Vec<Frame>>> {
+    if cancelled() {
+        return Ok(None);
+    }
+    let reader = ImageReader::with_format(source, format_hint).with_guessed_format()?;
+    if matches!(reader.format(), Some(ImageFormat::Gif | ImageFormat::WebP)) {
+        return Ok(None);
+    }
+    let decoder = reader.into_decoder()?;
+    if frame_bytes(decoder.dimensions())? > max_bytes || cancelled() {
+        return Ok(None);
+    }
+    still(decoder, cancelled).map(Some)
 }
 
 fn still(mut decoder: impl ImageDecoder, cancelled: impl Fn() -> bool) -> Result<Vec<Frame>> {
@@ -101,6 +123,25 @@ mod tests {
     }
 
     #[test]
+    fn prefetch_respects_decoded_budget_and_signature() {
+        let mut bytes = Cursor::new(Vec::new());
+        RgbaImage::new(4, 4)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let read = |limit| {
+            prefetch_bgra(
+                Cursor::new(bytes.get_ref()),
+                ImageFormat::Jpeg,
+                limit,
+                || false,
+            )
+            .unwrap()
+        };
+        assert!(read(63).is_none());
+        assert_eq!(read(64).unwrap()[0].buffer().dimensions(), (4, 4));
+    }
+
+    #[test]
     fn animation_preserves_timing_and_can_be_cancelled_between_frames() {
         let mut bytes = Vec::new();
         let delay = Delay::from_numer_denom_ms(90, 1);
@@ -113,7 +154,12 @@ mod tests {
         GifEncoder::new(&mut bytes)
             .encode_frames([frame.clone(), frame])
             .unwrap();
-        let frames = decode_bgra(Cursor::new(&bytes), ImageFormat::Gif, || false).unwrap();
+        assert!(
+            prefetch_bgra(Cursor::new(&bytes), ImageFormat::Png, 1024, || false)
+                .unwrap()
+                .is_none()
+        );
+        let frames = decode_bgra(Cursor::new(&bytes), ImageFormat::Png, || false).unwrap();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[1].delay(), delay);
         assert_eq!(frames[0].buffer().as_raw(), &[0, 0, 255, 255]);

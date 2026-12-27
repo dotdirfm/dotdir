@@ -80,17 +80,15 @@ impl DotDir {
                                 let x = event.event.position.x - bounds.left();
                                 if let Some(split) =
                                     panel_split_at(bounds.size.width.into(), x.into())
-                                    && split != this.settings.panel_split
                                 {
-                                    this.settings.panel_split = split;
-                                    this.checkpoints.split_changed();
+                                    this.resize_panel_split(split);
                                     cx.notify();
                                 }
                             },
                         ))
                         .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                             if event.click_count() == 2 && !this.has_dialog() {
-                                this.settings.panel_split = 0.5;
+                                this.resize_panel_split(0.5);
                                 this.persist(cx);
                                 cx.notify();
                             }

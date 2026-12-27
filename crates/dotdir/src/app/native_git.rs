@@ -332,6 +332,7 @@ impl DotDir {
                 let source = p.tabs[p.active].id();
                 p.insert_after_active(tab);
                 p.activate_preview(p.active, Some(source));
+                this.begin_editor_layout(pane, source);
                 this.release_unused_documents(cx);
                 this.focus_pane(pane, w, cx);
                 cx.notify();

@@ -1,6 +1,40 @@
 use super::*;
 
 impl DotDir {
+    pub(crate) fn pick_welcome_file(
+        &mut self,
+        pane: usize,
+        tab: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let choice = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let selection = choice.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let panel = &this.panes[pane];
+                if panel.tabs[panel.active].id() != tab {
+                    return;
+                }
+                match selection {
+                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                        this.open_document(pane, paths.remove(0), false, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        this.report_error(tr_static!("pane-welcome-picker-error"), &err, cx)
+                    }
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn open_document(
         &mut self,
         pane: usize,
@@ -468,7 +502,7 @@ impl DotDir {
                     .and_then(|id| self.panes[pane].tabs.iter().find(|tab| tab.id() == id))
                     .is_some_and(|tab| tab.previous_preview.is_some())
                 {
-                    view.update(cx, |view, _| view.set_visible(false));
+                    view.update(cx, |view, cx| view.set_visible(false, cx));
                 }
                 let subscription = cx.subscribe_in(
                     &view,
@@ -480,7 +514,12 @@ impl DotDir {
                                 && matches!(&this.panes[pane].tabs[index].content,
                                     TabContent::Media { view: current, .. } if current == view)
                             {
-                                this.request_close_tab(pane, id, window, cx);
+                                if pane != this.active
+                                    || index != this.panes[pane].active
+                                    || !this.escape_editor_layout(window, cx)
+                                {
+                                    this.request_close_tab(pane, id, window, cx);
+                                }
                             }
                         }
                         MediaEvent::Changed => {
@@ -631,6 +670,9 @@ impl DotDir {
                 view.update(cx, |v, cx| v.select(offset, window, cx));
             }
             self.set_tab(pane, index, window, cx);
+            if let FileTab::FromPanel { source } = target {
+                self.begin_editor_layout(pane, source);
+            }
             return;
         }
         if matches!(mode, ViewerPresentation::Auto | ViewerPresentation::Text)

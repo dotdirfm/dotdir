@@ -699,7 +699,8 @@ impl DotDir {
     pub(in crate::app) fn stop_visible_search(&self, cx: &mut Context<Self>) -> bool {
         for i in [self.active, 1 - self.active] {
             let p = &self.panes[i];
-            if let TabContent::References(page) = &p.tabs[p.active].content
+            if self.pane_visible(i)
+                && let TabContent::References(page) = &p.tabs[p.active].content
                 && let Some(s) = &page.text_search
                 && !s.done.get()
                 && !s.cancel.is_cancelled()

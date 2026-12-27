@@ -84,6 +84,10 @@ impl DotDir {
                         && let Some(path) = e.path.local()
                         && let Some(command) = self.associated_editor(path)
                     {
+                        if !opposite {
+                            self.panes[pane].begin_open();
+                            self.panes[pane].opening.custom_edit = Some((source, e.path.clone()));
+                        }
                         self.invoke_vscode(
                             &command,
                             Some(json!({"path":path,"column":pane+1,"preview":true,
@@ -101,9 +105,7 @@ impl DotDir {
                         if opposite {
                             FileTab::OppositeEdit { source }
                         } else {
-                            FileTab::Preview {
-                                after: Some(source),
-                            }
+                            FileTab::FromPanel { source }
                         },
                         window,
                         cx,

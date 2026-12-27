@@ -58,7 +58,7 @@ impl DotDir {
         cx.notify();
     }
     pub(super) fn sync_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.panels_visible {
+        if !self.panels_visible || self.maximized_pane().is_some() {
             return;
         }
         for pane in 0..2 {
@@ -109,9 +109,12 @@ impl DotDir {
         let mut next_redraw = None;
         let mut released = false;
         let mut refocus = None;
+        let maximized = self.maximized_pane();
         for (pane_index, pane) in self.panes.iter_mut().enumerate() {
             for (index, tab) in pane.tabs.iter_mut().enumerate() {
-                let visible = self.panels_visible && pane.active == index;
+                let visible = self.panels_visible
+                    && maximized.is_none_or(|p| p == pane_index)
+                    && pane.active == index;
                 if let Some(previous) = &tab.previous_preview {
                     if now >= previous.deadline
                         || (visible
@@ -131,13 +134,13 @@ impl DotDir {
                                 }));
                         }
                         if let TabContent::Media { view, .. } = &previous.content {
-                            view.update(cx, |view, _| view.set_visible(false));
+                            view.update(cx, |view, cx| view.set_visible(false, cx));
                         }
                     }
                 }
                 if let TabContent::Media { view, .. } = &tab.content {
-                    view.update(cx, |view, _| {
-                        view.set_visible(visible && tab.previous_preview.is_none())
+                    view.update(cx, |view, cx| {
+                        view.set_visible(visible && tab.previous_preview.is_none(), cx)
                     });
                 }
             }

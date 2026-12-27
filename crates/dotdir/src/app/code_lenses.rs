@@ -24,8 +24,8 @@ impl DotDir {
     pub(super) fn update_lenses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut visible = Vec::new();
         for pane in 0..self.panes.len() {
-            if !self.panels_visible {
-                break;
+            if !self.pane_visible(pane) {
+                continue;
             }
             let p = &self.panes[pane];
             let TabContent::Document(id) = p.tabs[p.active].content else {

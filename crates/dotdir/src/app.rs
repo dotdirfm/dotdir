@@ -74,6 +74,7 @@ mod desktop_update_ui;
 mod dialogs;
 mod directory_ops;
 mod editor_assistance;
+mod editor_layout;
 mod errors;
 mod extension_decorations;
 pub(crate) mod extension_documents;
@@ -684,6 +685,7 @@ pub(crate) struct DotDir {
     pub terminal_scroll: TabStripScroll,
     pub terminal_visible: bool,
     pub panels_visible: bool,
+    edit_layout: Option<editor_layout::EditLayout>,
     pub extensions: Vec<LoadedExtension>,
     declared_aliases: named_folders::Aliases,
     pub(crate) terminal_cursor_hidden: bool,

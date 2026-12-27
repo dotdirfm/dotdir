@@ -369,7 +369,7 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | Space / Insert / Shift+arrows / ⌘A | Mark entries |
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
-| F3 / F4 | View / edit a file in the current pane’s preview tab |
+| F3 / F4 | View / edit a file at full width by default |
 | F3 on a folder | Calculate its recursive size. On `..`, measure the current folder. The status line shows progress. Press Escape to cancel. |
 | ⌘F3 / ⌘F4 (also Option on macOS or Alt on Windows) | Live preview / edit in opposite pane |
 | ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Go back or forward through folders in the current tab or follow a code navigation trail |
@@ -681,10 +681,22 @@ works while the source list has focus. Once kept, navigation leaves the tab
 unchanged, and ⌘F3 opens a new preview beside it. Directory selections show an
 empty preview until another file is selected.
 Tab moves into the preview, and Tab from a preview returns to its source tab.
-F3 and F4 focus a reusable, italic preview in the current pane for viewing and
-editing respectively. A same-pane preview appears immediately after the tab you
-opened it from and replaces any previous preview in that pane. ⌘F4 opens an
-editable preview in the opposite pane.
+
+**F3** opens a read-only viewer and **F4** opens an editor. Both temporarily
+expand the current pane across the window and use a reusable, italic preview tab.
+To keep both panes visible, turn off **Open files at full width with F3 and F4**
+in **F9 → DotDir** or set `"full_width_editor": false` in
+`settings.json`. **⌘F4** opens an editable preview in the opposite pane.
+
+While editing at full width, **Go to Definition** keeps the original file open
+and reuses a preview tab for other files. **Find All References** opens a
+resizable results pane. Press **Esc** to put the results away and return to
+full width. Press **Esc** in the viewer or editor to return to the original file list
+and restore the previous split. Edited and pinned tabs stay open. **Ctrl+Tab**
+switches to the opposite pane, revealing it if hidden.
+
+Closing the last tab in a pane shows **Welcome**. Open a file, choose a
+location, go to your home folder, or reopen the previous folder.
 
 Each file panel tab keeps its own folder history. Back and Forward also work
 between active columns. Previewing a child column leaves history unchanged.

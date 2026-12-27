@@ -230,7 +230,8 @@ impl DotDir {
                 !d.input.read(cx).selected_range().is_empty() && self.formatter(d, true).is_some()
             }),
             language_server: document.is_some_and(|d| d.services.primary().is_some()),
-            has_tab: self.panels_visible && tab.is_some(),
+            has_tab: self.panels_visible
+                && tab.is_some_and(|t| !matches!(t, TabContent::Welcome { .. })),
             multiple_tabs: self.panels_visible && self.panes[self.active].tabs.len() > 1,
             preview: self.preview_target().is_some(),
             operation_idle: self.operation.active().is_none() && self.saving_file.is_none(),

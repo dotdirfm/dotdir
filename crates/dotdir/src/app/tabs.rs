@@ -52,7 +52,7 @@ impl DotDir {
         let mut tab = self.panes[source].remove_tab(index);
         tab.make_permanent();
         self.panes[source].begin_open();
-        self.ensure_directory_tab(source, fallback);
+        self.ensure_welcome_tab(source, fallback);
         self.panes[destination].insert_moved(slot, tab);
         self.set_tab(destination, slot, window, cx);
         self.reveal_column(destination, false);
@@ -188,6 +188,10 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
+            TabContent::Welcome { folder, .. } => (
+                TabContent::Directory(DirectoryBrowser::new(id, folder.clone())),
+                None,
+            ),
             TabContent::Terminal { .. } | TabContent::Webview(_) | TabContent::Custom(_) => {
                 unreachable!("custom views are duplicated by their provider")
             }

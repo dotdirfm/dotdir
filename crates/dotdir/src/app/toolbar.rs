@@ -23,6 +23,29 @@ const MODES: [(Display, &str); 5] = [
     (Display::Hidden, "Hide toolbar"),
 ];
 
+// Layout keys are persisted in settings. Translate only the visible scope.
+fn scope_label(scope: &str) -> &str {
+    match scope {
+        "Files" => tr_static!("toolbar-editor-scope-files"),
+        "Archive" => tr_static!("toolbar-editor-scope-archive"),
+        "Remote" => tr_static!("toolbar-editor-scope-remote"),
+        "Virtual" => tr_static!("toolbar-editor-scope-virtual"),
+        "Temporary" => tr_static!("toolbar-editor-scope-temporary"),
+        "FileReferences" => tr_static!("toolbar-editor-scope-references"),
+        "Editor" => tr_static!("toolbar-editor-scope-editor"),
+        "Viewer" => tr_static!("toolbar-editor-scope-viewer"),
+        "Bytes" => tr_static!("toolbar-editor-scope-bytes"),
+        "Hex editor" => tr_static!("toolbar-editor-scope-hex"),
+        "Images" => tr_static!("toolbar-editor-scope-images"),
+        "Video" => tr_static!("toolbar-editor-scope-video"),
+        "Source Control" => tr_static!("toolbar-editor-scope-source-control"),
+        "Terminal" => tr_static!("toolbar-editor-scope-terminal"),
+        "Other" => tr_static!("toolbar-editor-scope-other"),
+        GLOBAL => tr_static!("toolbar-editor-scope-everywhere"),
+        _ => scope,
+    }
+}
+
 fn display_menu(mut menu: PopupMenu, current: Display, owner: &WeakEntity<DotDir>) -> PopupMenu {
     menu = menu.separator();
     for (mode, label) in MODES {
@@ -1023,26 +1046,29 @@ impl DotDir {
             .collect();
         choices
             .sort_by_key(|(id, label)| (!matches!(id.as_str(), "|" | "*"), label.to_lowercase()));
-        let mut modes = div().flex().gap_1();
-        for (i, (mode, label)) in MODES.into_iter().enumerate() {
-            let label = crate::translated_actions::title(label);
-            modes = modes.child(
-                self.button(
-                    ("toolbar-mode", i),
-                    label,
-                    move |s, _, cx| s.draft(cx, |d| d.settings.display = mode),
-                    cx,
-                )
-                .when(mode == d.settings.display, |b| b.border_color(p.accent)),
-            );
-        }
+        let display = self.dialog_dropdown(
+            "toolbar-display",
+            tr_static!("toolbar-editor-display"),
+            d.settings.display,
+            MODES
+                .into_iter()
+                .map(|(mode, label)| (crate::translated_actions::title(label), mode))
+                .collect(),
+            |app, mode| {
+                if let Some(Modal::Toolbar(draft)) = &mut app.modal {
+                    draft.settings.display = mode;
+                }
+            },
+            cx,
+        );
         let tabs = div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(
                 self.button(
                     "panel-tools",
-                    d.scope,
+                    scope_label(d.scope),
                     |s, _, cx| s.draft(cx, |d| d.global = false),
                     cx,
                 )
@@ -1051,7 +1077,7 @@ impl DotDir {
             .child(
                 self.button(
                     "global-tools",
-                    GLOBAL,
+                    scope_label(GLOBAL),
                     |s, _, cx| s.draft(cx, |d| d.global = true),
                     cx,
                 )
@@ -1192,7 +1218,7 @@ impl DotDir {
             .text_size(px(13.))
             .min_h_0()
             .flex_1()
-            .child(modes.items_center().gap_2())
+            .child(display)
             .child(tabs)
             .child(tr_static!(
                 "toolbar-toolbar-editor-click-to-add-or-remove-an"

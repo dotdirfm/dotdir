@@ -1063,6 +1063,7 @@ impl DotDir {
 
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reconcile_editor_layout();
         self.sync_command_owner(window, cx);
         let caret = self.terminal_caret();
         if self.command_line.read(cx).cell_caret() != Some(caret) {
@@ -1076,7 +1077,7 @@ impl Render for DotDir {
             for (index, tab) in panel.tabs.iter().enumerate() {
                 if let Some(view) = tab.content.webview() {
                     // A modal covers the surface but the extension still sees a visible tab.
-                    let visible = self.panels_visible && panel.active == index;
+                    let visible = self.pane_visible(pane) && panel.active == index;
                     composed |= visible && view.surface.as_ref().is_some_and(|s| s.composed());
                     view.layout(
                         visible,
@@ -1341,9 +1342,15 @@ impl Render for DotDir {
                 .min_h_0()
                 .px(px(PANEL_MARGIN))
                 .bg(chrome)
-                .child(self.render_pane(0, left, window, cx))
-                .child(self.render_panel_splitter(cx))
-                .child(self.render_pane(1, right, window, cx));
+                .when(self.pane_visible(0), |row| {
+                    row.child(self.render_pane(0, left, window, cx))
+                })
+                .when(self.maximized_pane().is_none(), |row| {
+                    row.child(self.render_panel_splitter(cx))
+                })
+                .when(self.pane_visible(1), |row| {
+                    row.child(self.render_pane(1, right, window, cx))
+                });
             root = root.child(panes);
         }
         if self.terminal_visible {

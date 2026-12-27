@@ -18,8 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod prefetch;
 mod preview;
 use dotdir_image_viewer::{MediaDeclaration, StillFormat, image_extension};
+use prefetch::{Pending, Prefetch};
 use preview::{MediaData, Preview};
 
 pub(crate) static VIEWER: std::sync::LazyLock<MediaDeclaration> = std::sync::LazyLock::new(|| {
@@ -141,6 +143,7 @@ pub struct MediaViewer {
     visible: bool,
     generation: u64,
     preview: Preview,
+    prefetch: Prefetch,
     zoom: f32,
     status: String,
     watched_path: Arc<Mutex<Option<PathBuf>>>,
@@ -205,6 +208,7 @@ impl MediaViewer {
             visible: true,
             generation: 0,
             preview: Preview::new(preloaded),
+            prefetch: Prefetch::default(),
             zoom: 1.,
             status: String::new(),
             watched_path,
@@ -226,7 +230,7 @@ impl MediaViewer {
                         this.load_gallery(window, cx);
                         if reload {
                             let focused = this.focus_handle(cx).contains_focused(window, cx);
-                            this.load_current(window, cx);
+                            this.load_current(None, window, cx);
                             if focused {
                                 cx.emit(MediaEvent::Changed);
                             }
@@ -238,7 +242,7 @@ impl MediaViewer {
                 }
             }
         }));
-        this.load_current(window, cx);
+        this.load_current(None, window, cx);
         this.load_gallery(window, cx);
         this
     }
@@ -261,7 +265,10 @@ impl MediaViewer {
                     return;
                 }
                 match result {
-                    Ok(paths) => this.gallery.update(paths, &this.path),
+                    Ok(paths) => {
+                        this.gallery.update(paths, &this.path);
+                        this.prefetch_neighbors(cx);
+                    }
                     Err(e) => {
                         this.status =
                             crate::tr!("media-load-gallery-cannot-read-gallery", e = e.to_string())
@@ -272,7 +279,19 @@ impl MediaViewer {
             });
         }));
     }
-    fn load_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn prefetch_neighbors(&mut self, cx: &App) {
+        if self.visible {
+            self.prefetch
+                .schedule(&self.gallery, cx.background_executor());
+        }
+    }
+
+    fn load_current(
+        &mut self,
+        pending: Option<Pending>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.file_task = None;
         self.video_task = None;
         self.zoom = 1.;
@@ -300,9 +319,14 @@ impl MediaViewer {
 
         let filesystems = self.filesystems.clone();
         let svg_renderer = cx.svg_renderer();
-        let read = cx
-            .background_executor()
-            .spawn(async move { request.read(&filesystems, svg_renderer) });
+        let read = cx.background_executor().spawn(async move {
+            if let Some(pending) = pending
+                && let Some((revision, image)) = pending.image().await
+            {
+                return Ok(MediaData::Image(image, Some(revision)));
+            }
+            request.read(&filesystems, svg_renderer)
+        });
         self.file_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result: anyhow::Result<MediaData> = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -311,7 +335,12 @@ impl MediaViewer {
                 }
                 let was_focused = this.focus.contains_focused(window, cx);
                 match result {
-                    Ok(MediaData::Image(image)) => this.set_image(ImageSource::from(image)),
+                    Ok(MediaData::Image(image, revision)) => {
+                        if this.visible {
+                            this.prefetch.displayed(&this.path, revision, &image);
+                        }
+                        this.set_image(ImageSource::from(image));
+                    }
                     Ok(MediaData::Avif(bytes)) => {
                         let native = NativeMedia::from_image(bytes, window, cx);
                         this.set_native(native, false, window, cx);
@@ -414,11 +443,16 @@ impl MediaViewer {
         }
         cx.notify();
     }
-    pub fn set_visible(&mut self, visible: bool) {
+    pub fn set_visible(&mut self, visible: bool, cx: &App) {
         if self.visible == visible {
             return;
         }
         self.visible = visible;
+        if visible {
+            self.prefetch_neighbors(cx);
+        } else {
+            self.prefetch.clear();
+        }
         if let Backend::Native(native) = &mut self.backend {
             native.set_visible(visible);
         }
@@ -449,10 +483,12 @@ impl MediaViewer {
     }
     pub fn navigate(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = self.gallery.neighbor(delta) {
+            let pending = self.prefetch.navigate(delta, &path);
             self.preview.navigate();
             self.path = path;
             self.gallery.index = self.gallery.paths.iter().position(|p| p == &self.path);
-            self.load_current(window, cx);
+            self.load_current(pending, window, cx);
+            self.prefetch_neighbors(cx);
             window.focus(&self.focus_handle(cx), cx);
             cx.emit(MediaEvent::Changed);
         }
@@ -476,7 +512,8 @@ impl MediaViewer {
                 cx.notify();
             }
             "media-refresh" => {
-                self.load_current(window, cx);
+                self.prefetch.clear();
+                self.load_current(None, window, cx);
                 self.load_gallery(window, cx);
                 cx.emit(MediaEvent::Changed);
             }

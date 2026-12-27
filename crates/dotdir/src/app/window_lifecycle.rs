@@ -8,6 +8,10 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.panes[pane].tabs.as_slice(), [tab] if matches!(tab.content,TabContent::Welcome{..}))
+        {
+            return;
+        }
         if let Some(TabContent::Custom(v)) = self.panes[pane]
             .tabs
             .iter()
@@ -124,6 +128,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.panes[pane].begin_open();
+        if keep.is_none() && self.close_editor_results(pane, ids, window, cx) {
+            return;
+        }
         let fallback = self.pane_location(pane);
         let origin = self.panes[pane].close_origin(ids, keep);
         for &id in ids {
@@ -158,7 +165,7 @@ impl DotDir {
             }
         }
         self.release_unused_documents(cx);
-        self.ensure_directory_tab(pane, fallback);
+        self.ensure_welcome_tab(pane, fallback);
         if let Some(index) =
             keep.and_then(|id| self.panes[pane].tabs.iter().position(|tab| tab.id() == id))
         {
@@ -171,14 +178,13 @@ impl DotDir {
             self.persist(cx);
         }
     }
-    pub(super) fn ensure_directory_tab(&mut self, pane: usize, fallback: Location) {
+    pub(super) fn ensure_welcome_tab(&mut self, pane: usize, fallback: Location) {
         if self.panes[pane].tabs.is_empty() {
             let id = self.id();
-            let browser = DirectoryBrowser::new(id, fallback);
-            self.panes[pane]
-                .tabs
-                .push(Tab::new(TabContent::Directory(browser)));
-            self.reload(id);
+            self.panes[pane].tabs.push(Tab::new(TabContent::Welcome {
+                id,
+                folder: fallback,
+            }));
         }
     }
     pub fn request_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

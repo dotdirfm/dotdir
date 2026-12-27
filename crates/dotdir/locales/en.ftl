@@ -1593,6 +1593,57 @@ toolbar-render-toolbar-switch-presentation = Switch presentation
 # Toolbar · render toolbar.
 toolbar-render-toolbar-more-actions = More actions
 
+# Label for the Customize Toolbar dropdown that selects how actions and their labels are displayed.
+toolbar-editor-display = Display mode
+
+# Customize Toolbar tab that selects actions for the Files scope for editing.
+toolbar-editor-scope-files = Files
+
+# Customize Toolbar tab that selects actions for the Archive scope for editing.
+toolbar-editor-scope-archive = Archive
+
+# Customize Toolbar tab that selects actions for the Remote files scope for editing.
+toolbar-editor-scope-remote = Remote files
+
+# Customize Toolbar tab that selects actions for the Virtual panel scope for editing.
+toolbar-editor-scope-virtual = Virtual panel
+
+# Customize Toolbar tab that selects actions for the Temporary panel scope for editing.
+toolbar-editor-scope-temporary = Temporary panel
+
+# Customize Toolbar tab that selects actions for the File references scope for editing.
+toolbar-editor-scope-references = File references
+
+# Customize Toolbar tab that selects actions for the Editor scope for editing.
+toolbar-editor-scope-editor = Editor
+
+# Customize Toolbar tab that selects actions for the Viewer scope for editing.
+toolbar-editor-scope-viewer = Viewer
+
+# Customize Toolbar tab that selects actions for the Binary viewer scope for editing.
+toolbar-editor-scope-bytes = Binary viewer
+
+# Customize Toolbar tab that selects actions for the Hex editor scope for editing.
+toolbar-editor-scope-hex = Hex editor
+
+# Customize Toolbar tab that selects actions for the Images scope for editing.
+toolbar-editor-scope-images = Images
+
+# Customize Toolbar tab that selects actions for the Video scope for editing.
+toolbar-editor-scope-video = Video
+
+# Customize Toolbar tab that selects actions for the Source control scope for editing.
+toolbar-editor-scope-source-control = Source control
+
+# Customize Toolbar tab that selects actions for the Terminal scope for editing.
+toolbar-editor-scope-terminal = Terminal
+
+# Customize Toolbar tab that selects actions for the Other scope for editing.
+toolbar-editor-scope-other = Other
+
+# Customize Toolbar tab that selects actions shared across all panels for editing.
+toolbar-editor-scope-everywhere = Everywhere
+
 # Toolbar · toolbar editor.
 toolbar-toolbar-editor-restore-defaults = Restore Defaults
 
@@ -5879,3 +5930,16 @@ mac-menu-zoom = Zoom
 mac-menu-remove = Remove…
 # macOS application menu item — DotDir User Guide.
 mac-menu-guide = DotDir User Guide
+
+# Checkbox in DotDir settings. F3 and F4 expand the viewer and editor across both file panels.
+settings-full-width-editor = Open files at full width with F3 and F4
+# Tab title and heading in a panel after its last tab is closed.
+pane-welcome-title = Welcome
+# Welcome screen button that opens the user's home directory in this panel.
+pane-welcome-home = Open home folder
+# Welcome screen button that opens the folder shown below the button.
+pane-welcome-reopen = Reopen previous folder
+# Welcome screen button that lets the user choose a local file for editing.
+pane-welcome-open = Open file…
+# Title of an error when the system file chooser on the Welcome screen fails.
+pane-welcome-picker-error = Could not select a file

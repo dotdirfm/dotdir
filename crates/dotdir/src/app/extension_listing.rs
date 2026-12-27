@@ -254,11 +254,11 @@ impl DotDir {
     }
 
     pub(super) fn refresh_visible_listings(&mut self) {
-        if !self.panels_visible {
-            return;
-        }
         let now = Instant::now();
         for pane in 0..self.panes.len() {
+            if !self.pane_visible(pane) {
+                continue;
+            }
             let panel = &mut self.panes[pane];
             let Some(TabContent::Listing { id, snapshot }) =
                 panel.tabs.get_mut(panel.active).map(|t| &mut t.content)

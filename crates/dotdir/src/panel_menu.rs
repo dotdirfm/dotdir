@@ -75,6 +75,9 @@ impl DotDir {
         }
         if self.panels_visible {
             self.dismiss_hover(cx);
+            if !self.pane_visible(pane) {
+                self.focus_pane(pane, window, cx);
+            }
             self.show_panel_menu(pane, Page::Locations, 0, window, cx);
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -426,7 +429,7 @@ impl DotDir {
         let widths = self.pane_widths(window);
         let right = PANEL_MARGIN
             + 1.
-            + if menu.pane == 0 {
+            + if menu.pane == 0 && self.maximized_pane().is_none() {
                 widths[1] + PANEL_SPLITTER_WIDTH
             } else {
                 0.

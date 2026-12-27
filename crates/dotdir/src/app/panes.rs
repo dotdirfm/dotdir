@@ -1,6 +1,10 @@
 use super::*;
 
 pub(crate) enum TabContent {
+    Welcome {
+        id: u64,
+        folder: Location,
+    },
     Terminal {
         id: u64,
         focus: FocusHandle,
@@ -95,7 +99,7 @@ impl TabContent {
             Self::SourceControl(page) => page.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
-            Self::Marketplace(id) | Self::Terminal { id, .. } => *id,
+            Self::Welcome { id, .. } | Self::Marketplace(id) | Self::Terminal { id, .. } => *id,
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
             Self::Virtual { id, .. }
@@ -236,6 +240,7 @@ impl Tab {
 #[derive(Default)]
 pub(super) struct Opening {
     request: u64,
+    pub(super) custom_edit: Option<(u64, Location)>,
     pub(super) pending_navigation: Option<(u64, navigation::NavigationHistory)>,
     pub(super) settings_jump: Option<(u64, crate::configuration::Target)>,
     pub(super) source_jump: Option<(u64, lsp_types::Position)>,

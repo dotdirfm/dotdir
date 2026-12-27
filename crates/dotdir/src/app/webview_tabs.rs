@@ -200,7 +200,7 @@ impl DotDir {
                     let Some(surface) = &view.surface else {
                         continue;
                     };
-                    if panel.active == index && self.panels_visible && !self.has_dialog() {
+                    if panel.active == index && self.pane_visible(pane) && !self.has_dialog() {
                         surface.apply_theme(self.palette);
                     }
                     if view.peer.strong_count() == 0
@@ -210,7 +210,7 @@ impl DotDir {
                     }
                     if let Some(action) = surface.interaction.take()
                         && panel.active == index
-                        && self.panels_visible
+                        && self.pane_visible(pane)
                         && !self.has_dialog()
                     {
                         interaction = Some((pane, action));

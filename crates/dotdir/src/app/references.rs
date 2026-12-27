@@ -481,12 +481,7 @@ impl DotDir {
     fn install_results(&mut self, page: Page, cx: &mut Context<Self>) {
         let pane = 1 - self.active;
         self.panes[pane].begin_open();
-        self.panes[pane].show_file_preview(
-            Tab::new(TabContent::References(Box::new(page))),
-            None,
-            false,
-            None,
-        );
+        self.install_editor_results(pane, Tab::new(TabContent::References(Box::new(page))));
         self.release_unused_documents(cx);
         self.persist(cx);
     }

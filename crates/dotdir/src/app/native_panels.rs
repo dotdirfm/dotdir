@@ -260,7 +260,7 @@ impl DotDir {
     }
     pub(super) fn poll_native_panels(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let visible = [0, 1].map(|p| {
-            if !self.panels_visible {
+            if !self.pane_visible(p) {
                 return None;
             }
             let pane = &self.panes[p];

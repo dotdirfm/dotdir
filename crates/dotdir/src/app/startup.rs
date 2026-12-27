@@ -263,6 +263,7 @@ impl DotDir {
             terminal_scroll: Default::default(),
             terminal_visible: session.terminal_visible,
             panels_visible: session.panels_visible,
+            edit_layout: None,
             extensions: vec![],
             declared_aliases: Default::default(),
             terminal_cursor_hidden: false,

@@ -1,6 +1,6 @@
 //! Native media provider. The host supplies readers and presents decoded frames.
 mod raster;
-pub use raster::decode_bgra;
+pub use raster::{decode_bgra, prefetch_bgra};
 
 #[cfg(any(windows, target_os = "linux", test))]
 pub mod mpv;

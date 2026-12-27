@@ -1095,6 +1095,8 @@ pub struct Settings {
     pub remote_archive_cache_mb: u64,
     /// Ask before Enter opens a program, script, installer or link file.
     pub confirm_run_programs: bool,
+    /// Expand the viewer or editor across both panels when opening a file with F3 or F4.
+    pub full_width_editor: bool,
     /// Folders whose code language servers and VS Code extensions may run,
     /// for example build scripts. Subfolders are trusted too. Loaded from the
     /// profile state database. Settings files never grant trust.
@@ -1141,6 +1143,7 @@ impl Default for Settings {
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
             remote_archive_cache_mb: 16,
             confirm_run_programs: true,
+            full_width_editor: true,
             trusted_folders: Vec::new(),
             trust_usage: BTreeMap::new(),
             path_aliases: BTreeMap::new(),

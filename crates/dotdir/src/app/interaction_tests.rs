@@ -1,6 +1,24 @@
 use super::{DotDir, Duration, Instant, Workspace};
 use gpui_kit::{Focusable, TestAppContext, point, px};
 
+#[track_caller]
+fn wait_for(
+    app: &gpui_kit::Entity<DotDir>,
+    cx: &mut gpui_kit::VisualTestContext,
+    ready: fn(&DotDir) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.run_until_parked();
+        if cx.update(|_, cx| ready(app.read(cx))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "interaction timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 #[gpui_kit::test]
 #[ignore = "isolated process locale required"]
 fn interaction_split(cx: &mut TestAppContext) {
@@ -41,16 +59,7 @@ fn interaction_split(cx: &mut TestAppContext) {
         DotDir::new(workspace, session, None, w, cx)
     });
     let wait = |cx: &mut gpui_kit::VisualTestContext, ready: fn(&DotDir) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            cx.executor().advance_clock(Duration::from_millis(20));
-            cx.run_until_parked();
-            if cx.update(|_, cx| ready(app.read(cx))) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "interaction timed out");
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        wait_for(&app, cx, ready)
     };
     wait(cx, |a| {
         (0..2).all(|i| a.directory(i).is_some_and(|d| d.entries.len() == 3))
@@ -64,6 +73,7 @@ fn interaction_split(cx: &mut TestAppContext) {
         let a = app.read(cx);
         let d = &a.documents[&a.active_document().unwrap()];
         assert!(d.readonly, "F3 must open a read-only document");
+        assert_eq!(a.maximized_pane(), Some(0));
         assert!(d.input.read(cx).focus_handle(cx).is_focused(w));
         assert_eq!(d.path.local().unwrap(), root.join("sample.txt"));
     });
@@ -72,8 +82,13 @@ fn interaction_split(cx: &mut TestAppContext) {
     } else {
         "ctrl-w"
     };
-    cx.simulate_keystrokes(close);
-    wait(cx, |a| a.directory(a.active).is_some());
+    assert!(cx.debug_bounds("file-pane-1").is_none());
+    let viewer_width = cx.debug_bounds("file-pane-0").unwrap().size.width;
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| {
+        a.directory(0).is_some() && a.maximized_pane().is_none()
+    });
+    assert!(cx.debug_bounds("file-pane-1").is_some());
     cx.simulate_keystrokes("up f4");
     wait(cx, |a| a.active_document().is_some());
     cx.update(|w, cx| {
@@ -83,9 +98,75 @@ fn interaction_split(cx: &mut TestAppContext) {
         assert_eq!(d.path.local().unwrap(), root.join("other.txt"));
         assert!(d.input.read(cx).focus_handle(cx).is_focused(w));
     });
+    assert!(cx.debug_bounds("file-pane-1").is_none());
+    let full = cx.debug_bounds("file-pane-0").unwrap();
+    assert_eq!(full.size.width, viewer_width);
+    cx.update(|w, cx| {
+        let a = app.read(cx);
+        assert_eq!(a.maximized_pane(), Some(0));
+        assert_eq!(
+            full.size.width,
+            w.viewport_size().width - px(2. * crate::model::PANEL_MARGIN)
+        );
+    });
+    cx.simulate_keystrokes("ctrl-tab");
+    wait(cx, |a| a.maximized_pane().is_none() && a.active == 1);
+    cx.simulate_keystrokes("tab");
+    wait(cx, |a| a.active_document().is_some());
+    // The toolbar chooser must fit in every locale and only change the draft.
+    let command = |id: &str| crate::commands::RunCommand { id: id.into() };
+    cx.dispatch_action(command("customize-toolbar"));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("toolbar-display").unwrap();
+    cx.simulate_click(
+        point(row.right() - px(16.), row.center().y),
+        Default::default(),
+    );
+    wait(cx, |a| a.modal_dropdown_open == Some("toolbar-display"));
+    cx.simulate_keystrokes("up enter");
+    wait(cx, |a| a.modal_dropdown_open.is_none());
+    cx.update(|_, cx| {
+        let a = app.read(cx);
+        let Some(super::Modal::Toolbar(draft)) = &a.modal else {
+            panic!("choosing a display mode must leave customization open");
+        };
+        assert_eq!(draft.scope, "Editor");
+        assert_eq!(
+            draft.settings.display,
+            crate::toolbar_layout::Display::Hidden
+        );
+        assert!(a.settings.toolbar.visible());
+    });
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| !a.has_dialog() && a.settings.toolbar.visible());
     cx.simulate_keystrokes(close);
     wait(cx, |a| a.directory(a.active).is_some());
-    let command = |id: &str| crate::commands::RunCommand { id: id.into() };
+    cx.update(|_, cx| {
+        app.update(cx, |a, cx| {
+            a.update_shared_settings(|s| s.full_width_editor = false, cx)
+                .unwrap()
+        })
+    });
+    for key in ["f3", "f4"] {
+        cx.simulate_keystrokes(key);
+        wait(cx, |a| a.active_document().is_some());
+        cx.update(|_, cx| assert_eq!(app.read(cx).maximized_pane(), None));
+        assert!(cx.debug_bounds("file-pane-1").is_some());
+        cx.simulate_keystrokes(close);
+        wait(cx, |a| a.directory(a.active).is_some());
+    }
+    cx.update(|_, cx| {
+        app.update(cx, |a, cx| {
+            a.update_shared_settings(|s| s.full_width_editor = true, cx)
+                .unwrap()
+        })
+    });
+    cx.simulate_keystrokes("f4");
+    wait(cx, |a| a.maximized_pane() == Some(0));
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| {
+        a.directory(0).is_some() && a.maximized_pane().is_none()
+    });
     cx.dispatch_action(command("ssh-connect"));
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer(&crate::tr!("dialogs-render-modal-cancel"));
@@ -269,6 +350,145 @@ fn interaction_split(cx: &mut TestAppContext) {
             pane.tabs[pane.active].content,
             super::TabContent::GitDiff(_)
         )
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "isolated process locale required"]
+fn interaction_split_editor_layout(cx: &mut TestAppContext) {
+    dotdir_i18n::initialize(&std::env::var("DOTDIR_LOCALE").unwrap_or_else(|_| "en".into()));
+    let profile = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let root = files.path().canonicalize().unwrap();
+    std::fs::write(root.join("a.txt"), "target").unwrap();
+    std::fs::write(root.join("b.txt"), "source").unwrap();
+    let (app, cx) = cx.add_window_view(|w, cx| {
+        gpui_kit::init(cx);
+        crate::commands::bind(cx, &profile.path().join("keybindings.json"));
+        let workspace = Workspace::load(profile.path().join("settings.json"), cx);
+        let mut session = workspace.startup_sessions().remove(0);
+        session.open_initial_path(root.clone());
+        DotDir::new(workspace, session, None, w, cx)
+    });
+    let wait = |cx: &mut gpui_kit::VisualTestContext, ready: fn(&DotDir) -> bool| {
+        wait_for(&app, cx, ready)
+    };
+    wait(cx, |a| {
+        (0..2).all(|p| a.directory(p).is_some_and(|d| d.entries.len() == 3))
+    });
+    let close = if cfg!(target_os = "macos") {
+        "cmd-w"
+    } else {
+        "ctrl-w"
+    };
+    cx.simulate_keystrokes(close);
+    wait(cx, |a| {
+        matches!(
+            a.panes[0].tabs[0].content,
+            super::TabContent::Welcome { .. }
+        )
+    });
+    let reopen = cx.debug_bounds("welcome-reopen-0").unwrap();
+    cx.simulate_click(reopen.center(), Default::default());
+    wait(cx, |a| a.directory(0).is_some_and(|d| d.entries.len() == 3));
+    let opposite = cx.update(|_, cx| {
+        app.update(cx, |a, _| {
+            assert_eq!(a.panes[0].tabs.len(), 1);
+            assert_eq!(a.pane_location(0).local().unwrap(), root);
+            a.settings.panel_split = 0.41;
+            a.panes[0].tabs[0].id()
+        })
+    });
+    // A saved binary presentation takes a different path when its pinned
+    // viewer is reopened. Both paths should enter the same F3 layout.
+    cx.update(|_, cx| {
+        app.update(cx, |a, _| {
+            a.settings
+                .viewer_presentations
+                .insert(".txt".into(), super::ViewerPresentation::Dump);
+        })
+    });
+    cx.simulate_keystrokes("tab end f3");
+    wait(cx, |a| {
+        a.active_hex().is_some() && a.maximized_pane() == Some(1)
+    });
+    cx.dispatch_action(crate::commands::RunCommand {
+        id: "keep-preview".into(),
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| {
+        a.directory(1).is_some() && a.maximized_pane().is_none()
+    });
+    cx.update(|_, cx| assert_eq!(app.read(cx).panes[1].tabs.len(), 2));
+    cx.simulate_keystrokes("f3");
+    wait(cx, |a| {
+        a.active_hex().is_some() && a.maximized_pane() == Some(1)
+    });
+    cx.update(|_, cx| assert_eq!(app.read(cx).panes[1].tabs.len(), 2));
+    cx.simulate_keystrokes(close);
+    wait(cx, |a| {
+        a.directory(1).is_some() && a.maximized_pane().is_none()
+    });
+    cx.simulate_keystrokes("f4");
+    wait(cx, |a| a.maximized_pane() == Some(1));
+    assert!(cx.debug_bounds("file-pane-0").is_none());
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            a.open_definition_preview(1, root.join("a.txt").into(), None, w, cx);
+        })
+    });
+    wait(cx, |a| {
+        a.active_document()
+            .is_some_and(|id| a.documents[&id].path.label() == "a.txt")
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            assert_eq!(a.maximized_pane(), Some(1));
+            assert_eq!(a.panes[1].tabs.len(), 3);
+            assert!(!a.panes[1].tabs[1].preview);
+            assert!(a.panes[1].tabs[2].preview);
+            a.show_modal(super::Modal::Search, w, cx);
+            a.search_content
+                .update(cx, |s, cx| s.set_value("target", w, cx));
+            a.begin_search(w, cx);
+        })
+    });
+    wait(cx, |a| {
+        let p = &a.panes[0];
+        matches!(&p.tabs[p.active].content,super::TabContent::References(page) if page.result_count()==1)
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |a, _| {
+            let [left, right] = a.pane_widths(w);
+            assert!(left < right);
+            a.resize_panel_split(0.37);
+            assert_eq!(a.settings.panel_split, 0.41);
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| a.maximized_pane() == Some(1));
+    let edited = cx.update(|w, cx| {
+        app.update(cx, |a, cx| {
+            let id = a.active_document().unwrap();
+            a.documents[&id]
+                .input
+                .update(cx, |s, cx| s.insert("draft ", w, cx));
+            id
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    wait(cx, |a| {
+        a.maximized_pane().is_none() && a.directory(1).is_some()
+    });
+    cx.update(|_, cx| {
+        let a = app.read(cx);
+        assert_eq!(a.panes[0].tabs.len(), 1);
+        assert_eq!(a.panes[0].tabs[0].id(), opposite);
+        assert_eq!(a.directory(1).unwrap().focused().unwrap().name, "b.txt");
+        assert!(a.documents[&edited].dirty());
+        assert_eq!(a.settings.panel_split, 0.41);
     });
 }
 

@@ -21,10 +21,18 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileTab {
     Permanent,
-    Preview { after: Option<u64> },
+    Preview {
+        after: Option<u64>,
+    },
     ByteMatch(u64),
     EncodedPreview(u64, &'static str),
-    OppositeEdit { source: u64 },
+    /// An explicit F3 or F4 action from a file panel.
+    FromPanel {
+        source: u64,
+    },
+    OppositeEdit {
+        source: u64,
+    },
     Existing(u64),
 }
 

@@ -168,6 +168,7 @@ impl DotDir {
         if !edit_remote && self.jump_in_active_document(pane, &path, position, window, cx) {
             return;
         }
+        self.keep_entry_for_navigation(pane);
         // Clicking an inactive results pane can leave the destination editor
         // focused. It is still a result visit, not a definition from that editor.
         let view_only = matches!(&source, PositionSource::RemoteResult { readonly: true, .. });

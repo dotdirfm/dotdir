@@ -4,6 +4,18 @@ impl DotDir {
     pub fn focus_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.end_shift_selection();
         self.active = pane;
+        self.reconcile_editor_layout();
+        let panel = &mut self.panes[pane];
+        if self.edit_layout.is_none()
+            && panel.tabs.len() > 1
+            && !matches!(panel.tabs[panel.active].content, TabContent::Welcome { .. })
+            && let Some(i) = panel
+                .tabs
+                .iter()
+                .position(|tab| matches!(tab.content, TabContent::Welcome { .. }))
+        {
+            panel.remove_tab(i);
+        }
         if self.has_dialog() {
             self.focus_modal(window, cx);
             cx.notify();

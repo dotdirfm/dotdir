@@ -29,6 +29,8 @@ impl DotDir {
         {
             cx.notify();
             return;
+        } else if self.escape_editor_layout(window, cx) {
+            return;
         } else if let Some((pane, id)) = Pane::visible_opposite_file(&self.panes, self.active) {
             self.request_close_tab(pane, id, window, cx);
         } else if let Some(tab) = self.panes[self.active]

@@ -231,6 +231,7 @@ impl DotDir {
                             target,
                             FileTab::Preview { .. }
                                 | FileTab::ByteMatch(_)
+                                | FileTab::FromPanel { .. }
                                 | FileTab::OppositeEdit { .. }
                         ) =>
                     {
@@ -256,16 +257,23 @@ impl DotDir {
         };
         if matches!(
             target,
-            FileTab::Preview { .. } | FileTab::ByteMatch(_) | FileTab::OppositeEdit { .. }
+            FileTab::Preview { .. }
+                | FileTab::ByteMatch(_)
+                | FileTab::FromPanel { .. }
+                | FileTab::OppositeEdit { .. }
         ) {
             let after = match target {
                 FileTab::Preview { after } => after,
+                FileTab::FromPanel { source } => Some(source),
                 _ => None,
             };
             let dirty = self
                 .file_changes(&tab.content, cx)
                 .is_some_and(|(_, _, dirty)| dirty);
             self.panes[pane].show_file_preview(tab, existing, dirty, after);
+            if let FileTab::FromPanel { source } = target {
+                self.begin_editor_layout(pane, source);
+            }
             if let FileTab::OppositeEdit { source } = target {
                 let panel = &mut self.panes[pane];
                 panel.tabs[panel.active].opposite_file = Some(OppositeFile {

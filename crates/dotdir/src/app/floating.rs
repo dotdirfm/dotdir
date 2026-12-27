@@ -174,7 +174,7 @@ impl DotDir {
         };
         let fallback = self.pane_location(pane);
         let page = self.panes[pane].remove_tab(index).content;
-        self.ensure_directory_tab(pane, fallback);
+        self.ensure_welcome_tab(pane, fallback);
         self.active = pane;
         self.show_floating(page, w, cx);
         self.persist(cx);

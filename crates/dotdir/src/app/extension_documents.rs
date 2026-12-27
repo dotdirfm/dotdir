@@ -1409,6 +1409,7 @@ impl DotDir {
             peers.retain(|p| p.strong_count() > 0);
             self.documents.contains_key(id) && !peers.is_empty()
         });
+        let visible_panes = [self.pane_visible(0), self.pane_visible(1)];
         let cache = &mut self.extension_documents.published;
         cache.retain(|(peer, _)| peer.strong_count() > 0);
         for (peer, catalog) in self.command_router.editor_peers() {
@@ -1458,11 +1459,12 @@ impl DotDir {
             }
             let mut visible = HashMap::new();
             let mut panes = Vec::new();
-            for pane in &self.panes {
+            for (p, pane) in self.panes.iter().enumerate() {
                 let mut items = Vec::new();
                 for (index, tab) in pane.tabs.iter().enumerate() {
-                    let active = index == pane.active;
+                    let active = index == pane.active && visible_panes[p];
                     let label = match &tab.content {
+                        TabContent::Welcome { .. } => tr_static!("pane-welcome-title").into(),
                         TabContent::Terminal { id, .. } => self.terminal_bridge.editor_title(*id),
                         TabContent::Webview(view) => view.panel.title.clone(),
                         TabContent::Custom(view) => view.path.label(),

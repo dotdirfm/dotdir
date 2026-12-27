@@ -621,8 +621,14 @@ impl DotDir {
                         pane,
                         path,
                         id != "edit",
-                        FileTab::Preview {
-                            after: self.preview_origin(pane),
+                        if matches!(id, "view" | "edit") {
+                            FileTab::FromPanel {
+                                source: self.panes[pane].tabs[self.panes[pane].active].id(),
+                            }
+                        } else {
+                            FileTab::Preview {
+                                after: self.preview_origin(pane),
+                            }
                         },
                         w,
                         cx,

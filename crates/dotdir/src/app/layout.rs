@@ -1,12 +1,6 @@
 use super::*;
 
 impl DotDir {
-    pub(crate) fn pane_widths(&self, window: &Window) -> [f32; 2] {
-        panel_widths(
-            workspace::content_bounds(window).size.width.into(),
-            self.settings.panel_split,
-        )
-    }
     pub(super) fn panel_content_height(&self, window: &Window) -> f32 {
         let prompt_height = if self.terminal_visible {
             COMMAND_LINE_HEIGHT

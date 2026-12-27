@@ -24,7 +24,7 @@ impl DotDir {
             .icon(IconName::ChevronDown)
     }
 
-    fn transfer_dropdown<T: Copy + PartialEq + 'static>(
+    pub(crate) fn dialog_dropdown<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
         label: &'static str,
@@ -103,6 +103,7 @@ impl DotDir {
                 slot.read(cx).clone()
             });
         div()
+            .debug_selector(|| id.to_owned())
             .flex()
             .items_center()
             .justify_between()
@@ -375,7 +376,7 @@ impl DotDir {
                 .when(self.copy_multiple, |s| s.child(text(tr_static!("dialogs-render-transfer-options-separate-paths-with-commas-or-semicolons"))
                     .text_color(p.muted).text_size(px(12.))))
             )
-            .child(self.transfer_dropdown("transfer-policy", tr_static!("dialogs-render-transfer-options-existing-files"), options.conflict_policy, choices,
+            .child(self.dialog_dropdown("transfer-policy", tr_static!("dialogs-render-transfer-options-existing-files"), options.conflict_policy, choices,
                 |this, policy| this.dialog_transfer_options_mut().conflict_policy = policy, cx));
         let quarantine = cfg!(target_os = "macos") && virtual_target.is_none() && !moving;
         self.mnemonics.reserve(tr_static!(
@@ -394,7 +395,7 @@ impl DotDir {
             );
         }
         if local && !moving {
-            form = form.child(self.transfer_dropdown(
+            form = form.child(self.dialog_dropdown(
                 "copy-symlinks",
                 tr_static!("dialogs-render-transfer-options-symbolic-links"),
                 options.symlink_mode,

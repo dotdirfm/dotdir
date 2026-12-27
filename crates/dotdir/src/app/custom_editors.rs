@@ -54,7 +54,7 @@ impl DotDir {
                         if data["pin"] == true {
                             tab.make_permanent();
                         }
-                        self.set_tab(pane, index, window, cx);
+                        self.select_custom_tab(pane, index, window, cx);
                         return;
                     }
                     if action == "closed" {
@@ -104,7 +104,24 @@ impl DotDir {
             self.panes[pane].insert_after_active(tab)
         }
         self.release_unused_documents(cx);
-        self.set_tab(pane, self.panes[pane].active, window, cx);
+        self.select_custom_tab(pane, self.panes[pane].active, window, cx);
+    }
+
+    fn select_custom_tab(
+        &mut self,
+        pane: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = &mut self.panes[pane];
+        let origin = panel.opening.custom_edit.take().filter(|(_,path)| {
+            matches!(&panel.tabs[index].content, TabContent::Custom(v) if &v.path == path)
+        });
+        self.set_tab(pane, index, window, cx);
+        if let Some((source, _)) = origin {
+            self.begin_editor_layout(pane, source);
+        }
     }
     pub(super) fn sync_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut closed = vec![];

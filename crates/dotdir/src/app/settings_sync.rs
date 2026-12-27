@@ -74,6 +74,7 @@ impl DotDir {
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
         self.settings.remote_archive_cache_mb = shared.settings.remote_archive_cache_mb;
+        self.settings.full_width_editor = shared.settings.full_width_editor;
         self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.trust_usage = shared.settings.trust_usage;

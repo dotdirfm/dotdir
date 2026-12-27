@@ -188,8 +188,8 @@ impl DotDir {
     ) {
         let mut visible = Vec::new();
         for pane in 0..self.panes.len() {
-            if !self.panels_visible {
-                break;
+            if !self.pane_visible(pane) {
+                continue;
             }
             let panel = &self.panes[pane];
             let TabContent::Document(id) = panel.tabs[panel.active].content else {

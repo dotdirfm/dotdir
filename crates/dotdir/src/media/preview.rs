@@ -12,7 +12,7 @@ use gpui_kit::{Image, ImageFormat, RenderImage, SvgRenderer};
 use std::{io::BufReader, sync::Arc};
 
 pub(super) enum MediaData {
-    Image(Arc<RenderImage>),
+    Image(Arc<RenderImage>, Option<std::fs::Metadata>),
     Avif(Vec<u8>),
     Video(VirtualFile, String),
 }
@@ -111,7 +111,7 @@ impl Request {
             cancel,
         } = self;
         ensure!(!cancel.is_cancelled(), "Preview cancelled");
-        let stream_local = path.local().is_some() && bytes.is_none();
+        let stream_local = path.local().filter(|_| bytes.is_none());
         let read_bytes = || match (bytes, path.local()) {
             (Some(bytes), _) => Ok(bytes),
             (_, Some(local)) => Ok(std::fs::read(local)?),
@@ -129,16 +129,23 @@ impl Request {
                 ))
             }
             Kind::Still(StillFormat::Raster(codec)) => {
-                let file = if stream_local {
-                    path.open_seekable(fs, &cancel)?
+                // Only freshly read local bytes can be associated with a disk
+                // revision for reuse on immediate reverse navigation.
+                let (file, revision) = if let Some(local) = stream_local {
+                    let revision = local.symlink_metadata().ok();
+                    (path.open_seekable(fs, &cancel)?, revision)
                 } else {
-                    VirtualFile::memory(read_bytes()?)
+                    (VirtualFile::memory(read_bytes()?), None)
                 };
                 let frames = decode_bgra(BufReader::new(file), codec, || cancel.is_cancelled())?;
-                Ok(MediaData::Image(Arc::new(RenderImage::new(frames))))
+                Ok(MediaData::Image(
+                    Arc::new(RenderImage::new(frames)),
+                    revision,
+                ))
             }
             Kind::Still(StillFormat::Svg) => Ok(MediaData::Image(
                 Image::from_bytes(ImageFormat::Svg, read_bytes()?).to_image_data(svg)?,
+                None,
             )),
             Kind::Avif => Ok(MediaData::Avif(read_bytes()?)),
             Kind::Unknown => anyhow::bail!("Unsupported image format"),
@@ -178,7 +185,7 @@ mod tests {
         )));
         assert!(matches!(
             load(preview.begin(&path)),
-            Ok(MediaData::Image(_))
+            Ok(MediaData::Image(..))
         ));
         std::fs::write(&file, b"broken").unwrap();
         assert!(load(preview.begin(&path)).is_err());
@@ -187,7 +194,7 @@ mod tests {
         std::fs::write(&file, png()).unwrap();
         assert!(matches!(
             load(preview.begin(&path)),
-            Ok(MediaData::Image(_))
+            Ok(MediaData::Image(..))
         ));
         assert_ne!(epoch, preview.epoch());
         assert!(stale.cancel.is_cancelled());
@@ -196,6 +203,26 @@ mod tests {
         assert!(video.video());
         drop(preview);
         assert!(video.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn navigating_between_png_and_jpeg_with_the_same_extension_checks_each_header() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first.png");
+        let second = temp.path().join("second.png");
+        let mut jpeg = Cursor::new(Vec::new());
+        image::RgbImage::new(2, 1)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        std::fs::write(&first, png()).unwrap();
+        std::fs::write(&second, jpeg.into_inner()).unwrap();
+
+        let mut preview = Preview::default();
+        for path in [&first, &second, &first] {
+            preview.navigate();
+            let data = load(preview.begin(&Location::Local(path.clone()))).unwrap();
+            assert!(matches!(data, MediaData::Image(..)));
+        }
     }
 
     #[test]
@@ -218,7 +245,7 @@ mod tests {
         let mut preview = Preview::default();
         assert!(matches!(
             load(preview.begin(&path)),
-            Ok(MediaData::Image(_))
+            Ok(MediaData::Image(..))
         ));
         assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
     }

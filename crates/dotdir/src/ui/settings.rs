@@ -108,6 +108,26 @@ impl DotDir {
                 cx,
             ));
         }
+        let full_width_label = tr_static!("settings-full-width-editor");
+        if matches(&format!(
+            "files viewer editor f3 f4 open view edit full width full_width_editor panel {}",
+            full_width_label.to_lowercase()
+        )) {
+            content = content.child(self.dialog_checkbox(
+                "full-width-editor",
+                full_width_label,
+                self.settings.full_width_editor,
+                |this, checked, _, cx| {
+                    if let Err(error) =
+                        this.update_shared_settings(|s| s.full_width_editor = checked, cx)
+                    {
+                        this.error(error, cx);
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
         if matches("files active pane presentation") {
             content = content
                 .child(text(tr_static!(

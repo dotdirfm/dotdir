@@ -74,6 +74,7 @@ impl DotDir {
             .get(self.panes[pane].active)
             .map(|tab| &tab.content)
         {
+            Some(TabContent::Welcome { folder, .. }) => folder.clone(),
             Some(TabContent::Webview(view)) => view.location.clone(),
             Some(TabContent::Custom(v)) => v.path.parent().unwrap_or_else(|| PathBuf::new().into()),
             Some(TabContent::GitDiff(page)) => page.root.clone().into(),

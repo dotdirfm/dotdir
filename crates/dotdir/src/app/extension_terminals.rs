@@ -595,7 +595,7 @@ impl DotDir {
             // A background exit must not steal focus from an editor or dialog.
             let fallback = self.pane_location(pane);
             self.panes[pane].remove_tab(index);
-            self.ensure_directory_tab(pane, fallback);
+            self.ensure_welcome_tab(pane, fallback);
             self.persist(cx);
             cx.notify();
         }

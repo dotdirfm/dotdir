@@ -241,6 +241,73 @@ impl DotDir {
         .into_any_element()
     }
 
+    fn render_welcome(
+        &self,
+        pane: usize,
+        viewer_tab: u64,
+        folder: &Location,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let previous = folder.clone();
+        div()
+            .id(("welcome-pane", pane))
+            .overflow_y_scroll()
+            .size_full()
+            .flex()
+            .flex_col()
+            .p_3()
+            .items_center()
+            .child(div().flex_1())
+            .gap_3()
+            .when(self.active == pane, |s| s.track_focus(&self.focus))
+            .child(
+                text(tr_static!("pane-welcome-title"))
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(self.primary_button(
+                ("welcome-open", pane),
+                tr_static!("pane-welcome-open"),
+                move |s, w, cx| s.pick_welcome_file(pane, viewer_tab, w, cx),
+                cx,
+            ))
+            .child(self.button(
+                ("welcome-choose", pane),
+                tr_static!("panels-render-pane-choose-location"),
+                move |s, w, cx| s.open_panel_menu(pane, w, cx),
+                cx,
+            ))
+            .child(self.button(
+                ("welcome-home", pane),
+                tr_static!("pane-welcome-home"),
+                move |s, w, cx| {
+                    if let Some(home) = dirs::home_dir() {
+                        s.navigate(pane, home.into(), w, cx)
+                    }
+                },
+                cx,
+            ))
+            .child(
+                self.button(
+                    ("welcome-reopen", pane),
+                    tr_static!("pane-welcome-reopen"),
+                    move |s, w, cx| s.navigate(pane, previous.clone(), w, cx),
+                    cx,
+                )
+                .debug_selector(move || format!("welcome-reopen-{pane}")),
+            )
+            .child(
+                div()
+                    .max_w_full()
+                    .text_ellipsis()
+                    .overflow_hidden()
+                    .text_color(self.palette.muted)
+                    .child(folder.display().to_string()),
+            )
+            .child(div().flex_1())
+            .into_any_element()
+    }
+
     pub(super) fn render_pane(
         &mut self,
         pane: usize,
@@ -299,6 +366,10 @@ impl DotDir {
                 .file_changes(&tab.content, cx)
                 .is_some_and(|(_, _, dirty)| dirty);
             let (label, mut tab_icon) = match &tab.content {
+                TabContent::Welcome { .. } => (
+                    tr_static!("pane-welcome-title").into(),
+                    TabIcon::Codicon("home".into()),
+                ),
                 TabContent::Terminal { id, .. } => (
                     self.editor_terminal_title(*id),
                     TabIcon::Codicon("terminal".into()),
@@ -446,12 +517,12 @@ impl DotDir {
                         cx,
                     ))
                     .child(text(label).min_w_0().when(preview, |text| text.italic()))
-                    .child(strip.close(id, index, dirty)
+                    .when(!matches!(tab.content,TabContent::Welcome{..}), |header| header.child(strip.close(id, index, dirty)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.request_close_tab(pane, id, window, cx);
                             })),
-                    )
+                    ))
                     .children([false, true].map(|after| {
                         div()
                             .id(("tab-drop", usize::from(after)))
@@ -581,6 +652,7 @@ impl DotDir {
         let (displayed, retained) =
             self.panes[pane].tabs[self.panes[pane].active].displayed_content();
         let content = match displayed {
+            TabContent::Welcome { folder, .. } => self.render_welcome(pane, viewer_tab, folder, cx),
             TabContent::Terminal { id, focus } => {
                 self.render_editor_terminal(*id, focus, window, cx)
             }
@@ -1134,6 +1206,7 @@ impl DotDir {
         // Text documents use their current saved state, even when opened as
         // previews or shared by both panes.
         div()
+            .debug_selector(move || format!("file-pane-{pane}"))
             .when(
                 !matches!(tab.content, TabContent::Document(_)) && tab.tab_switches_panels(),
                 |s| s.key_context("PreviewTab"),
