@@ -1,6 +1,7 @@
 //! Authority for an executable component comes from a signed provider's
 //! declaration, never from a guest-supplied path, ID or list of permissions.
 mod grants;
+pub(crate) mod peers;
 pub(crate) mod tools;
 use super::*;
 use dotdir_extension_api::access::Permission;
@@ -94,6 +95,10 @@ struct Server {
     configuration: bool,
     #[serde(default)]
     labels: Vec<dotdir_provider_api::component::LabelTarget>,
+    #[serde(default, rename = "settingsFor")]
+    settings_for: Vec<String>,
+    #[serde(default, rename = "settingsFrom")]
+    settings_from: std::collections::BTreeMap<String, peers::Scope>,
     id: String,
     binary: String,
     tool: Option<tools::Tool>,
@@ -125,6 +130,7 @@ pub(super) fn declaration(m: &Value, providers: &Providers) -> Result<Option<Dec
     );
     if let Some(server) = &declaration.server {
         grants::validate(server, declaration.world)?;
+        peers::validate(server, declaration.world)?;
         let c = &m["contributes"]["languageService"];
         ensure!(
             m["contributes"].get("languageServices").is_none()
@@ -175,10 +181,10 @@ impl Component {
         grants: Option<grants::Grants>,
     ) -> Result<Reply> {
         ensure!(!stop.cancelled(), "Component cancelled");
-        let timeout = if matches!(operation, Operation::Labels { .. }) {
-            1
-        } else {
-            30
+        let timeout = match operation {
+            Operation::Labels { .. } => 1,
+            Operation::Additional { .. } => 10,
+            _ => 30,
         };
         let mut worker = Worker::start(binary, "component")?;
         if let Some(grants) = grants {
@@ -294,6 +300,14 @@ pub(crate) fn launch(
     if let Some(options) = options {
         *context.options = options;
     }
+    peers::supplement(
+        service,
+        server,
+        context.options,
+        true,
+        context.stop,
+        &policy,
+    )?;
     command.args(args);
     Ok(command)
 }
@@ -359,16 +373,41 @@ pub(crate) fn configuration(
         .declaration
         .server
         .as_ref()
-        .filter(|s| s.configuration)
         .context("No configuration grant")?;
-    let settings = if launch.permissions.contains(&Permission::Context) {
+    let mut values = if server.configuration {
+        own_configuration(
+            service,
+            stop,
+            &launch.permissions,
+            &launch.binary,
+            &component,
+            server,
+            policy.clone(),
+        )?
+    } else {
+        service.component_settings.clone()
+    };
+    peers::supplement(service, server, &mut values, false, stop, &policy)?;
+    Ok(values)
+}
+
+fn own_configuration(
+    service: &crate::native_language::Service,
+    stop: &Cancellation,
+    permissions: &dotdir_extension_api::access::Permissions,
+    binary: &Path,
+    component: &Component,
+    server: &Server,
+    policy: Arc<crate::policy::Snapshot>,
+) -> Result<Value> {
+    let settings = if permissions.contains(&Permission::Context) {
         service.component_settings.clone()
     } else {
         Value::Null
     };
-    let grants = grants::Grants::new(service, server, &launch.permissions, stop, policy.clone());
+    let grants = grants::Grants::new(service, server, permissions, stop, policy.clone());
     let reply = component.request(
-        &launch.binary,
+        binary,
         Operation::Configuration {
             id: server.id.clone(),
             settings,

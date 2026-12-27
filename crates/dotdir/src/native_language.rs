@@ -62,6 +62,9 @@ pub(crate) struct Service {
     pub project_info: Option<String>,
     pub component_digest: Option<Value>,
     pub guest_configuration: bool,
+    pub settings_from: BTreeSet<String>,
+    settings_for: Vec<String>,
+    pub peers: Vec<Service>,
     pub has_server_tool: bool,
     pub server_approval: Option<crate::native_package::component::tools::Approval>,
     pub component_workspace: Option<PathBuf>,
@@ -215,6 +218,13 @@ impl Service {
                 manifest["dotdirNative"]["component"]["server"]["labels"].clone(),
             )
             .unwrap_or_default(),
+            settings_from: manifest["dotdirNative"]["component"]["server"]["settingsFrom"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.keys().cloned())
+                .collect(),
+            settings_for: strings(&manifest["dotdirNative"]["component"]["server"]["settingsFor"]),
+            peers: vec![],
             guest_configuration: manifest["dotdirNative"]["component"]["server"]["workspaceConfiguration"]
                 == true,
             has_server_tool: manifest["dotdirNative"]["component"]["server"]["tool"].is_object(),
@@ -339,11 +349,57 @@ impl Service {
                 .filter(|p| !p.as_os_str().is_empty());
         }
         if component {
-            service.component_workspace = Some(root.to_owned());
-            service.server_approval = settings.component_servers.get(&self.id).cloned();
-            service.component_settings = self.preferences(catalog, settings, root);
+            service.configure(catalog, settings, root);
         }
         service
+    }
+
+    fn scope(&mut self, catalog: &Catalog, settings: &Settings, root: &Path) {
+        self.component_workspace = Some(root.to_owned());
+        self.server_approval = settings.component_servers.get(&self.id).cloned();
+        self.component_settings = self.preferences(catalog, settings, root);
+        self.peers.clear();
+    }
+
+    /// Build a single-hop plan for this trusted root. Never recursively activate servers.
+    pub fn configure(&mut self, catalog: &Catalog, settings: &Settings, root: &Path) {
+        self.scope(catalog, settings, root);
+        for id in &self.settings_from {
+            let Some(source) = catalog.native_languages.get(id) else {
+                continue;
+            };
+            if id == &self.id
+                || source.id != *id
+                || !settings.enabled(id)
+                || source.component_digest.is_none()
+                || !source.settings_for.contains(&self.id)
+                || (source.has_project_markers() && !source.matches_root(root))
+            {
+                continue;
+            }
+            let mut peer = source.clone();
+            peer.scope(catalog, settings, root);
+            self.peers.push(peer);
+        }
+    }
+
+    pub(crate) fn configuration_input(&self) -> Value {
+        json!([
+            self.component_digest,
+            self.component_settings,
+            self.peers
+                .iter()
+                .map(|p| (&p.id, &p.component_digest, &p.component_settings))
+                .collect::<Vec<_>>()
+        ])
+    }
+
+    fn matches_root(&self, root: &Path) -> bool {
+        self.project_markers
+            .iter()
+            .any(|name| root.join(name).is_file())
+            || (!self.project_npm_dependencies.is_empty()
+                && self.matches_package(&root.join("package.json")))
     }
 
     pub fn has_project_markers(&self) -> bool {
@@ -978,6 +1034,9 @@ impl Service {
             has_server_tool: false,
             component_digest: None,
             labels: vec![],
+            settings_from: Default::default(),
+            settings_for: vec![],
+            peers: vec![],
             component_workspace: None,
             server_approval: None,
             component_settings: Value::Null,
@@ -1129,6 +1188,39 @@ mod tests {
         manifest["contributes"]["languageService"]["languageIds"] = json!({"rust": "html"});
         assert!(validate_all(&manifest).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn peer_settings_require_reciprocal_opt_in_and_the_exact_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut settings = Settings::default();
+        settings.enabled.push("demo.sender".into());
+        let make = |id: &str, server: Value| {
+            let mut m = manifest();
+            m["dotdirNative"]["component"] = json!({"server":server});
+            Service::from_manifest(id, root, &m).unwrap()
+        };
+        let mut target = make(
+            "demo.target",
+            json!({"settingsFrom":{"demo.sender":{"workspace":["fixture.color"]},"demo.absent":{"workspace":["fixture.color"]}}}),
+        );
+        let mut catalog = Catalog::builtin();
+        let mut sender = make("demo.sender", json!({"settingsFor":["demo.other"]}));
+        catalog.native_languages = Registry::test(vec![sender.clone()]);
+        target.configure(&catalog, &settings, root);
+        assert!(target.peers.is_empty());
+        sender.settings_for.push(target.id.clone());
+        sender.project_markers.push("fixture.config".into());
+        catalog.native_languages = Registry::test(vec![sender]);
+        target.configure(&catalog, &settings, root);
+        assert!(target.peers.is_empty());
+        std::fs::write(root.join("fixture.config"), "").unwrap();
+        target.configure(&catalog, &settings, root);
+        assert_eq!(target.peers.len(), 1);
+        assert!(target.peers[0].peers.is_empty());
+        target.configure(&catalog, &settings, &root.join("subproject"));
+        assert!(target.peers.is_empty());
     }
 
     #[test]

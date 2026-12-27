@@ -97,6 +97,29 @@ Set `native.component.server.labels: [completions, symbols]` to opt into either 
 
 Code ranges use UTF-8 byte offsets into the supplied source. The filter range addresses the assembled display text. Syntax highlighting uses the installed grammar and current theme. An explicit LSP filter takes precedence. Invalid ranges, a missing grammar, unsupported hooks and timeouts fall back to ordinary text. Additional entries retain their original labels. Insertions, edits, commands, symbol destinations and completion resolution stay with the original LSP response.
 
+### Cross-server settings
+
+A Zed component can supply defaults for another service in the same trusted project. Both signed packages must opt in. In the contributing package (for example `example.styles`), add this under `native.component.server`.
+
+```yaml
+settingsFor: [example.html]
+```
+
+In the receiving package (`example.html`), specify the exact scalar keys the contributor may fill.
+
+```yaml
+settingsFrom:
+  example.styles:
+    initialization: [features.css]
+    workspace: [html.format.wrapLineLength]
+```
+
+These declarations use package IDs. The guest receives the two manifest server IDs in the Zed additional initialization and workspace configuration hooks. Return nested JSON objects. The source gets its own filtered settings and declared worktree grants only. No settings from the receiver pass to the source.
+
+The desktop consults enabled contributors whose project selectors match the receiving root. It never starts their language servers to request settings. Existing values win, including explicit nulls. Earlier package IDs in lexical order win ties. Up to four contributors can fill up to 32 individual keys each. Lists, objects at leaf keys, launch keys and prototype keys are excluded. The process executable, arguments and environment remain under desktop control.
+
+Initialization runs at server startup. Workspace defaults are recomputed when either side’s settings change. Missing, disabled, revoked and failed contributors supply no defaults. Contributions are single-hop and cannot recursively load other providers.
+
 ### Test both interfaces
 
 ```sh

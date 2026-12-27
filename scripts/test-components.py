@@ -104,7 +104,7 @@ def publish(directory, cases, timings, desktop):
             "",
             "Verified server commands and arguments, cache hits, engine release and cache cleanup.",
             "Passed worktree and artifact grant probes, import and version rejection, cancellation and restart.",
-            "Desktop broker test passed."
+            "Desktop broker passed. Verified peer initialization, workspace reload, user precedence, project isolation and policy revocation."
             if desktop
             else "Worker protocol only. Desktop installation and server processes are tested separately.",
             "",

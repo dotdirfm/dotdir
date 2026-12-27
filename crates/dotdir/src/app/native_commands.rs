@@ -628,6 +628,25 @@ fn component_desktop_broker() -> Result<()> {
                 .unwrap(),
         )
     };
+    let mut receiver = m.clone();
+    receiver["name"] = json!("receiver");
+    receiver["contributes"]["languageService"]["settings"] = json!({"prefixes":["html.validate"]});
+    receiver["dotdirNative"]["component"]["server"]["settingsFrom"] = json!({
+        "demo.component":{"initialization":["target","provideFormatter"],"workspace":["html.scope.root","html.project","html.validate"]}
+    });
+    let target_dir = dir.join("receiver/extension");
+    fs::create_dir_all(&target_dir)?;
+    fs::copy(&module, target_dir.join("extension.wasm"))?;
+    sign_fixture(&target_dir, &receiver, &pair)?;
+    let target_manifest = dotdir_extension_host::discovery::inventory_bytes(&fs::read(
+        target_dir.join("extension.yaml"),
+    )?)?;
+    let receiver = crate::native_language::Service::from_manifest(
+        "demo.receiver",
+        &target_dir,
+        &target_manifest,
+    )
+    .unwrap();
     let mut html = service(&m)?;
     assert!(html.launch(None).test_command().is_err());
     let configured = std::env::current_exe()?;
@@ -719,9 +738,13 @@ fn component_desktop_broker() -> Result<()> {
     server["tool"]["node"] = json!(">=22.15.0");
     server["tool"]["source"] = json!("https://example.org/server.cjs");
     server["workspaceConfiguration"] = json!(true);
+    server["id"] = json!("probe");
+    server["settingsFor"] = json!(["demo.receiver"]);
     server["labels"] = json!(["symbols"]);
     server["worktreeFiles"] = json!(["package.json"]);
     server["args"] = json!(["--stdio"]);
+    m["contributes"]["languageService"]["settings"] =
+        json!({"prefixes":["fixture."],"stripPrefix":"fixture"});
     let mut probe = service(&m)?;
     use dotdir_provider_api::component::{LabelInput, LabelTarget};
     let label = |target| {
@@ -760,6 +783,56 @@ fn component_desktop_broker() -> Result<()> {
             configuration(&probe, &stop)?,
             json!({"project":project,"settings":{"root":project}})
         );
+    }
+    let mut catalog = crate::configuration::Catalog::builtin();
+    catalog.native_languages = crate::native_language::Registry::test(vec![probe.clone()]);
+    let mut settings = settings;
+    settings
+        .configuration
+        .insert("html.validate".into(), json!(true));
+    for project in ["first", "second"] {
+        let dir = tempfile::tempdir()?;
+        fs::write(dir.path().join("package.json"), project)?;
+        let mut target = receiver.for_project(&catalog, &settings, dir.path(), "html");
+        assert_eq!(target.peers.len(), 1);
+        target.external_executable = Some(std::env::current_exe()?);
+        assert_eq!(target.component_settings["html"]["validate"], true);
+        let mut launch = target.launch(None);
+        let command = (launch.command)(crate::lsp::LaunchContext {
+            trusted: true,
+            options: &mut launch.options,
+            stop: &stop,
+        })?;
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--stdio"]);
+        assert_eq!(launch.options["provideFormatter"], true);
+        assert_eq!(launch.options["target"], "html");
+        assert!(launch.options.get("command").is_none());
+        for scope in ["local", "updated"] {
+            let previous = target.configuration_input();
+            settings.project_layers.insert(
+                dir.path().to_owned(),
+                serde_json::from_value(json!({"fixture.root":scope,"fixture.private":true}))
+                    .unwrap(),
+            );
+            target.configure(&catalog, &settings, dir.path());
+            assert_ne!(target.configuration_input(), previous);
+            assert_eq!(
+                configuration(&target, &stop)?,
+                json!({"html":{"scope":{"root":scope},"project":project,"validate":true}})
+            );
+            println!("Peer settings verified for project {project}, scope {scope}");
+        }
+        target.peers[0].component_workspace = Some(profile.path().to_owned());
+        assert_eq!(configuration(&target, &stop)?, target.component_settings);
+        target.peers[0].component_workspace = target.component_workspace.clone();
+        crate::policy::set_test_machine(
+            r#"{"AllowedExtensions":{"demo.component":false,"demo.receiver":true,"dotdirfm.wasm-runtime":true}}"#,
+        );
+        assert_eq!(configuration(&target, &stop)?, target.component_settings);
+        crate::policy::set_test_machine("{}");
+        target.configure(&catalog, &Default::default(), dir.path());
+        assert!(target.peers.is_empty());
+        assert_eq!(configuration(&target, &stop)?, target.component_settings);
     }
     stop.cancel();
     assert!(configuration(&probe, &stop).is_err());

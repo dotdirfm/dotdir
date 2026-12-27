@@ -895,15 +895,16 @@ impl LanguageServers {
             if project.trusted
                 && let Some(service) = registry.get(&connection.extension)
             {
-                let values = service.preferences(catalog, settings, &project.root);
-                let event = if service.guest_configuration {
+                let event = if service.guest_configuration || !service.settings_from.is_empty() {
                     let mut guest = service.clone();
-                    guest.component_workspace = Some(project.root.clone());
-                    guest.server_approval = settings.component_servers.get(&guest.id).cloned();
-                    guest.component_settings = values;
+                    guest.configure(catalog, settings, &project.root);
                     Event::GuestConfiguration(Box::new(guest), connection.launch_stop.clone())
                 } else {
-                    Event::StandardConfiguration(values)
+                    Event::StandardConfiguration(service.preferences(
+                        catalog,
+                        settings,
+                        &project.root,
+                    ))
                 };
                 let _ = connection.send(event);
             }

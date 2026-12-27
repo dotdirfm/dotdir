@@ -11,9 +11,10 @@ impl Server {
                 });
             }
             Event::GuestConfiguration(service, stop) => {
-                if self.guest_input.as_ref() != Some(&service.component_settings) {
+                let input = service.configuration_input();
+                if self.guest_input.as_ref() != Some(&input) {
                     let values = crate::native_package::component::configuration(&service, &stop)?;
-                    self.guest_input = Some(service.component_settings);
+                    self.guest_input = Some(input);
                     self.handle_event(Event::StandardConfiguration(values), notify)?;
                 }
             }

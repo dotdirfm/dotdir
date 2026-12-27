@@ -33,6 +33,12 @@ pub enum Operation {
         id: String,
         settings: Value,
     },
+    Additional {
+        id: String,
+        target: String,
+        initialization: bool,
+        settings: Value,
+    },
     Configuration {
         id: String,
         settings: Value,
