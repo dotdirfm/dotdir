@@ -67,6 +67,18 @@ impl Rect {
 }
 
 impl Floating {
+    const RADIUS: f32 = 8.;
+
+    // GPUI's rectangular overflow mask alone cannot clip a child background.
+    // The title and close hover meet the inside of the one-pixel frame.
+    fn title_radius(&self) -> Pixels {
+        px(if self.maximized {
+            0.
+        } else {
+            Self::RADIUS - 1.
+        })
+    }
+
     fn bounds(&self, width: f32, height: f32) -> Rect {
         if self.maximized {
             Rect {
@@ -246,6 +258,7 @@ impl DotDir {
         let p = self.palette;
         let (width, height) = self.floating_area(w);
         let full = self.floating.maximized;
+        let title_radius = self.floating.title_radius();
         let rect = self.floating.bounds(width, height);
         let start = |edges| {
             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -272,6 +285,7 @@ impl DotDir {
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(name == "close", |s| s.rounded_tr(title_radius))
                 .hover(move |s| s.bg(p.selected))
                 .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
                 .children(prompt_ui::glyph(name))
@@ -282,6 +296,7 @@ impl DotDir {
             .items_center()
             .h(px(36.))
             .flex_none()
+            .rounded_t(title_radius)
             .bg(p.command_bg)
             .border_b_1()
             .border_color(p.inactive_outline())
@@ -347,7 +362,7 @@ impl DotDir {
             .bg(p.bg)
             .text_color(p.fg)
             .when(!full, |s| {
-                s.rounded(px(8.))
+                s.rounded(px(Floating::RADIUS))
                     .border_1()
                     .border_color(p.inactive_outline())
                     .shadow_lg()
@@ -422,6 +437,7 @@ mod tests {
     fn maximize_and_window_resize_preserve_normal_bounds() {
         let mut panel = Floating::default();
         let initial = panel.bounds(1200., 800.);
+        assert_eq!(panel.title_radius(), super::px(Floating::RADIUS - 1.));
         assert!(initial.x > 0. && initial.y > 0. && initial.w > 1080. && initial.h > 720.);
         let moved = Rect {
             x: 120.,
@@ -431,6 +447,7 @@ mod tests {
         };
         panel.normal = Some(moved);
         panel.maximized = true;
+        assert_eq!(panel.title_radius(), super::px(0.));
         assert_eq!(
             panel.bounds(1200., 800.),
             Rect {
@@ -441,6 +458,7 @@ mod tests {
             }
         );
         panel.maximized = false;
+        assert_eq!(panel.title_radius(), super::px(Floating::RADIUS - 1.));
         assert_eq!(
             panel.bounds(640., 480.),
             Rect {
