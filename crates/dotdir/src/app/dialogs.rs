@@ -460,6 +460,16 @@ impl DotDir {
     }
 
     pub fn accept_quick_pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(
+            self.modal,
+            Some(Modal::QuickPick {
+                action: QuickPickAction::Arguments(_),
+                ..
+            })
+        ) {
+            self.accept_arguments(index, window, cx);
+            return;
+        }
         if !matches!(self.modal, Some(Modal::QuickPick { .. })) {
             return;
         }
@@ -468,6 +478,17 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
+            QuickPickAction::Arguments(_) => unreachable!(),
+            QuickPickAction::CopyOutput(text, sections) => {
+                let range = if index == 0 {
+                    Some(0..text.len())
+                } else {
+                    sections.get(index - 1).map(|s| s.range.clone())
+                };
+                if let Some(value) = range.and_then(|r| text.get(r)) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(value.to_owned()));
+                }
+            }
             QuickPickAction::Notebook(items) => {
                 if let Some(choice) = items.into_iter().nth(index) {
                     self.notebook_action(choice, window, cx);

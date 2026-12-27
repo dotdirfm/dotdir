@@ -114,6 +114,7 @@ impl DotDir {
                         }
                         this.preview_highlighted_theme(cx);
                         this.update_symbol_search(window, cx);
+                        this.update_arguments(false,window,cx);
                         cx.notify();
                         window.refresh();
                     }

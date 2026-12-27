@@ -415,7 +415,11 @@ impl DotDir {
                         .find(|c| c.id == id && !self.declared_script_command(&e.manifest.id, id))
                         .map(|c| (e.manifest.id.clone(), c.clone()))
                 }) {
-                    self.invoke_extension(ext, c.id, c.title, json!(null), cx);
+                    if let Some(spec) = c.arguments {
+                        self.open_arguments(ext, c.id, c.title, spec, window, cx);
+                    } else {
+                        self.invoke_extension(ext, c.id, c.title, json!(null), cx);
+                    }
                 }
             }
         }

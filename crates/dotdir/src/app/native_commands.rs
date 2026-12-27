@@ -6,7 +6,10 @@ use dotdir_extension_api::access::Permission;
 use dotdir_extension_host::{
     Contribution, ExtensionReply, LoadedExtension, Manifest, ServiceCall, ServiceHandler,
 };
-use dotdir_provider_api::{Cancellation, Worker};
+use dotdir_provider_api::{
+    Cancellation, Worker,
+    component::{ArgumentSpec, Reply},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,6 +35,10 @@ pub(crate) fn contributions(m: &Value) -> Result<Vec<Contribution>> {
                 && c.id.len() <= 128
                 && !c.title.trim().is_empty()
                 && c.title.len() <= 256
+                && c.arguments
+                    .as_ref()
+                    .is_none_or(|spec| spec.valid()
+                        && m["dotdirNative"]["component"]["world"] == "zed@0.7.0")
                 && !c.panel
                 && c.viewer.is_none()
                 && ids.insert(&c.id),
@@ -78,7 +85,10 @@ impl Commands {
                     service: service.clone(),
                     manifest: manifest.clone(),
                     digest: m["dotdirManifestSha256"].clone(),
-                    commands: contributions.iter().map(|c| c.id.clone()).collect(),
+                    commands: contributions
+                        .iter()
+                        .map(|c| (c.id.clone(), c.arguments.clone()))
+                        .collect(),
                     handler: handler.clone(),
                     stop: Default::default(),
                     next: AtomicU64::new(1),
@@ -128,7 +138,7 @@ pub(super) struct Instance {
     service: Service,
     manifest: Manifest,
     digest: Value,
-    commands: BTreeSet<String>,
+    commands: BTreeMap<String, Option<ArgumentSpec>>,
     handler: ServiceHandler,
     stop: Cancellation,
     next: AtomicU64,
@@ -215,6 +225,53 @@ impl Instance {
         }
         Ok(frame["value"].take())
     }
+    pub(super) fn arguments(
+        &self,
+        id: String,
+        args: Vec<String>,
+        complete: bool,
+        trusted: bool,
+        stop: &Cancellation,
+    ) -> Result<Reply> {
+        let spec = self
+            .commands
+            .get(&id)
+            .and_then(Option::as_ref)
+            .context("Unavailable command")?;
+        ensure!(
+            trusted && spec.accepts(&args, complete),
+            "Untrusted workspace or invalid arguments"
+        );
+        let policy = crate::policy::current();
+        let current = || {
+            !self.stop.cancelled()
+                && !stop.cancelled()
+                && Arc::ptr_eq(&policy, &crate::policy::current())
+        };
+        ensure!(current(), "Command retired");
+        let launch = crate::native_package::provider_launch(
+            &self.service.root,
+            &self.service.id,
+            Capability::Commands,
+        )?;
+        ensure!(
+            current()
+                && launch.permissions == self.manifest.permissions
+                && launch.digest == self.digest,
+            "Command registration changed"
+        );
+        let reply = launch.component.context("Missing component")?.arguments(
+            &launch.binary,
+            id,
+            spec.clone(),
+            args,
+            complete,
+            stop,
+        )?;
+        ensure!(current(), "Command retired");
+        Ok(reply)
+    }
+
     pub fn invoke(
         self: &Arc<Self>,
         command: String,
@@ -235,7 +292,7 @@ impl Instance {
                     .try_lock()
                     .map_err(|_| anyhow::anyhow!("Command worker busy"))?;
                 ensure!(
-                    this.commands.contains(&command) && !this.stop.cancelled(),
+                    matches!(this.commands.get(&command), Some(None)) && !this.stop.cancelled(),
                     "Unavailable native command"
                 );
                 let policy = crate::policy::current();
@@ -611,6 +668,33 @@ fn component_desktop_broker() -> Result<()> {
     assert_eq!(call(worker, true)?.as_deref(), Some("Hello"));
     fs::write(&module, b"replacement")?;
     assert!(call(worker, true).is_err());
+
+    fs::copy(std::env::var("DOTDIR_TEST_ZED_GRANTS")?, &module)?;
+    m["dotdirNative"]["component"] = json!({"world":"zed@0.7.0","sha256":hash(&module)?});
+    m["contributes"]["guestCommands"] = json!([{"id":"city","title":"Choose city","arguments":{"description":"Insert city","required":true,"tooltip":"City"}}]);
+    let commands = register(&m)?;
+    let worker = commands.get("demo.component").unwrap().clone();
+    let invoke = |complete, trusted, stop: &Cancellation| {
+        worker.arguments(
+            "city".into(),
+            vec!["San José".into()],
+            complete,
+            trusted,
+            stop,
+        )
+    };
+    let cancel = Cancellation::default();
+    assert!(invoke(true, false, &cancel).is_err());
+    assert!(
+        matches!(invoke(true,true,&cancel)?,Reply::Suggestions{items} if items[0].run && items[0].text=="San José")
+    );
+    assert!(
+        matches!(invoke(false,true,&cancel)?,Reply::Output{text,sections} if text=="San José" && sections[0].label=="City")
+    );
+    cancel.cancel();
+    assert!(invoke(true, true, &cancel).is_err());
+    drop(commands);
+    assert!(invoke(false, true, &Cancellation::default()).is_err());
 
     fs::copy(std::env::var("DOTDIR_TEST_ZED_COMPONENT")?, &module)?;
     m["dotdirNative"]["capabilities"] = json!(["language"]);

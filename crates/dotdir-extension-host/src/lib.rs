@@ -32,6 +32,8 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Contribution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<dotdir_provider_api::component::ArgumentSpec>,
     pub id: String,
     pub title: String,
     #[serde(default)]

@@ -181,6 +181,7 @@ impl QuickPickAction {
 
     pub(crate) fn empty_message(&self) -> &'static str {
         match self {
+            Self::Arguments(picker) => picker.hint(),
             Self::Symbols(search) if search.task.is_some() => {
                 tr_static!("editor-assistance-empty-message-searching-for-symbols")
             }
@@ -198,7 +199,9 @@ impl QuickPickAction {
         request: &extension_adapter::QuickPick,
         query: &str,
     ) -> Vec<usize> {
-        if matches!(self, Self::Symbols(search) if search.workspace) {
+        if matches!(self, Self::Arguments(_))
+            || matches!(self, Self::Symbols(search) if search.workspace)
+        {
             (0..request.items.len()).collect()
         } else {
             request.matches(query)

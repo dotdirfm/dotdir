@@ -8,6 +8,25 @@ impl zed::Extension for Probe {
         Self
     }
 
+    fn complete_slash_command_argument(&self, command: zed::SlashCommand, args: Vec<String>) -> zed::Result<Vec<zed::SlashCommandArgumentCompletion>> {
+        if args.is_empty() { return Ok(vec![]); }
+        Ok(vec![zed::SlashCommandArgumentCompletion {
+            label: command.description,
+            new_text: args.join(" "),
+            run_command: command.requires_argument,
+        }])
+    }
+
+    fn run_slash_command(&self, command: zed::SlashCommand, args: Vec<String>, tree: Option<&zed::Worktree>) -> zed::Result<zed::SlashCommandOutput> {
+        if tree.is_some() || zed::download_file("https://example.org/server.cjs", "server.cjs", zed::DownloadedFileType::Uncompressed).is_ok() { return Err("unexpected grant".into()); }
+        if command.name == "error" { return Err("guest rejected input".into()); }
+        let text=args.join("|");
+        let end=if command.name=="split" {1} else {text.len() as u32};
+        Ok(zed::SlashCommandOutput {text, sections:vec![zed::SlashCommandOutputSection{
+            label:command.tooltip_text,range:(0..end).into(),
+        }]})
+    }
+
     fn label_for_completion(&self, _: &zed::LanguageServerId, item: zed::lsp::Completion) -> Option<zed::CodeLabel> {
         if !matches!(item.kind, Some(zed::lsp::CompletionKind::Property)) { return None; }
         let end = item.label.len() as u32;

@@ -6,7 +6,7 @@ Use a component for an extension command or to configure an installed language s
 A single worker runs two separately versioned interfaces.
 
 - `dotdir@1.0.0` implements the [DotDir WIT interface](../crates/dotdir-wasm/tests/example/wit/extension.wit). The [example](../crates/dotdir-wasm/tests/example/src/lib.rs) reads a declared setting and returns a command message. Its language action returns a server name, arguments and optional JSON initialization options.
-- `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a zero-argument slash command for text output or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Runtime 1.1 also supports the optional grants below. The [Zed catalog](zed-extensions.md) remains declarative.
+- `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a slash command or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Runtime 1.1 also supports the optional grants below. The [Zed catalog](zed-extensions.md) remains declarative.
 
 Install **WebAssembly Runtime** once from F11. The dependency installer selects the platform build and reuses it across components. The runtime has its own signature and version. Disabling it blocks dependent guests. To build it locally, run the following command.
 
@@ -82,7 +82,33 @@ Use `projectMarkers` for literal config filenames or `projectNpmDependencies` fo
 
 List helper scripts under `native.component.server.tool.helpers`, for example `[oxide-helper.js]`. The packager records a signed SHA-256 digest per file. Use up to eight top-level files ending in `-helper.js`, each at most 2 MiB. The desktop verifies the helper files with `server.cjs` before launch. Changes to the signed manifest require fresh approval. Helpers that inherit the server's standard output must keep logs off the LSP stream.
 
-### Optional Zed language server grants
+### Command arguments
+
+DotDir 2.38 and WebAssembly Runtime 1.2 support argument pickers for Zed SDK 0.7 commands. Use the shared command contribution and declare the runtime dependency in your signed package.
+
+```yaml
+dependencies:
+  dotdirfm.wasm-runtime: ^1.2.0
+native:
+  protocol: 1
+  capabilities: [commands]
+  component:
+    world: zed@0.7.0
+contributes:
+  guestCommands:
+    - id: city
+      title: Choose a city
+      arguments:
+        description: Enter a city and country
+        tooltip: Show the selected city
+        required: true
+```
+
+Open the command with **F1**. The picker splits arguments on whitespace, respects single and double quotes and treats backslashes outside single quotes as escapes. For example, `"San José" Costa\ Rica` supplies two arguments. No shell expansion occurs. A trailing space requests completion of the next argument. Accepting a suggestion replaces the final argument with its literal value, quoting it when necessary. Only suggestions marked `run_command` execute on acceptance. Otherwise choose **Run command**. Omit the arguments block for a direct, zero-argument command.
+
+The command receives no worktree. Editing or closing the picker cancels pending requests. Only the current trusted registration can return results. Select a result to copy the full response or one labeled section. Ranges must be valid UTF-8 byte ranges. See the [executable fixture](../crates/dotdir-wasm/tests/zed-grants/src/lib.rs).
+
+## Optional Zed language server grants
 
 Require `dotdirfm.wasm-runtime: ^1.1.0` for these additions to `native.component.server`.
 
