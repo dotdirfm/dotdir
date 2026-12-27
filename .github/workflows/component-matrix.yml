@@ -41,6 +41,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Keep the Biome checkout within Windows path limits
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          'CARGO_HOME=D:\c' >> $env:GITHUB_ENV
       - name: Test production component linker and worker
         run: |
           rustup target add wasm32-wasip2
