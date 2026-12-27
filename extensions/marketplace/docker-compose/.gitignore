@@ -1,0 +1,7 @@
+/guest/target/
+/extension.wasm
+/server.cjs
+/server/server.cjs
+/server/meta.json
+/LICENSE-DEPENDENCIES.txt
+/LICENSE-RUST.html

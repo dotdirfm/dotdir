@@ -53,7 +53,7 @@ def inputs(out):
         "configuration": False,
         "formatter": False,
     }
-    for name in ("html", "css", "dockerfile", "tailwindcss"):
+    for name in ("html", "css", "dockerfile", "tailwindcss", "emmet", "docker-compose"):
         guest = MARKET / name / "guest"
         check_source(guest)
         component = yaml.safe_load((guest.parent / "extension.yaml").read_bytes())[

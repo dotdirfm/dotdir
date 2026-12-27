@@ -682,7 +682,7 @@ impl LanguageServers {
         let Some(primary) = services.primary() else {
             return;
         };
-        let companions = catalog.native_languages.companions(&primary.language);
+        let companions = catalog.native_languages.companions(&primary.language, path);
         for (service, language) in companions {
             if services
                 .buffers

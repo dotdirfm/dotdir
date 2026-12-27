@@ -63,6 +63,10 @@ From DotDir 2.37, install these packages from **F11 → .dir** with the shared W
 | CSS | [DotDir adapter](../extensions/marketplace/css/guest/src/lib.rs) | [vscode-langservers-extracted 4.10.0](https://www.npmjs.com/package/vscode-langservers-extracted/v/4.10.0) | Complete CSS properties. Also registers SCSS and Less. |
 | Dockerfile | [Upstream 0.3.0](https://github.com/zed-extensions/dockerfile/tree/b7654306705893d3617565443e1156ff956aacbe) | [dockerfile-language-server-nodejs 0.15.0](https://www.npmjs.com/package/dockerfile-language-server-nodejs/v/0.15.0) | Complete Dockerfile instructions. No debugger, Docker Compose or Go server. |
 | Tailwind CSS | [DotDir adapter](../extensions/marketplace/tailwindcss/guest/src/lib.rs) | [@tailwindcss/language-server 0.16.0](https://www.npmjs.com/package/@tailwindcss/language-server/v/0.16.0) | Complete utility classes in Tailwind 3.4.17 and custom CSS-first utilities in Tailwind 4.1.18. Requires an active primary language service. |
+| Emmet | [DotDir adapter](../extensions/marketplace/emmet/guest/src/lib.rs) | [@olrtg/emmet-language-server 2.8.1](https://www.npmjs.com/package/@olrtg/emmet-language-server/v/2.8.1) | Expand HTML and CSS abbreviations alongside the primary language service. |
+| Docker Compose | [DotDir adapter](../extensions/marketplace/docker-compose/guest/src/lib.rs) | [@microsoft/compose-language-service 1.0.0](https://www.npmjs.com/package/@microsoft/compose-language-service/v/1.0.0) | Complete service properties in compose and docker-compose YAML files, including overrides. |
+
+Use DotDir 2.38 or newer for Emmet and Compose. Both use independent Apache-2.0 adapters and MIT servers. [Upstream Emmet 0.0.15](https://github.com/zed-extensions/emmet/tree/aa6ce76eda5cc267d0f8a54a8199fb0f104ec638) (Apache-2.0) expects host npm installation and Node discovery. [Upstream Compose 0.1.0](https://github.com/eth0net/zed-docker-compose/tree/e55a2aeefc6a7c1beb67ee31c4b3c48cfa97783e) (MIT) also targets SDK 0.0.6. The replacements use only the approved server and scoped settings. Disabling either companion leaves the primary service in place.
 
 CSS and Tailwind are built into Zed. The two independent adapters use its public SDK. The Dockerfile Rust sources are pinned by digest, with a standalone build manifest. Guests use Apache-2.0. All three npm server packages declare MIT. The package builder collects Rust and JavaScript dependency notices, including Tailwind’s third-party notices and the original Dockerfile server license. The CSS package also includes Microsoft's license for the extracted VS Code code. All three use a signed script for Node.js 22.15 or later.
 
@@ -72,7 +76,7 @@ To reproduce the builds with Node.js 24 and the pinned Rust toolchain, run the f
 
 ```sh
 rustup target add wasm32-wasip2
-for name in html css dockerfile tailwindcss; do
+for name in html css dockerfile tailwindcss emmet docker-compose; do
   python3 scripts/build-language-component.py "$name"
 done
 ```
