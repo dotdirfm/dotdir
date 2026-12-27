@@ -684,16 +684,15 @@ impl LanguageServers {
             let Some(mut project) = self.native_project(path, language) else {
                 continue;
             };
-            if !service.project_markers.is_empty() {
-                let Some(root) = service.companion_root(path) else {
+            if service.has_project_markers() {
+                let Some(root) = service.companion_root(path, &trusted) else {
                     continue;
                 };
                 project.root = root;
-            }
-            project.trusted = trusted(&project.root);
-            if !project.trusted {
+            } else if !trusted(&project.root) {
                 continue;
             }
+            project.trusted = true;
             let service = service.for_project(catalog, settings, &project.root, language);
             if let Some(buffer) =
                 self.attach_native(project, id, path, text.clone(), language, &service)

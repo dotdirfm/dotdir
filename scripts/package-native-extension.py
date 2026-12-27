@@ -2,13 +2,14 @@
 
 import argparse
 import hashlib
-import yaml
-from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
-from marketplace_manifest import source as source_manifest
+from pathlib import Path, PurePosixPath
+
+import yaml
 from dotdir_package import write_archive
+from marketplace_manifest import source as source_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,7 +23,6 @@ def build(inputs, destination, key, public, name="typescript", *, target=None):
     m = source_manifest(SOURCE)
     if m["runtime"] != "native":
         raise ValueError("Expected a native provider")
-    version = m["version"]
     platforms = {}
     files = {"README.md": SOURCE / "README.md"}
     if (SOURCE / "icon.png").is_file():
@@ -65,6 +65,20 @@ def build(inputs, destination, key, public, name="typescript", *, target=None):
                 raise ValueError("Invalid bundled server.cjs or missing Node requirement")
             tool["sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
             files["server.cjs"] = script
+            if "helpers" in tool:
+                helpers = tool["helpers"]
+                if not isinstance(helpers, list) or not 1 <= len(helpers) <= 8:
+                    raise ValueError("Expected one to eight language server helpers")
+                hashes = {}
+                for helper in helpers:
+                    if not re.fullmatch(r"[a-zA-Z0-9._-]+-helper\.js", helper) or helper in hashes:
+                        raise ValueError("Invalid language server helper filename")
+                    path = SOURCE / helper
+                    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 2 << 20:
+                        raise ValueError(f"Invalid language server helper {helper}")
+                    hashes[helper] = hashlib.sha256(path.read_bytes()).hexdigest()
+                    files[helper] = path
+                tool["helpers"] = hashes
     elif target:
         raise ValueError("Target overrides are only supported for components")
     delivery_target = target

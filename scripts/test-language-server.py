@@ -1,37 +1,69 @@
 """LSP smoke test in an isolated project, with no sibling server dependencies."""
 
+import argparse
 import json
-from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
-kind = sys.argv[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("kind", choices=("css", "dockerfile", "tailwindcss"))
+parser.add_argument("--v4", choices=("html", "css"))
+args = parser.parse_args()
+kind, v4 = args.kind, args.v4
 folder = Path(kind).resolve() / "server"
 filename, lang, text, label = {
     "css": ("style.css", "css", "p { col", "color"),
     "dockerfile": ("Dockerfile", "dockerfile", "FR", "FROM baseImage"),
     "tailwindcss": ("index.html", "html", '<div class="bg-re', "bg-red-500"),
 }[kind]
+if v4:
+    assert kind == "tailwindcss"
+    label = "bg-dotdir"
+    if v4 == "css":
+        filename, lang, text = "src/page.css", "css", ".page { @apply bg-dot"
+    else:
+        filename, text = "src/index.html", '<div class="bg-dot'
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "server.cjs"
     shutil.copyfile(folder / "server.cjs", path)
     root = Path(tmp) / "project"
     root.mkdir()
     if kind == "tailwindcss":
+        shutil.copyfile(folder / "oxide-helper.js", path.with_name("oxide-helper.js"))
+    if v4:
+        modules = root / "node_modules"
+        shutil.copytree(folder / "node_modules/tailwindcss-v4", modules / "tailwindcss")
+        shutil.copytree(
+            folder / "node_modules/@tailwindcss",
+            modules / "@tailwindcss",
+            ignore=shutil.ignore_patterns("language-server"),
+        )
+        (root / "package.json").write_text(
+            '{"devDependencies":{"tailwindcss":"4.1.18"}}'
+        )
+        styles = root / "src/styles"
+        styles.mkdir(parents=True)
+        (styles / "app.css").write_text(
+            '@import "tailwindcss";\n@theme { --color-dotdir: #ea9822; }\n'
+        )
+    elif kind == "tailwindcss":
         shutil.copytree(
             folder / "node_modules",
             root / "node_modules",
-            ignore=shutil.ignore_patterns("@tailwindcss"),
+            ignore=shutil.ignore_patterns("@tailwindcss", "tailwindcss-v4"),
         )
         (root / "package.json").write_text('{"dependencies":{"tailwindcss":"3.4.17"}}')
         (root / "tailwind.config.js").write_text("module.exports={content:['*.html']}")
     (root / filename).write_text(text)
     proc = subprocess.Popen(
-        ["node", str(path), "--stdio"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ["node", str(path), "--stdio"],
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     )
     timeout = threading.Timer(30, proc.kill)
     timeout.start()
@@ -42,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
         proc.stdin.flush()
 
     def send(method, params, ident=None):
-        msg = dict(method=method, params=params)
+        msg = {"method": method, "params": params}
         if ident is not None:
             msg["id"] = ident
         write(msg)
@@ -62,21 +94,23 @@ with tempfile.TemporaryDirectory() as tmp:
                     if reply["method"] == "workspace/configuration"
                     else None
                 )
-                write(dict(id=reply["id"], result=result))
+                write({"id": reply["id"], "result": result})
 
     try:
         cap = send(
             "initialize",
-            dict(
-                processId=None,
-                rootUri=root.as_uri(),
-                workspaceFolders=[dict(uri=root.as_uri(), name="demo")],
-                initializationOptions={"provideFormatter": True},
-                capabilities={
+            {
+                "processId": None,
+                "rootUri": root.as_uri(),
+                "workspaceFolders": [{"uri": root.as_uri(), "name": "demo"}],
+                "initializationOptions": {"provideFormatter": True},
+                "capabilities": {
                     "workspace": {"workspaceFolders": True, "configuration": True},
-                    "textDocument": {"completion": {"completionItem": {"snippetSupport": True}}},
+                    "textDocument": {
+                        "completion": {"completionItem": {"snippetSupport": True}}
+                    },
                 },
-            ),
+            },
             1,
         )["capabilities"]
         assert cap["completionProvider"]
@@ -89,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for ident in range(2, 32):
             result = send(
                 "textDocument/completion",
-                dict(textDocument=doc, position=dict(line=0, character=len(text))),
+                {"textDocument": doc, "position": {"line": 0, "character": len(text)}},
                 ident,
             )
             items = result.get("items") if isinstance(result, dict) else result
@@ -98,7 +132,7 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(0.15)
         else:
             raise AssertionError(label)
-        print(f"{kind}: {label} completion passed")
+        print(f"{kind} {filename}: {label} completion passed")
         send("shutdown", None, 50)
         send("exit", None)
         assert proc.wait(timeout=5) == 0

@@ -5,3 +5,5 @@
 /server/meta.json
 /LICENSE-DEPENDENCIES.txt
 /LICENSE-RUST.html
+/server/oxide-helper.js
+/oxide-helper.js

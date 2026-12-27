@@ -1,10 +1,11 @@
 """Pack an explicit list of declarative or QuickJS assets. Never glob a source tree."""
 import argparse
-import yaml
-from pathlib import Path, PurePosixPath
 import re
+from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import yaml
 
 
 def write_archive(destination, target, portable, files, sig=None):
@@ -47,6 +48,8 @@ def write_archive(destination, target, portable, files, sig=None):
         )
     if "server.cjs" in files:
         ET.SubElement(types, "Default", Extension="cjs", ContentType="application/javascript")
+    if any(name.endswith(".js") for name in files):
+        ET.SubElement(types, "Default", Extension="js", ContentType="application/javascript")
     if "extension.wasm" in files:
         ET.SubElement(types, "Default", Extension="wasm", ContentType="application/wasm")
     if "icon.png" in files:

@@ -661,8 +661,12 @@ fn component_desktop_broker() -> Result<()> {
     // Only the explicit setup path may authorize the signed script.
     let script = root.join("server.cjs");
     fs::write(&script, b"process.exit(0)")?;
-    m["dotdirNative"]["component"]["server"]["tool"] =
-        json!({"node":">=22.15.0","sha256":hash(&script)?});
+    let helper = root.join("scan-helper.js");
+    fs::write(&helper, b"// helper")?;
+    m["dotdirNative"]["component"]["server"]["tool"] = json!({
+        "node":">=22.15.0", "sha256":hash(&script)?,
+        "helpers": {"scan-helper.js": hash(&helper)?}
+    });
     let mut bundled = service(&m)?;
     assert!(bundled.launch(None).test_command().is_err());
     let settings = crate::extension_adapter::Settings {
@@ -688,6 +692,9 @@ fn component_desktop_broker() -> Result<()> {
         prepared.get_args().collect::<Vec<_>>(),
         [script.as_os_str(), std::ffi::OsStr::new("--stdio")]
     );
+    fs::write(&helper, b"changed")?;
+    assert!(bundled.launch(None).test_command().is_err());
+    fs::write(&helper, b"// helper")?;
     fs::write(&script, b"changed")?;
     assert!(bundled.launch(None).test_command().is_err());
     fs::write(&script, b"process.exit(0)")?;

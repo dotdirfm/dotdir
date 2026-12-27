@@ -44,7 +44,8 @@ pub(crate) struct Service {
     pub version: String,
     pub root: PathBuf,
     pub languages: Vec<Language>,
-    pub project_markers: Vec<String>,
+    project_markers: Vec<String>,
+    project_npm_dependencies: Vec<String>,
     pub provider_setting: Option<String>,
     pub executable_setting: Option<String>,
     pub settings_prefixes: Vec<String>,
@@ -153,6 +154,7 @@ impl Service {
             root: root.to_owned(),
             languages,
             project_markers: strings(&contribution["projectMarkers"]),
+            project_npm_dependencies: strings(&contribution["projectNpmDependencies"]),
             provider_setting: contribution["providerSetting"]
                 .as_str()
                 .filter(|setting| !setting.is_empty())
@@ -327,16 +329,61 @@ impl Service {
         service
     }
 
-    /// The nearest config owns this companion. Do not start it for unrelated projects.
-    pub fn companion_root(&self, file: &Path) -> Option<PathBuf> {
-        file.parent()?
-            .ancestors()
-            .find(|dir| {
-                self.project_markers
-                    .iter()
-                    .any(|marker| dir.join(marker).is_file())
+    pub fn has_project_markers(&self) -> bool {
+        !self.project_markers.is_empty() || !self.project_npm_dependencies.is_empty()
+    }
+
+    /// Check only ancestors. The server owns discovery inside a trusted project.
+    pub fn companion_root(&self, file: &Path, trusted: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+        let mut check_package = !self.project_npm_dependencies.is_empty();
+        for dir in file.parent()?.ancestors() {
+            if self
+                .project_markers
+                .iter()
+                .any(|name| dir.join(name).is_file())
+            {
+                return trusted(dir).then(|| dir.to_owned());
+            }
+            // Only the nearest package owns dependency declarations. A sibling
+            // workspace must not inherit dependencies from the monorepo root.
+            if !check_package {
+                continue;
+            }
+            let package = dir.join("package.json");
+            if package.symlink_metadata().is_ok() {
+                check_package = false;
+                if !trusted(dir) {
+                    return None;
+                }
+                if self.matches_package(&package) {
+                    return Some(dir.to_owned());
+                }
+            }
+        }
+        None
+    }
+
+    fn matches_package(&self, package: &Path) -> bool {
+        let Ok(bytes) = crate::native_package::bytes(package, 256 * 1024) else {
+            return false;
+        };
+        let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else {
+            return false;
+        };
+        [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ]
+        .iter()
+        .any(|section| {
+            self.project_npm_dependencies.iter().any(|name| {
+                manifest[*section][name]
+                    .as_str()
+                    .is_some_and(|version| !version.is_empty())
             })
-            .map(Path::to_owned)
+        })
     }
 
     pub fn preferences(&self, catalog: &Catalog, settings: &Settings, root: &Path) -> Value {
@@ -536,6 +583,24 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
                                 == Some(name.as_ref())
                                 && !name.contains(['/', '\\', ':', '\0'])))),
             "Expected literal companion marker filenames"
+        );
+    }
+    if let Some(packages) = value.get("projectNpmDependencies") {
+        ensure!(
+            value["role"] == "companion"
+                && packages.as_array().is_some_and(|names| {
+                    (1..=16).contains(&names.len())
+                        && names.iter().all(|entry| {
+                            entry.as_str().is_some_and(|name| {
+                                !name.is_empty()
+                                    && name.len() <= 214
+                                    && name
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"-_.@/".contains(&b))
+                            })
+                        })
+                }),
+            "Expected literal companion npm dependency names"
         );
     }
     for key in ["providerSetting", "executableSetting"] {
@@ -837,6 +902,7 @@ impl Service {
             })
             .collect(),
             project_markers: vec![],
+            project_npm_dependencies: vec![],
             provider_setting: Some("editor.typescriptProvider".into()),
             executable_setting: None,
             settings_prefixes: ["js/ts.", "typescript.", "javascript."]
@@ -1161,10 +1227,13 @@ mod tests {
         let root = dir.path().join("app");
         std::fs::create_dir(&root).unwrap();
         let file = root.join("style.css");
-        assert!(service.companion_root(&file).is_none());
+        assert!(service.companion_root(&file, |_| true).is_none());
         for project in [dir.path(), root.as_path()] {
             std::fs::write(project.join("style.config.js"), "").unwrap();
-            assert_eq!(service.companion_root(&file).as_deref(), Some(project));
+            assert_eq!(
+                service.companion_root(&file, |_| true).as_deref(),
+                Some(project)
+            );
         }
         service.component_digest = Some(json!("signed"));
         service.executable_setting = Some("style.path".into());
@@ -1188,6 +1257,64 @@ mod tests {
         assert!(validate(&declaration).is_ok());
         declaration["projectMarkers"] = json!(["../other"]);
         assert!(validate(&declaration).is_err());
+    }
+
+    #[test]
+    fn css_first_companion_uses_the_nearest_trusted_package() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let package = root.join("packages/site");
+        let src = package.join("src");
+        std::fs::create_dir_all(&src)?;
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/tailwindcss/extension.yaml"
+        ))?;
+        let mut declaration = manifest["contributes"]["languageService"].clone();
+        validate(&declaration)?;
+        let service = Service::from_manifest("fixture", root, &manifest).unwrap();
+        assert!(service.has_project_markers());
+        let html = src.join("index.html");
+        let css = src.join("app.css");
+        let discover = |path: &Path| service.companion_root(path, |dir| dir.starts_with(root));
+        let manifest = package.join("package.json");
+        let dep = r#"{"dependencies":{"tailwindcss":"^4.0.0"}}"#;
+        std::fs::write(root.join("package.json"), dep)?;
+        assert_eq!(discover(&html).as_deref(), Some(root));
+        // A nested package without a dependency must not start a server for its parent.
+        for unrelated in [
+            "{}",
+            "malformed",
+            r#"{"scripts":{"tailwindcss":"build"},"dependencies":{"tailwindcss-extra":"4"}}"#,
+            r#"{"devDependencies":{"tailwindcss":false}}"#,
+        ] {
+            std::fs::write(&manifest, unrelated)?;
+            assert_eq!(discover(&html), None);
+        }
+        std::fs::write(&manifest, format!("{dep}{}", " ".repeat(256 * 1024)))?;
+        assert_eq!(discover(&html), None);
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&manifest)?;
+            std::os::unix::fs::symlink(root.join("package.json"), &manifest)?;
+            assert_eq!(discover(&css), None);
+            std::fs::remove_file(&manifest)?;
+        }
+        std::fs::write(
+            &manifest,
+            r#"{"devDependencies":{"tailwindcss":"catalog:"}}"#,
+        )?;
+        for path in [&html, &css] {
+            assert_eq!(discover(path), Some(package.clone()));
+            assert_eq!(service.companion_root(path, |_| false), None);
+        }
+        std::fs::write(src.join("tailwind.config.mts"), "")?;
+        assert_eq!(discover(&css), Some(src));
+        declaration["projectNpmDependencies"] = json!(["*"]);
+        assert!(validate(&declaration).is_err());
+        declaration["projectNpmDependencies"] = json!(["@scope/package"]);
+        declaration["role"] = json!("primary");
+        assert!(validate(&declaration).is_err());
+        Ok(())
     }
 
     #[test]
