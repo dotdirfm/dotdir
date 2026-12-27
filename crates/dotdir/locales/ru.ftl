@@ -2093,3 +2093,11 @@ marketplace-zed-snippets = Откройте файл Rust и нажмите F1 �
 marketplace-zed-notice = DotDir импортирует данные из указанной версии. Обновления доступны после проверки. Код расширений Zed не запускается.
 editor-insert-snippet = Вставить фрагмент «{ $name }» ({ $prefix })
 marketplace-zed-make = Подсветка Makefile, отступы для команд и переход к целям через «Перейти к символу». Используется проверенный анализатор WebAssembly без языкового сервера.
+
+component-server-install = Настроить сервер
+component-server-consent = Разрешить запуск языкового сервера из этой версии расширения в доверенных рабочих областях. При необходимости DotDir загрузит Node.js.
+component-server-disable = Отключить встроенный сервер
+component-server-preparing = Настройка сервера…
+component-server-error = Не удалось настроить языковой сервер
+component-server-invalid-override = Укажите абсолютный путь к исполняемому файлу языкового сервера.
+component-server-missing = Не удалось найти { $binary }. Проверьте настройки сервера в разделе «Расширения» (F11) или укажите абсолютный путь в параметре { $setting }.

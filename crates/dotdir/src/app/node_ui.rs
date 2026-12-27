@@ -50,6 +50,16 @@ impl DotDir {
                 used.insert(r.path.clone());
             }
         }
+        for (id, approval) in &self.settings.vscode.component_servers {
+            if self
+                .config_catalog
+                .native_languages
+                .get(id)
+                .is_some_and(|s| approval.matches(s))
+            {
+                used.insert(approval.node.clone());
+            }
+        }
         node::cleanup(&all, &used);
         self.node_ui.inventory = all.into_iter().filter(|r| r.path.is_file()).collect();
     }

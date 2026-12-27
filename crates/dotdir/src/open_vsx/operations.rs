@@ -13,6 +13,7 @@ pub(crate) enum InstallSource {
 }
 
 enum Pending {
+    Server(String),
     Picker,
     Install(InstallSource, Option<Reply>),
     Remove { id: String, was_enabled: bool },
@@ -65,6 +66,17 @@ impl Operations {
     ) -> Option<Pending> {
         self.pending
             .take_if(|pending| ticket.0 == self.generation && accepts(pending))
+    }
+
+    pub fn server_setup(&mut self, id: String) -> Option<Ticket> {
+        self.begin(Pending::Server(id))
+    }
+    pub fn preparing_server(&self, id: &str) -> bool {
+        matches!(&self.pending,Some(Pending::Server(key)) if key==id)
+    }
+    pub fn finish_server(&mut self, ticket: Ticket) -> bool {
+        self.finish(ticket, |p| matches!(p, Pending::Server(_)))
+            .is_some()
     }
 
     pub fn pick(&mut self) -> Option<Ticket> {

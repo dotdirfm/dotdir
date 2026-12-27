@@ -5961,3 +5961,18 @@ marketplace-zed-notice = DotDir imports supported data directly from the linked 
 editor-insert-snippet = Insert snippet “{ $name }” ({ $prefix })
 # F11 Make package summary explains the installed grammar and its limits.
 marketplace-zed-make = Highlight Makefiles, indent recipes and jump to targets using Go to Symbol. Uses a reviewed WebAssembly parser. No language server.
+
+# F11 installed extension action that approves the signed language server for this release.
+component-server-install = Set up server
+# F11 text explaining what the setup action authorizes before the user clicks it.
+component-server-consent = Allow this version’s bundled language server to run in trusted workspaces. Setup may download Node.js if needed.
+# F11 action that revokes permission for the bundled language server.
+component-server-disable = Disable bundled server
+# F11 status while verifying a language server and preparing its Node.js runtime.
+component-server-preparing = Setting up server…
+# Title of the error dialog when changing a language server approval fails.
+component-server-error = Could not configure language server
+# Editor startup error when a user-specified language server is missing or cannot run.
+component-server-invalid-override = Set the language server path to an absolute, executable file.
+# Editor status on failed server discovery. $binary is the command name and $setting is the user setting for its path.
+component-server-missing = Could not find { $binary }. Check server setup in Extensions (F11) or set { $setting } to its absolute path.

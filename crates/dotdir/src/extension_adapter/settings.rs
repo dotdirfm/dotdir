@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 #[serde(default)]
 #[schemars(rename = "VSCodeSettings", deny_unknown_fields)]
 pub(crate) struct Settings {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub component_servers: BTreeMap<String, crate::native_package::component::tools::Approval>,
     pub node: Option<PathBuf>,
     pub updates: crate::updates::Preferences,
     pub node_mirror: Option<String>,

@@ -658,6 +658,44 @@ fn component_desktop_broker() -> Result<()> {
     fs::write(&executable, b"tampered")?;
     assert!(html.launch(None).test_command().is_err());
     fs::copy(std::env::var("DOTDIR_TEST_WORKER")?, &executable)?;
+    // Only the explicit setup path may authorize the signed script.
+    let script = root.join("server.cjs");
+    fs::write(&script, b"process.exit(0)")?;
+    m["dotdirNative"]["component"]["server"]["tool"] =
+        json!({"node":">=22.15.0","sha256":hash(&script)?});
+    let mut bundled = service(&m)?;
+    assert!(bundled.launch(None).test_command().is_err());
+    let settings = crate::extension_adapter::Settings {
+        enabled: vec!["demo.component".into()],
+        ..Default::default()
+    };
+    let setup = |s| crate::native_package::component::tools::install(s, &settings);
+    crate::policy::set_test_machine(r#"{"AllowedExtensions":{"demo.component":false}}"#);
+    assert!(setup(&bundled).is_err());
+    crate::policy::set_test_machine("{}");
+    // This opt-in test must never trigger a download.
+    ensure!(
+        crate::node_runtime::choose(&crate::node_runtime::inventory(None), None, &[])?.is_some(),
+        "Install Node.js 22.15+ for this test"
+    );
+    let grant = setup(&bundled)?;
+    bundled.server_approval = Some(grant.clone());
+    let prepared = bundled.launch(None).test_command()?;
+    assert_eq!(prepared.get_program(), grant.node);
+    assert_eq!(
+        prepared.get_args().collect::<Vec<_>>(),
+        [script.as_os_str(), std::ffi::OsStr::new("--stdio")]
+    );
+    fs::write(&script, b"changed")?;
+    assert!(bundled.launch(None).test_command().is_err());
+    fs::write(&script, b"process.exit(0)")?;
+    bundled.external_executable = Some("relative".into());
+    assert!(bundled.launch(None).test_command().is_err());
+    bundled.external_executable = None;
+    assert!(bundled.launch(None).test_command().is_ok());
+    m["dotdirNative"]["component"]["server"]["tool"]["node"] = json!(">=23");
+    let updated = service(&m)?;
+    assert!(!grant.matches(&updated));
     m["dotdirNative"]["component"]["server"]["args"] = json!([]);
     let mut mismatch = service(&m)?;
     mismatch.external_executable = Some(configured);

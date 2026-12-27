@@ -1,5 +1,6 @@
 //! Authority for an executable component comes from a signed provider's
 //! declaration, never from a guest-supplied path, ID or list of permissions.
+pub(crate) mod tools;
 use super::*;
 use dotdir_extension_api::access::Permission;
 use dotdir_provider_api::{
@@ -88,6 +89,7 @@ pub(super) struct Declaration {
 struct Server {
     id: String,
     binary: String,
+    tool: Option<tools::Tool>,
     args: Vec<String>,
 }
 
@@ -126,7 +128,10 @@ pub(super) fn declaration(m: &Value, providers: &Providers) -> Result<Option<Dec
                 && c.get("standardLibraries").is_none()
                 && !server.id.is_empty()
                 && !server.binary.is_empty()
-                && !server.binary.contains(['/', '\\'])
+                && server
+                    .binary
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
                 && server.binary != "."
                 && server.binary != "..",
             "Invalid component language service"
@@ -147,6 +152,10 @@ impl Component {
                 && format!("{:x}", Sha256::digest(&bytes)) == declaration.sha256,
             "Component does not match signed package"
         );
+        if let Some(tool) = declaration.server.as_ref().and_then(|s| s.tool.as_ref()) {
+            node_semver::Range::parse(&tool.node)?;
+            tool.check(root)?;
+        }
         Ok(Self { declaration, bytes })
     }
 
@@ -228,11 +237,12 @@ pub(crate) fn launch(
         "Component registration changed"
     );
     let component = launch.component.context("Missing component")?;
-    let executable = service
-        .external_executable
+    let server = component
+        .declaration
+        .server
         .as_ref()
-        .filter(|p| p.is_absolute() && p.is_file())
-        .context("Configure an absolute language server executable in user settings")?;
+        .context("Missing server grant")?;
+    let mut command = tools::command(service, server)?;
     let settings = if launch.permissions.contains(&Permission::Context) {
         service.component_settings.clone()
     } else {
@@ -250,7 +260,6 @@ pub(crate) fn launch(
     if let Some(options) = options {
         *context.options = options;
     }
-    let mut command = worker_command(executable);
     command.args(args);
     Ok(command)
 }

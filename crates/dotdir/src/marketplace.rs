@@ -945,6 +945,9 @@ impl DotDir {
                 };
                 match result {
                     Ok(roots) => {
+                        if self.settings.vscode.component_servers.contains_key(&id) {
+                            self.set_server_approval(&id, None, cx);
+                        }
                         let removed = |path: &Path| roots.iter().any(|root| path.starts_with(root));
                         if self.settings.icon_theme.as_deref().is_some_and(removed) {
                             self.clear_icon_theme(cx);
@@ -2082,6 +2085,69 @@ impl DotDir {
         pane.child(nav).child(body).into_any_element()
     }
 
+    fn set_server_approval(
+        &mut self,
+        id: &str,
+        value: Option<crate::native_package::component::tools::Approval>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = self.update_shared_settings(
+            |settings| {
+                let grants = &mut settings.vscode.component_servers;
+                if let Some(value) = value {
+                    grants.insert(id.to_owned(), value);
+                } else {
+                    grants.remove(id);
+                }
+            },
+            cx,
+        ) {
+            self.report_error(crate::tr!("component-server-error"), &e, cx);
+        }
+    }
+
+    fn configure_component_server(&mut self, id: &str, disable: bool, cx: &mut Context<Self>) {
+        if disable {
+            self.set_server_approval(id, None, cx);
+            return;
+        }
+        let Some(service) = self.config_catalog.native_languages.get(id).cloned() else {
+            return;
+        };
+        let Some(ticket) = self.market.operations.server_setup(id.to_owned()) else {
+            return;
+        };
+        let settings = self.settings.vscode.clone();
+        let id = id.to_owned();
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            crate::native_package::component::tools::install(&service, &settings)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |a, cx| {
+                if !a.market.operations.finish_server(ticket) {
+                    return;
+                }
+                match result {
+                    Ok(approval)
+                        if a.settings.vscode.enabled(&id)
+                            && a.config_catalog
+                                .native_languages
+                                .get(&id)
+                                .is_some_and(|s| approval.matches(s)) =>
+                    {
+                        a.set_server_approval(&id, Some(approval), cx)
+                    }
+                    Ok(_) => {}
+                    Err(e) => a.report_error(crate::tr!("component-server-error"), &e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn market_install_controls(
         &self,
         release: &Entry,
@@ -2177,6 +2243,45 @@ impl DotDir {
             && approvals.check(&package.entry).is_ok()
             && !self.config_catalog.policy_blocks.contains_key(&id)
         {
+            if let Some(service) = self.config_catalog.native_languages.get(&id)
+                && service.has_server_tool
+                && service.id == id
+                && !package.verification_failed
+                && self.settings.vscode.enabled(&id)
+            {
+                let key = id.clone();
+                let approved = self
+                    .settings
+                    .vscode
+                    .component_servers
+                    .get(&id)
+                    .is_some_and(|g| g.matches(service));
+                let label = if approved {
+                    crate::tr!("component-server-disable")
+                } else {
+                    crate::tr!("component-server-install")
+                };
+                if self.market.operations.preparing_server(&id) {
+                    actions = actions.child(crate::tr!("component-server-preparing"));
+                } else if !self.market.operations.busy() {
+                    actions = actions.child(self.button(
+                        "component-server",
+                        label,
+                        move |a, _, cx| {
+                            a.configure_component_server(&key, approved, cx);
+                        },
+                        cx,
+                    ));
+                    if !approved {
+                        actions = actions.child(
+                            div()
+                                .w_full()
+                                .text_color(p.muted)
+                                .child(crate::tr!("component-server-consent")),
+                        );
+                    }
+                }
+            }
             let message = if package.verification_failed {
                 Some(tr_static!(
                     "marketplace-market-install-controls-package-verification-failed-check-the-approved"
