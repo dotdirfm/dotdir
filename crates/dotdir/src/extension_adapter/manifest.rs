@@ -184,7 +184,11 @@ fn dependency_errors(
                 node_semver::Version::parse(version)?.satisfies(&constraint),
                 "{id} requires {name} {range}. Installed version is {version}. Choose a compatible version in Extensions."
             );
-            let enabled = if crate::native_package::projected_service(m) {
+            let enabled = if dep == crate::native_package::component::RUNTIME {
+                settings.enabled(&dep)
+                    && m["contributes"]["componentRuntime"]["protocol"] == 1
+                    && m["dotdirNative"].is_object()
+            } else if crate::native_package::projected_service(m) {
                 !crate::native_package::disabled(directory, &dep)
             } else {
                 (!m["main"].is_string()
@@ -297,6 +301,26 @@ fn native_dependency_graph_checks_versions_cycles_and_disablement() -> anyhow::R
     packages.insert(provider.into(), package(serde_json::json!({"a":"^2"})));
     assert!(dependency_errors(dir, &packages, &settings)["a"].contains("compatible"));
     Ok(())
+}
+
+#[test]
+fn components_require_enabled_runtime() {
+    let dir = Path::new(".");
+    let runtime = crate::native_package::component::RUNTIME;
+    let mut settings = Settings::default();
+    let mut packages = Packages::new();
+    packages.insert(
+        "guest".into(),
+        (
+            None,
+            dir.into(),
+            serde_json::json!({"dotdirDependencies":{(runtime):"^1"}}),
+        ),
+    );
+    packages.insert(runtime.into(),(None,dir.into(),serde_json::json!({"version":"1.0.0","dotdirNative":{},"contributes":{"componentRuntime":{"protocol":1}}})));
+    assert!(dependency_errors(dir, &packages, &settings).contains_key("guest"));
+    settings.enabled.push(runtime.into());
+    assert!(dependency_errors(dir, &packages, &settings).is_empty());
 }
 
 pub(crate) fn discover_permitted(

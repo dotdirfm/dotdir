@@ -9,6 +9,73 @@ use dotdir_provider_api::{
 use serde_json::Value;
 use std::{process::Command, time::Duration};
 
+pub(crate) const RUNTIME: &str = "dotdirfm.wasm-runtime";
+
+pub(super) struct Guest {
+    manifest: Value,
+    providers: Providers,
+    component: Component,
+}
+
+pub(super) fn verified(root: &Path, id: &str, version: &str) -> Result<Option<Guest>> {
+    let manifest = dotdir_extension_host::discovery::inventory(root)?;
+    if manifest["dotdirNative"].get("component").is_none() {
+        return Ok(None);
+    }
+    check_inventory(root, &manifest)?;
+    dotdir_extension_host::discovery::check_manifest(root, &manifest)?;
+    let identity = dotdir_extension_api::package::identity(&manifest)?;
+    ensure!(
+        format!("{}.{}", identity.publisher, identity.name) == id
+            && identity.version == version
+            && root.symlink_metadata()?.is_dir(),
+        "Component identity changed"
+    );
+    let providers = providers(id, &manifest)?;
+    let declaration = declaration(&manifest, &providers)?.context("Missing component")?;
+    let component = Component::load(root, declaration)?;
+    Ok(Some(Guest {
+        manifest,
+        providers,
+        component,
+    }))
+}
+
+impl Guest {
+    pub(super) fn launch(self, directory: &Path, role: Capability) -> Result<ProviderLaunch> {
+        ensure!(self.providers.contains(role), "Wrong component role");
+        let runtime = crate::open_vsx::installed(directory)
+            .remove(RUNTIME)
+            .context("Missing WebAssembly runtime")?;
+        let range = node_semver::Range::parse(
+            self.manifest["dotdirDependencies"][RUNTIME]
+                .as_str()
+                .context("Missing runtime dependency")?,
+        )?;
+        ensure!(
+            node_semver::Version::parse(&runtime.entry.version)?.satisfies(&range),
+            "Incompatible WebAssembly runtime"
+        );
+        crate::open_vsx::verify_install(&runtime, &crate::policy::current())?;
+        let worker = verify_provider(&runtime.root, &runtime.entry.version, RUNTIME)?;
+        ensure!(
+            worker.providers.contains(Capability::ComponentRuntime),
+            "Invalid runtime"
+        );
+        Ok(ProviderLaunch {
+            binary: cache_binary(directory, worker)?,
+            digest: self.manifest["dotdirManifestSha256"].clone(),
+            permissions: serde_json::from_value(
+                self.manifest
+                    .get("dotdirPermissions")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            )?,
+            component: Some(self.component),
+        })
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Declaration {
@@ -28,6 +95,13 @@ pub(super) fn declaration(m: &Value, providers: &Providers) -> Result<Option<Dec
     let Some(value) = m["dotdirNative"].get("component") else {
         return Ok(None);
     };
+    ensure!(
+        m["dotdirNative"].get("platforms").is_none()
+            && m["dotdirDependencies"][RUNTIME]
+                .as_str()
+                .is_some_and(|s| node_semver::Range::parse(s).is_ok()),
+        "Components must depend on the shared WebAssembly runtime"
+    );
     let declaration: Declaration = serde_json::from_value(value.clone())?;
     ensure!(
         declaration.sha256.len() == 64 && declaration.sha256.bytes().all(|b| b.is_ascii_hexdigit()),

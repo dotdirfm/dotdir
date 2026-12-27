@@ -8,13 +8,13 @@ A single worker runs two separately versioned interfaces.
 - `dotdir@1.0.0` implements the [DotDir WIT interface](../crates/dotdir-wasm/tests/example/wit/extension.wit). The [example](../crates/dotdir-wasm/tests/example/src/lib.rs) reads a declared setting and returns a command message. Its language action returns a server name, arguments and optional JSON initialization options.
 - `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a zero-argument slash command for text output or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Other APIs, including installation and downloads, are unavailable. The [Zed catalog](zed-extensions.md) remains declarative.
 
-Build the shared worker once for each supported platform.
+Install **WebAssembly Runtime** once from F11. The dependency installer selects the platform build and reuses it across components. The runtime has its own signature and version. Disabling it blocks dependent guests. To build it locally, run the following command.
 
 ```sh
-cargo build --locked -p dotdir-wasm --features components --bin dotdir-component
+cargo dist extension-debug wasm-runtime
 ```
 
-Package it as a signed native provider. For example, the greeting extension uses this source manifest.
+Package the guest as a signed, portable component. For example, the greeting extension uses this source manifest.
 
 ```yaml
 format: 1
@@ -24,6 +24,8 @@ name: Greeting
 version: '1.0.0'
 runtime: native
 permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.0.0
 native:
   protocol: 1
   capabilities: [commands]
@@ -37,7 +39,7 @@ contributes:
       example.greeting: {type: string, default: Hello}
 ```
 
-Place the guest's WASIp2 component at `extension.wasm` beside `extension.yaml`. Include the usual matching Cargo package version, README and notices. Supply the worker as `dotdir-greeting` (on Windows, `dotdir-greeting.exe`) in each platform input directory for `scripts/package-native-extension.py`. The packager records the guest and platform executable digests in the signed manifest. The desktop rechecks the approved package, owner, role and digests before each launch.
+Place `extension.wasm` beside `extension.yaml`, the README and any required notices. Run `scripts/package-native-extension.py` with `--provider greeting`, signing key and output options, omitting platform directories. The signed manifest pins the guest digest. The package contains no native executable. At launch the desktop checks the guest and the installed runtime independently, then caches the verified worker by content hash. Each invocation gets its own process and the guest's permissions.
 
 For a Zed HTML provider, replace the native and contribution sections with the following.
 

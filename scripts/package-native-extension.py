@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = b"dotdir.native.package.v1\0"
 
 
-def build(inputs, destination, key, public, name="typescript"):
+def build(inputs, destination, key, public, name="typescript", *, target=None):
     if not re.fullmatch(r"[a-z0-9-]+", name):
         raise ValueError(f"Invalid extension name: {name}")
     SOURCE = ROOT / "extensions" / "marketplace" / name
@@ -44,6 +44,8 @@ def build(inputs, destination, key, public, name="typescript"):
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
     if "component" in m["native"]:
+        if inputs or "dotdirfm.wasm-runtime" not in m.get("dependencies", {}):
+            raise ValueError("Portable components require the shared runtime and no platform binaries")
         component = m["native"]["component"]
         if component.get("world") not in {"dotdir@1.0.0", "zed@0.7.0"}:
             raise ValueError("Unsupported component world")
@@ -55,6 +57,9 @@ def build(inputs, destination, key, public, name="typescript"):
             raise ValueError("Expected a WebAssembly component")
         component["sha256"] = hashlib.sha256(data).hexdigest()
         files["extension.wasm"] = wasm
+    elif target:
+        raise ValueError("Target overrides are only supported for components")
+    delivery_target = target
     for folder in inputs:
         target = folder.name
         if (
@@ -78,8 +83,9 @@ def build(inputs, destination, key, public, name="typescript"):
             files[f"bin/{target}/{asset}"] = folder / asset
         with (folder / binary).open("rb") as stream:
             platforms[target] = hashlib.file_digest(stream, "sha256").hexdigest()
-    m["native"]["platforms"] = platforms
-    if not platforms:
+    if platforms:
+        m["native"]["platforms"] = platforms
+    elif "component" not in m["native"]:
         raise ValueError("At least one platform is required")
     if rules:
         m["native"]["queries"] = {p: hashlib.sha256(files[p].read_bytes()).hexdigest() for p in queries}
@@ -119,16 +125,17 @@ def build(inputs, destination, key, public, name="typescript"):
             check=True,
         )
         sig = signature.read_bytes()
-    target = next(iter(platforms)) if len(platforms) == 1 else "universal"
+    target = delivery_target or (next(iter(platforms)) if len(platforms) == 1 else "universal")
     return write_archive(destination, target, portable, files, sig)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("inputs", nargs="+", type=Path)
+    p.add_argument("inputs", nargs="*", type=Path)
     p.add_argument("--out", type=Path, default=ROOT / "dist")
     p.add_argument("--key", type=Path, required=True)
     p.add_argument("--public", type=Path, default=ROOT / "scripts/update-public.pem")
     p.add_argument("--provider", default="typescript", help="Package directory in extensions/marketplace")
+    p.add_argument("--target", choices=["darwin-arm64", "linux-x64", "win32-x64", "universal"])
     a = p.parse_args()
-    print(build(a.inputs, a.out, a.key, a.public, a.provider))
+    print(build(a.inputs, a.out, a.key, a.public, a.provider, target=a.target))

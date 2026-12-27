@@ -968,6 +968,11 @@ mod tests {
             "../../../extensions/marketplace/rust/extension.yaml"
         ))
         .unwrap();
+        // This fixture isolates language registration from the grammar package.
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .remove("dotdirDependencies");
         let target = crate::open_vsx::target_platform().unwrap();
         manifest["dotdirNative"]["platforms"][target] = "0".repeat(64).into();
         let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();

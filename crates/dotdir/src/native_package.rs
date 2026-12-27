@@ -32,6 +32,9 @@ pub(crate) fn sign_fixture(
         "id":format!("{}.{}",m["publisher"].as_str().unwrap(),m["name"].as_str().unwrap()),
         "name":m["displayName"].as_str().unwrap_or("Fixture"),"version":m["version"],
         "runtime":"native","native":m["dotdirNative"],"contributes":m["contributes"]});
+    if let Some(deps) = m.get("dotdirDependencies") {
+        source["dependencies"] = deps.clone();
+    }
     if let Some(perms) = m.get("dotdirPermissions") {
         source["permissions"] = perms.clone();
     }
@@ -49,7 +52,6 @@ pub(crate) fn sign_fixture(
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
-    component: Option<component::Component>,
     providers: Providers,
     manifest_digest: serde_json::Value,
     permissions: dotdir_extension_api::access::Permissions,
@@ -187,7 +189,8 @@ pub(crate) fn inventory_compatible(root: &Path, observed: &serde_json::Value) ->
     let signed = signed_manifest(root, &publisher_key()?)?;
     ensure!(&signed == observed, "Provider changed during discovery");
     ensure!(
-        signed["dotdirNative"]["platforms"][target].is_string(),
+        signed["dotdirNative"]["component"].is_object()
+            || signed["dotdirNative"]["platforms"][target].is_string(),
         "No provider binary for {target}"
     );
     let id = format!(
@@ -229,9 +232,20 @@ pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) ->
 fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
     use Capability::*;
     let providers = Providers::parse(&m["dotdirNative"], &m["contributes"])?;
+    ensure!(
+        providers.contains(ComponentRuntime) == (id == component::RUNTIME),
+        "Invalid component runtime identity"
+    );
     component::declaration(m, &providers)?;
     for role in providers.iter() {
         match role {
+            ComponentRuntime => {
+                ensure!(
+                    providers.iter().count() == 1
+                        && m["contributes"]["componentRuntime"]["protocol"] == 1,
+                    "Invalid component runtime"
+                );
+            }
             Archive => {
                 crate::archive_registry::validate(id, m)?;
             }
@@ -341,6 +355,10 @@ fn verify_with_id(
     );
     node_semver::Version::parse(version)?;
     let providers = providers(id, &m)?;
+    ensure!(
+        !m["dotdirNative"]["component"].is_object(),
+        "Expected a native executable"
+    );
     let grammar = providers.contains(Capability::TreeSitter);
     let native = &m["dotdirNative"];
     let expected = native["platforms"][target]
@@ -365,9 +383,6 @@ fn verify_with_id(
         "provider executable does not match the signed package"
     );
     Ok(Verified {
-        component: component::declaration(&m, &providers)?
-            .map(|d| component::Component::load(root, d))
-            .transpose()?,
         manifest_digest: m["dotdirManifestSha256"].clone(),
         permissions: serde_json::from_value(
             m.get("dotdirPermissions")
@@ -750,7 +765,11 @@ pub(crate) fn provider_launch(root: &Path, id: &str, role: Capability) -> Result
         "Projection identity mismatch"
     );
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
-    let mut verified = verify_provider(root, &package.entry.version, id)?;
+    let directory = parent.parent().context("Missing extension directory")?;
+    if let Some(guest) = component::verified(root, id, &package.entry.version)? {
+        return guest.launch(directory, role);
+    }
+    let verified = verify_provider(root, &package.entry.version, id)?;
     ensure!(
         verified.providers.contains(role),
         "Wrong native service launcher"
@@ -764,12 +783,12 @@ pub(crate) fn provider_launch(root: &Path, id: &str, role: Capability) -> Result
     } else {
         directory
     };
-    let component = verified.component.take();
+
     Ok(ProviderLaunch {
         binary: cache_binary(&directory, verified)?,
         permissions: grants,
         digest,
-        component,
+        component: None,
     })
 }
 /// Registrations come from one policy-filtered, signature-verified refresh.
@@ -1085,7 +1104,9 @@ fn protocols(m: &serde_json::Value) -> Result<std::collections::BTreeMap<String,
 }
 
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
-    verify_provider(root, version, id)?;
+    if component::verified(root, id, version)?.is_none() {
+        verify_provider(root, version, id)?;
+    }
     Ok(())
 }
 fn cache_binary(dir: &Path, verified: Verified) -> Result<PathBuf> {
