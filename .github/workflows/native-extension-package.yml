@@ -160,7 +160,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      # A single artifact is extracted directly into path, with no name subdirectory.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.component.result == 'success'
+        with:
+          name: component
+          path: platforms/component
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.build.result == 'success'
         with:
           path: platforms
       - run: python3 -m pip install PyYAML==6.0.3
