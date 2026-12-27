@@ -1,5 +1,6 @@
 //! Authority for an executable component comes from a signed provider's
 //! declaration, never from a guest-supplied path, ID or list of permissions.
+mod grants;
 pub(crate) mod tools;
 use super::*;
 use dotdir_extension_api::access::Permission;
@@ -87,6 +88,10 @@ pub(super) struct Declaration {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Server {
+    #[serde(default, rename = "worktreeFiles")]
+    files: Vec<String>,
+    #[serde(default, rename = "workspaceConfiguration")]
+    configuration: bool,
     id: String,
     binary: String,
     tool: Option<tools::Tool>,
@@ -117,6 +122,7 @@ pub(super) fn declaration(m: &Value, providers: &Providers) -> Result<Option<Dec
         "Invalid component roles"
     );
     if let Some(server) = &declaration.server {
+        grants::validate(server, declaration.world)?;
         let c = &m["contributes"]["languageService"];
         ensure!(
             m["contributes"].get("languageServices").is_none()
@@ -159,9 +165,21 @@ impl Component {
         Ok(Self { declaration, bytes })
     }
 
-    fn request(&self, binary: &Path, operation: Operation, stop: &Cancellation) -> Result<Reply> {
+    fn request(
+        &self,
+        binary: &Path,
+        operation: Operation,
+        stop: &Cancellation,
+        grants: Option<grants::Grants>,
+    ) -> Result<Reply> {
         ensure!(!stop.cancelled(), "Component cancelled");
         let mut worker = Worker::start(binary, "component")?;
+        if let Some(grants) = grants {
+            worker = worker.with_callback(move |workspace, request| {
+                ensure!(workspace.is_none(), "Guest cannot choose workspace");
+                grants.handle(serde_json::from_value(request)?)
+            });
+        }
         worker
             .request::<Result<Reply, String>>(
                 &Request {
@@ -182,7 +200,7 @@ impl Component {
         settings: Value,
         stop: &Cancellation,
     ) -> Result<String> {
-        match self.request(binary, Operation::Command { id, settings }, stop)? {
+        match self.request(binary, Operation::Command { id, settings }, stop, None)? {
             Reply::Message { text } => Ok(text),
             _ => anyhow::bail!("Expected a component command reply"),
         }
@@ -193,6 +211,7 @@ impl Component {
         binary: &Path,
         settings: Value,
         stop: &Cancellation,
+        grants: grants::Grants,
     ) -> Result<(Vec<String>, Option<Value>)> {
         let server = self
             .declaration
@@ -207,6 +226,7 @@ impl Component {
                 settings,
             },
             stop,
+            Some(grants),
         )?;
         let Reply::Server {
             command,
@@ -252,7 +272,14 @@ pub(crate) fn launch(
         Arc::ptr_eq(&policy, &crate::policy::current()),
         "Component retired"
     );
-    let (args, options) = component.plan(&launch.binary, settings, context.stop)?;
+    let grants = grants::Grants::new(
+        service,
+        server,
+        &launch.permissions,
+        context.stop,
+        policy.clone(),
+    );
+    let (args, options) = component.plan(&launch.binary, settings, context.stop, grants)?;
     ensure!(
         !context.stop.cancelled() && Arc::ptr_eq(&policy, &crate::policy::current()),
         "Component retired"
@@ -262,4 +289,49 @@ pub(crate) fn launch(
     }
     command.args(args);
     Ok(command)
+}
+
+/// Invoked off the UI thread for a trusted session. Its cancellation token
+/// is retired on trust loss or extension removal.
+pub(crate) fn configuration(
+    service: &crate::native_language::Service,
+    stop: &Cancellation,
+) -> Result<Value> {
+    ensure!(!stop.cancelled(), "Retired session");
+    let policy = crate::policy::current();
+    let launch = provider_launch(&service.root, &service.id, Capability::Language)?;
+    ensure!(
+        Some(&launch.digest) == service.component_digest.as_ref() && launch.digest.is_string(),
+        "Component changed"
+    );
+    let component = launch.component.context("Missing component")?;
+    let server = component
+        .declaration
+        .server
+        .as_ref()
+        .filter(|s| s.configuration)
+        .context("No configuration grant")?;
+    let settings = if launch.permissions.contains(&Permission::Context) {
+        service.component_settings.clone()
+    } else {
+        Value::Null
+    };
+    let grants = grants::Grants::new(service, server, &launch.permissions, stop, policy.clone());
+    let reply = component.request(
+        &launch.binary,
+        Operation::Configuration {
+            id: server.id.clone(),
+            settings,
+        },
+        stop,
+        Some(grants),
+    )?;
+    ensure!(
+        !stop.cancelled() && Arc::ptr_eq(&policy, &crate::policy::current()),
+        "Component retired"
+    );
+    let Reply::Configuration { settings } = reply else {
+        anyhow::bail!("Invalid configuration response")
+    };
+    Ok(settings.unwrap_or_else(|| serde_json::json!({})))
 }

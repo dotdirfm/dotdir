@@ -878,11 +878,17 @@ impl LanguageServers {
             if project.trusted
                 && let Some(service) = registry.get(&connection.extension)
             {
-                let _ = connection.send(Event::StandardConfiguration(service.preferences(
-                    catalog,
-                    settings,
-                    &project.root,
-                )));
+                let values = service.preferences(catalog, settings, &project.root);
+                let event = if service.guest_configuration {
+                    let mut guest = service.clone();
+                    guest.component_workspace = Some(project.root.clone());
+                    guest.server_approval = settings.component_servers.get(&guest.id).cloned();
+                    guest.component_settings = values;
+                    Event::GuestConfiguration(Box::new(guest), connection.launch_stop.clone())
+                } else {
+                    Event::StandardConfiguration(values)
+                };
+                let _ = connection.send(event);
             }
         }
     }
@@ -2353,6 +2359,10 @@ type Reply = async_channel::Sender<Result<Value>>;
 enum Event {
     UserConfiguration(Value),
     WorkspaceConfiguration(Value),
+    GuestConfiguration(
+        Box<crate::native_language::Service>,
+        dotdir_provider_api::Cancellation,
+    ),
     StandardConfiguration(Value),
     Committed(FileChange, String),
     PrepareRename {
@@ -2472,6 +2482,7 @@ struct Server {
     documents: HashMap<u64, TrackedDocument>,
     requests: client::Requests<Pending>,
     standard_providers: Option<EditorProviders>,
+    guest_input: Option<Value>,
     configuration: Value,
     prepare_rename: bool,
     pull_diagnostics: bool,
@@ -2580,6 +2591,7 @@ impl Server {
             projection_epoch: 0,
             standard_providers: None,
             sync: DocumentSync::default(),
+            guest_input: None,
             configuration: Value::Null,
             prepare_rename: false,
             pull_diagnostics: false,

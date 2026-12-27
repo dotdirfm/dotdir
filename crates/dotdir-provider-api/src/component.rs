@@ -28,6 +28,10 @@ pub enum Operation {
         id: String,
         settings: Value,
     },
+    Configuration {
+        id: String,
+        settings: Value,
+    },
     LanguageServer {
         id: String,
         binary: String,
@@ -38,6 +42,9 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum Reply {
+    Configuration {
+        settings: Option<Value>,
+    },
     Message {
         text: String,
     },
@@ -46,4 +53,12 @@ pub enum Reply {
         args: Vec<String>,
         options: Option<Value>,
     },
+}
+
+/// No guest-selected workspace, publisher, environment or process.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum HostRequest {
+    ReadText { path: String },
+    Artifact { url: String, path: String },
 }

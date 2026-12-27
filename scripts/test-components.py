@@ -25,10 +25,10 @@ def main():
             raise ValueError("Unexpected Zed HTML source")
         shutil.copytree(ROOT / "crates/dotdir-wasm/tests/example", base / "example",
                         ignore=shutil.ignore_patterns("target"))
-        for guest in (base / "example", HTML):
+        for guest in (base / "example", HTML, ROOT / "crates/dotdir-wasm/tests/zed-grants"):
             run("cargo", "build", "--release", "--target", "wasm32-wasip2",
                 "--target-dir", base / "out", "--manifest-path", guest / "Cargo.toml",
-                *(["--locked"] if guest == HTML else []))
+                *(["--locked"] if guest.parent != base else []))
         run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT)
@@ -37,6 +37,7 @@ def main():
         env = dict(os.environ,
                    DOTDIR_TEST_WORKER=str(Path(json.loads(metadata)["target_directory"]) / "debug" / binary),
                    DOTDIR_TEST_DOTDIR_COMPONENT=str(guests / "dotdir_component_example.wasm"),
+                   DOTDIR_TEST_ZED_GRANTS=str(guests / "dotdir_zed_grants.wasm"),
                    DOTDIR_TEST_ZED_COMPONENT=str(guests / "zed_html.wasm"))
         run("cargo", "test", "--locked", "-p", "dotdir-wasm", "--features", "components",
             "--test", "components", "--", "--include-ignored", env=env)

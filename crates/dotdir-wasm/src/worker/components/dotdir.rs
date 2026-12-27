@@ -17,6 +17,7 @@ pub(super) fn link(linker: &mut Linker<State>) -> Result<()> {
     let mut host = linker.instance(HOST)?;
     host.func_wrap("setting", |s: StoreContextMut<State>, (key,): (String,)| {
         let value = match &s.data().operation {
+            Operation::Configuration { .. } => None,
             Operation::Command { settings, .. } | Operation::LanguageServer { settings, .. } => {
                 settings.get(&key)
             }
@@ -43,6 +44,7 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
             .context("Missing DotDir export")
     };
     match &store.data().operation {
+        Operation::Configuration { .. } => anyhow::bail!("Expected Zed configuration"),
         Operation::Command { id, .. } => {
             let id = id.clone();
             let index = export(store, "run")?;

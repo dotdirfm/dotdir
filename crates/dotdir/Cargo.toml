@@ -124,6 +124,7 @@ windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Grap
 keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 nix = { version = "0.28", features = ["term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -134,7 +135,6 @@ webkit2gtk = "3"
 keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 core-foundation = "0.10"
 core-foundation-sys = "0.8"

@@ -12,6 +12,7 @@ mod dotdir;
 mod zed;
 
 struct State {
+    calls: u8,
     limits: StoreLimits,
     operation: Operation,
 }
@@ -96,7 +97,14 @@ fn invoke(
         .table_elements(65536)
         .trap_on_grow_failure(true)
         .build();
-    let mut store = Store::new(engine, State { limits, operation });
+    let mut store = Store::new(
+        engine,
+        State {
+            limits,
+            operation,
+            calls: 0,
+        },
+    );
     store.limiter(|s| &mut s.limits);
     store.set_fuel(500_000_000)?;
     store.set_epoch_deadline(1);

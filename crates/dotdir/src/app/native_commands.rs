@@ -669,7 +669,9 @@ fn component_desktop_broker() -> Result<()> {
         enabled: vec!["demo.component".into()],
         ..Default::default()
     };
-    let setup = |s| crate::native_package::component::tools::install(s, &settings);
+    let setup = |s: &crate::native_language::Service| {
+        crate::native_package::component::tools::install(s, &settings)
+    };
     crate::policy::set_test_machine(r#"{"AllowedExtensions":{"demo.component":false}}"#);
     assert!(setup(&bundled).is_err());
     crate::policy::set_test_machine("{}");
@@ -701,5 +703,33 @@ fn component_desktop_broker() -> Result<()> {
     mismatch.external_executable = Some(configured);
     assert!(mismatch.launch(None).test_command().is_err());
     assert!(html.launch(None).test_command().is_err());
+
+    use crate::native_package::component::configuration;
+    fs::copy(std::env::var("DOTDIR_TEST_ZED_GRANTS")?, &module)?;
+    m["dotdirPermissions"] = json!(["context", "filesystemRead"]);
+    m["dotdirNative"]["component"]["sha256"] = json!(hash(&module)?);
+    let server = &mut m["dotdirNative"]["component"]["server"];
+    server["tool"]["node"] = json!(">=22.15.0");
+    server["tool"]["source"] = json!("https://example.org/server.cjs");
+    server["workspaceConfiguration"] = json!(true);
+    server["worktreeFiles"] = json!(["package.json"]);
+    server["args"] = json!(["--stdio"]);
+    let mut probe = service(&m)?;
+    probe.component_workspace = Some(profile.path().to_owned());
+    fs::write(profile.path().join("package.json"), "A")?;
+    assert!(configuration(&probe, &stop).is_err());
+    probe.server_approval = Some(setup(&probe)?);
+    for project in ["A", "B"] {
+        let dir = tempfile::tempdir()?;
+        probe.component_workspace = Some(dir.path().to_owned());
+        fs::write(dir.path().join("package.json"), project)?;
+        probe.component_settings = json!({"root":project});
+        assert_eq!(
+            configuration(&probe, &stop)?,
+            json!({"project":project,"settings":{"root":project}})
+        );
+    }
+    stop.cancel();
+    assert!(configuration(&probe, &stop).is_err());
     Ok(())
 }
