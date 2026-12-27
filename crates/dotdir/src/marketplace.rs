@@ -2344,7 +2344,7 @@ impl DotDir {
                 |a, _, cx| a.install_market_entry(false, cx),
                 cx,
             ));
-            if !id.starts_with("dotdirfm.") {
+            if Provider::for_id(&id) == Provider::OpenVsx {
                 actions = actions
                     .child(self.button(
                         "install-runtime",

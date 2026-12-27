@@ -550,6 +550,29 @@ impl DotDir {
         } else {
             self.dismiss_to_workspace(window, cx);
         }
+        if let Some(snippet) = self.editor_snippets.get(id) {
+            if let Some(doc) = self
+                .active_document()
+                .and_then(|id| self.documents.get(&id))
+                .filter(|d| !d.readonly && !d.saving() && d.editor_language() == snippet.language)
+            {
+                doc.input.update(cx, |editor, cx| {
+                    editor.insert_snippets(
+                        vec![(
+                            editor.selected_range(),
+                            snippet.body.clone(),
+                            Default::default(),
+                        )],
+                        vec![],
+                        true,
+                        true,
+                        window,
+                        cx,
+                    );
+                });
+            }
+            return;
+        }
         self.run(id, window, cx);
     }
 

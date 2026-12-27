@@ -734,6 +734,7 @@ pub(crate) struct DotDir {
     password_requests: VecDeque<PasswordRequest>,
     pub extension_log_scroll: ScrollHandle,
     extension_log_revision: u64,
+    editor_snippets: std::collections::BTreeMap<String, crate::editor_snippets::Snippet>,
     pub(crate) market: open_vsx::Market,
     pub(crate) market_search_task: Option<Task<()>>,
     pub find: references::text_search::Form,

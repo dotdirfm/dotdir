@@ -7,6 +7,7 @@ pub(crate) enum Provider {
     #[default]
     OpenVsx,
     DotDir,
+    Zed,
     Collection {
         owner: String,
         ids: Vec<String>,
@@ -22,6 +23,7 @@ impl Provider {
             .to_ascii_lowercase()
             .as_str()
         {
+            "zed-catalog" => Self::Zed,
             "dotdirfm" => Self::DotDir,
             _ => Self::OpenVsx,
         }
@@ -56,6 +58,7 @@ impl Provider {
                 tr_static!("marketplace-render-marketplace-organization").into()
             }
             Self::OpenVsx => "Open VSX".into(),
+            Self::Zed => "Zed".into(),
             Self::DotDir => ".dir".into(),
             Self::Collection { owner, .. } => owner.clone(),
         }
@@ -75,6 +78,7 @@ impl Provider {
             Self::OpenVsx => {
                 tr_static!("marketplace-render-marketplace-popular-on-open-vsx").into()
             }
+            Self::Zed => crate::tr!("marketplace-zed-catalog"),
             Self::DotDir => tr_static!("marketplace-render-marketplace-dotdir-extensions").into(),
             Self::Collection { owner, .. } => {
                 crate::tr!("marketplace-collection-by", owner = owner.clone())
@@ -84,6 +88,7 @@ impl Provider {
 
     pub fn search(&self, query: &str, offset: usize) -> Result<SearchPage> {
         match self {
+            Self::Zed => zed::search(query, offset),
             Self::OpenVsx | Self::DotDir => registry_search(query, offset, self),
             Self::Collection { ids, .. } => {
                 let mut entries = vec![];
@@ -124,6 +129,9 @@ impl Market {
             return list;
         }
         list.push(Provider::DotDir);
+        if zed::allowed().is_ok() {
+            list.push(Provider::Zed);
+        }
         list.extend(self.installed.iter().filter_map(|(id, package)| {
             let catalog = package.catalog.as_ref()?;
             (enabled(id)

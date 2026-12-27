@@ -271,6 +271,10 @@ fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
 pub fn versions(id: &str, until: Option<&str>) -> Result<Vec<Entry>> {
     crate::policy::current().policy.distribution.extensions()?;
     let namespace = id.split('.').next().unwrap_or_default();
+    if market::Provider::for_id(id) == market::Provider::Zed {
+        let (_, name) = id.split_once('.').context("Missing extension name")?;
+        return Ok(market::release(namespace, name)?.into_iter().collect());
+    }
     let base = market::registry(namespace);
     let mut entries = vec![];
     for _ in 0..100 {

@@ -98,6 +98,7 @@ pub(super) use extension_install::{InstallRequest, dependents, install_with_runt
 
 mod operations;
 mod provider;
+mod zed;
 pub(crate) use operations::InstallSource;
 pub(crate) use provider::Provider;
 
@@ -173,6 +174,8 @@ impl Entry {
                 .manifest(root)
                 .localize(&mut manifest);
             manifest
+        } else if let Some(item) = zed::lookup(&self.id()) {
+            item.preview()
         } else {
             json(
                 self.files
@@ -338,6 +341,9 @@ impl Entry {
     }
 
     pub fn page_url(&self) -> String {
+        if let Some(item) = zed::lookup(&self.id()) {
+            return item.repository();
+        }
         format!(
             "{}/extension/{}/{}",
             registry(&self.namespace),
@@ -463,7 +469,8 @@ fn registry_search(query: &str, offset: usize, provider: &Provider) -> Result<Se
     }
     let mut page: SearchPage = json(url.as_str())?;
     page.extensions.retain(|entry| {
-        registry(&entry.namespace) == base
+        Provider::for_id(&entry.namespace) != Provider::Zed
+            && registry(&entry.namespace) == base
             && valid_name(&entry.namespace)
             && valid_name(&entry.name)
     });
@@ -475,6 +482,9 @@ fn registry_search(query: &str, offset: usize, provider: &Provider) -> Result<Se
 pub(crate) fn details(entry: &Entry) -> Result<Detail> {
     let release =
         release(&entry.namespace, &entry.name)?.context("No registry release is available")?;
+    if let Some(item) = zed::lookup(&release.id()) {
+        return item.detail();
+    }
     let readme = release.files.readme.as_deref().and_then(|url| {
         let body = String::from_utf8(bytes(url, 512 * 1024).ok()?).ok()?;
         Some(Arc::new(Readme::new(
@@ -502,6 +512,10 @@ pub(crate) fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
         valid_name(namespace) && valid_name(name),
         "Invalid extension identifier"
     );
+    if Provider::for_id(namespace) == Provider::Zed {
+        zed::allowed()?;
+        return Ok(zed::lookup(&format!("{namespace}.{name}")).map(zed::Item::entry));
+    }
     let base = registry(namespace);
     let parse = |data: &[u8]| -> Result<Entry> {
         let entry: Entry = serde_json::from_slice(data)?;
@@ -652,6 +666,28 @@ fn install_with_dependencies(
     }
     let staging = stage_install(directory)?;
     let mut download = tempfile::tempfile_in(staging.path())?;
+    if Provider::for_id(&entry.namespace) == Provider::Zed {
+        let item = zed::lookup(&entry.id()).context("Unknown catalog entry")?;
+        ensure!(item.version == entry.version, "Unreviewed release");
+        item.download(&mut download)?;
+    } else {
+        registry_package(entry, &mut download)?;
+    }
+    ensure!(
+        started.policy.distribution == crate::policy::current().policy.distribution,
+        "Marketplace policy changed during download"
+    );
+    install_package_with_dependencies(
+        download,
+        directory,
+        staging.path(),
+        Some(entry),
+        crate::policy::current,
+        before_publish,
+    )
+}
+
+fn registry_package(entry: &Entry, mut download: &mut File) -> Result<()> {
     let url = entry
         .files
         .download
@@ -689,18 +725,7 @@ fn install_with_dependencies(
         );
         download.rewind()?;
     }
-    ensure!(
-        started.policy.distribution == crate::policy::current().policy.distribution,
-        "Marketplace policy changed during download"
-    );
-    install_package_with_dependencies(
-        download,
-        directory,
-        staging.path(),
-        Some(entry),
-        crate::policy::current,
-        before_publish,
-    )
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1262,7 +1287,8 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: contributes["marketplaceCollection"].is_array()
+        requires_enablement: contributes["editorSnippets"].is_array()
+            || contributes["marketplaceCollection"].is_array()
             || manifest["dotdirAdapter"].is_object()
             || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
@@ -1361,6 +1387,9 @@ fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
 
 impl Installed {
     pub fn localize_labels(&mut self, locale: &Locale) {
+        if let Some(item) = zed::lookup(&self.entry.id()) {
+            self.entry.description = item.entry().description;
+        }
         let labels = [&mut self.entry.display_name, &mut self.entry.description];
         if !labels
             .iter()

@@ -332,6 +332,7 @@ impl DotDir {
             extension_log_scroll: ScrollHandle::new(),
             extension_log_revision: 0,
             market: open_vsx::Market::default(),
+            editor_snippets: Default::default(),
             market_search_task: None,
 
             status: String::new(),

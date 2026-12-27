@@ -3009,6 +3009,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "toml 1.2.2+spec-1.1.0",
  "trash",
  "tree-sitter",
  "ttf-parser",
