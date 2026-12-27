@@ -1,4 +1,5 @@
 //! Native code is authorized by a product signature, independently of the registry.
+pub(crate) mod component;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 pub(crate) use dotdir_extension_api::providers::Capability;
@@ -48,6 +49,7 @@ pub(crate) fn sign_fixture(
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
+    component: Option<component::Component>,
     providers: Providers,
     manifest_digest: serde_json::Value,
     permissions: dotdir_extension_api::access::Permissions,
@@ -227,6 +229,7 @@ pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) ->
 fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
     use Capability::*;
     let providers = Providers::parse(&m["dotdirNative"], &m["contributes"])?;
+    component::declaration(m, &providers)?;
     for role in providers.iter() {
         match role {
             Archive => {
@@ -362,6 +365,9 @@ fn verify_with_id(
         "provider executable does not match the signed package"
     );
     Ok(Verified {
+        component: component::declaration(&m, &providers)?
+            .map(|d| component::Component::load(root, d))
+            .transpose()?,
         manifest_digest: m["dotdirManifestSha256"].clone(),
         permissions: serde_json::from_value(
             m.get("dotdirPermissions")
@@ -727,17 +733,15 @@ pub(crate) fn worker_command(binary: &Path) -> std::process::Command {
 }
 
 pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result<PathBuf> {
-    Ok(provider_launch(root, id, role)?.0)
+    Ok(provider_launch(root, id, role)?.binary)
 }
-pub(crate) fn provider_launch(
-    root: &Path,
-    id: &str,
-    role: Capability,
-) -> Result<(
-    PathBuf,
-    dotdir_extension_api::access::Permissions,
-    serde_json::Value,
-)> {
+pub(crate) struct ProviderLaunch {
+    pub binary: PathBuf,
+    pub permissions: dotdir_extension_api::access::Permissions,
+    pub digest: serde_json::Value,
+    pub component: Option<component::Component>,
+}
+pub(crate) fn provider_launch(root: &Path, id: &str, role: Capability) -> Result<ProviderLaunch> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -746,7 +750,7 @@ pub(crate) fn provider_launch(
         "Projection identity mismatch"
     );
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
-    let verified = verify_provider(root, &package.entry.version, id)?;
+    let mut verified = verify_provider(root, &package.entry.version, id)?;
     ensure!(
         verified.providers.contains(role),
         "Wrong native service launcher"
@@ -760,7 +764,13 @@ pub(crate) fn provider_launch(
     } else {
         directory
     };
-    Ok((cache_binary(&directory, verified)?, grants, digest))
+    let component = verified.component.take();
+    Ok(ProviderLaunch {
+        binary: cache_binary(&directory, verified)?,
+        permissions: grants,
+        digest,
+        component,
+    })
 }
 /// Registrations come from one policy-filtered, signature-verified refresh.
 #[derive(Default)]

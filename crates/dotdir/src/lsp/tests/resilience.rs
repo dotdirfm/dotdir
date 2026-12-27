@@ -84,7 +84,7 @@ fn attach_as(
         protocol: Protocol::Standard,
         name: "fake-peer".into(),
         script: None,
-        command: Box::new(move || {
+        command: Box::new(move |_| {
             let mut command = Command::new(&node);
             command.arg(&script).arg(mode).arg(&marker);
             Ok(command)

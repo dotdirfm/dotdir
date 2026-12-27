@@ -45,6 +45,8 @@ def write_archive(destination, target, portable, files, sig=None):
         ET.SubElement(
             types, "Default", Extension=ext, ContentType="application/octet-stream"
         )
+    if "extension.wasm" in files:
+        ET.SubElement(types, "Default", Extension="wasm", ContentType="application/wasm")
     if "icon.png" in files:
         ET.SubElement(types, "Default", Extension="png", ContentType="image/png")
     destination.mkdir(parents=True, exist_ok=True)

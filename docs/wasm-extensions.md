@@ -1,4 +1,83 @@
-# WebAssembly language provider pilot
+# WebAssembly extensions
+
+## Signed components
+
+Use a component for an extension command or to configure an installed language server.
+A single worker runs two separately versioned interfaces.
+
+- `dotdir@1.0.0` implements the [DotDir WIT interface](../crates/dotdir-wasm/tests/example/wit/extension.wit). The [example](../crates/dotdir-wasm/tests/example/src/lib.rs) reads a declared setting and returns a command message. Its language action returns a server name, arguments and optional JSON initialization options.
+- `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a zero-argument slash command for text output or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Other APIs, including installation and downloads, are unavailable. The [Zed catalog](zed-extensions.md) remains declarative.
+
+Build the shared worker once for each supported platform.
+
+```sh
+cargo build --locked -p dotdir-wasm --features components --bin dotdir-component
+```
+
+Package it as a signed native provider. For example, the greeting extension uses this source manifest.
+
+```yaml
+format: 1
+api_version: 1
+id: dotdirfm.greeting
+name: Greeting
+version: '1.0.0'
+runtime: native
+permissions: [context]
+native:
+  protocol: 1
+  capabilities: [commands]
+  component:
+    world: dotdir@1.0.0
+contributes:
+  guestCommands:
+    - {id: greet, title: Show greeting}
+  configuration:
+    properties:
+      example.greeting: {type: string, default: Hello}
+```
+
+Place the guest's WASIp2 component at `extension.wasm` beside `extension.yaml`. Include the usual matching Cargo package version, README and notices. Supply the worker as `dotdir-greeting` (on Windows, `dotdir-greeting.exe`) in each platform input directory for `scripts/package-native-extension.py`. The packager records the guest and platform executable digests in the signed manifest. The desktop rechecks the approved package, owner, role and digests before each launch.
+
+For a Zed HTML provider, replace the native and contribution sections with the following.
+
+```yaml
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server: {id: html, binary: vscode-html-language-server, args: [--stdio]}
+contributes:
+  languages:
+    - {id: html, extensions: [.html]}
+  languageService:
+    protocol: lspV1
+    languages: [html]
+    executableSetting: demo.html.path
+    settings:
+      prefixes: [html.]
+  configuration:
+    properties:
+      demo.html.path: {type: string}
+```
+
+Set `demo.html.path` in user settings to the absolute path of an installed executable. Workspace overrides cannot choose the executable. The worker only receives the logical binary name. The desktop verifies the exact command and arguments, rejects guest environment variables and owns the LSP session. The installed server runs as a regular local process outside the guest sandbox.
+
+Both interfaces require Workspace Trust and extension policy approval. The `context` permission supplies declared command settings or filtered language settings. The guest has no ambient filesystem, credentials, network or process APIs. It sees a synthetic `PWD=/` for initialization. Unsupported imports are rejected or trap when called.
+
+Each invocation gets a fresh supervised process and store. The worker shares Wasmtime's compilation cache across runs. Limits include a 16 MiB component, two linear memories of at most 64 MiB each, 500 million fuel units, a 1 MiB reply and a 30 second worker deadline. Cancellation or removal stops the worker. A trap cannot leave an instance running for the next invocation.
+
+### Test both interfaces
+
+```sh
+rustup target add wasm32-wasip2
+python3 scripts/test-components.py
+```
+
+The opt-in test needs Cargo, curl, desktop build dependencies and network access. It checks a pinned [upstream HTML source file](https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/extensions/html/src/html.rs) by SHA-256, builds it unchanged against Zed API 0.7.0, and exercises both guests through the worker and desktop broker. Test packages use a temporary profile and a fixture key. No hosted marketplace access or installation is required.
+
+## Byte-oriented language provider pilot
 
 The JSON Language Service can run JSON and JSONC syntax validation and duplicate
 key detection in a WebAssembly guest. The standard build stays native. The
@@ -7,7 +86,7 @@ inside the native provider, which uses the existing package signature, language
 service protocol and process lifetime. Standalone `.wasm` installation is
 outside this pilot.
 
-## Try it locally
+### Try it locally
 
 Run from the repository root with its pinned Rust toolchain.
 
@@ -26,7 +105,7 @@ Compare like build profiles. These timings exclude LSP transport and rendering.
 Dropping a store releases its instance. The allocator can keep freed pages in
 the process until the provider exits.
 
-## Guest contract v1
+### Guest contract v1
 
 The host compiles WebAssembly bytes with Wasmtime on the provider
 side. The local Wasmtime cache is shared across runs. Only the engine manages
@@ -112,4 +191,4 @@ Place `parser.wasm`, `config.toml`, `highlights.scm`, `indents.scm`, `brackets.s
 
 The grammar backend creates a Tree-sitter store per parser. Each module is limited to 4 MiB, each configuration or query file to 256 KiB and source text to 2 MiB. Highlighting uses a cooperative 250 ms ceiling. Outlines stop at 2,048 targets. Grammar code runs in-process, with no WASI capabilities. Cooperative parser timeouts cannot interrupt an infinite loop inside guest code. The host therefore refuses unreviewed modules.
 
-The optional command and language worker still uses its existing byte interface. Its fuel, memory, permission and cancellation controls remain independent. A future Zed WASI component host would need explicit bindings for the operations it supports.
+Keep pure JSON parsing on the byte interface. It processes bytes without host services. The original command experiment also exercises resumable service callbacks that the component interface does not expose. New commands that need only settings and a text reply can use the typed component interface. Tree-sitter always uses its dedicated parser ABI.

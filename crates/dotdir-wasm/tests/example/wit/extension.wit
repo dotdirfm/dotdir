@@ -1,0 +1,23 @@
+package dotdir:extension@1.0.0;
+
+interface host {
+    /// Read one setting declared by the extension.
+    setting: func(key: string) -> option<string>;
+    /// Look up the configured language server by its declared name.
+    which: func(binary: string) -> option<string>;
+}
+
+interface actions {
+    record server {
+        command: string,
+        args: list<string>,
+        initialization-options: option<string>,
+    }
+    run: func(command: string) -> result<string, string>;
+    language-server: func(id: string) -> result<server, string>;
+}
+
+world extension {
+    import host;
+    export actions;
+}

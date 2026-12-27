@@ -247,7 +247,7 @@ pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bo
         protocol: crate::lsp::Protocol::Standard,
         name: provider.name.clone(),
         script: None,
-        command: Box::new(move || {
+        command: Box::new(move |_| {
             Ok(extension_adapter::background_command(
                 &service.language_binary()?,
             ))

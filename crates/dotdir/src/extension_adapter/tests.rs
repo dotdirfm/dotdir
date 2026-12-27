@@ -226,7 +226,7 @@ fn separate_node_versions_route_commands_and_language_launches() -> anyhow::Resu
         .find(|e| e.id == "fixture.language")
         .unwrap();
     let launch = lang.language_launch(&settings, root.path(), true);
-    let output = (launch.command)()?.arg("--version").output()?;
+    let output = launch.test_command()?.arg("--version").output()?;
     assert_eq!(
         String::from_utf8(output.stdout)?.trim(),
         format!("v{}", versions[1])
