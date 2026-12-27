@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = "https://raw.githubusercontent.com/zed-industries/zed/653d9b9fb1201edc55902db5996e190e260f720c/extensions/html/src/html.rs"
+HTML = ROOT / "extensions/marketplace/html/guest"
 EXPECTED = "3444b05348d4a19eb89ddf32df2a290ec974c6c0c1e31106a50a26bd9017d389"
 
 
@@ -20,31 +20,15 @@ def run(*args, **kwargs):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        # Keep upstream source out of the product and away from the product signing key.
-        data = subprocess.check_output(
-            ["curl", "-fsSL", "--retry", "3", "--max-time", "60", UPSTREAM])
+        data = (HTML / "src/lib.rs").read_bytes()
         if hashlib.sha256(data).hexdigest() != EXPECTED:
             raise ValueError("Unexpected Zed HTML source")
         shutil.copytree(ROOT / "crates/dotdir-wasm/tests/example", base / "example",
                         ignore=shutil.ignore_patterns("target"))
-        html = base / "html"
-        html.mkdir()
-        (html / "html.rs").write_bytes(data)
-        (html / "Cargo.toml").write_text("""[package]
-name = "zed_html"
-version = "0.3.2"
-edition = "2024"
-publish = false
-[lib]
-path = "html.rs"
-crate-type = ["cdylib"]
-[dependencies]
-zed_extension_api = "=0.7.0"
-[workspace]
-""")
-        for guest in ("example", "html"):
+        for guest in (base / "example", HTML):
             run("cargo", "build", "--release", "--target", "wasm32-wasip2",
-                "--target-dir", base / "out", "--manifest-path", base / guest / "Cargo.toml")
+                "--target-dir", base / "out", "--manifest-path", guest / "Cargo.toml",
+                *(["--locked"] if guest == HTML else []))
         run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT)
