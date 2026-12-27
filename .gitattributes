@@ -1,2 +1,5 @@
 # The signed adapter must be byte-identical across target checkouts.
 extensions/marketplace/vscode-adapter/extension.yaml text eol=lf
+# Hash the reviewed upstream files before building on every platform.
+extensions/marketplace/html/guest/src/*.rs text eol=lf
+extensions/marketplace/dockerfile/guest/src/**/*.rs text eol=lf

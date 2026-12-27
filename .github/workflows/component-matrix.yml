@@ -1,0 +1,62 @@
+name: Component compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/component-matrix.yml'
+      - 'crates/dotdir-wasm/**'
+      - 'crates/dotdir-provider-api/src/component.rs'
+      - 'extensions/marketplace/*/guest/**'
+      - 'extensions/marketplace/wasm-runtime/**'
+      - 'extensions/marketplace/html/extension.yaml'
+      - 'extensions/marketplace/css/extension.yaml'
+      - 'extensions/marketplace/dockerfile/extension.yaml'
+      - 'extensions/marketplace/tailwindcss/extension.yaml'
+      - 'scripts/component_sources.py'
+      - 'scripts/test-components.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: component-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Keep the Biome checkout within Windows path limits
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          'CARGO_HOME=D:\c' >> $env:GITHUB_ENV
+      - name: Test production component linker and worker
+        run: |
+          rustup target add wasm32-wasip2
+          python -m pip install PyYAML==6.0.3
+          python scripts/test-components.py --worker-only --report component-report
+      - name: Summarize measured compatibility
+        shell: bash
+        run: cat component-report/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: component-report-${{ matrix.os }}
+          path: component-report/
+          if-no-files-found: error

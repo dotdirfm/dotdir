@@ -90,7 +90,7 @@ rustup target add wasm32-wasip2
 python3 scripts/test-components.py
 ```
 
-The opt-in test needs Cargo, curl, desktop build dependencies and network access. It checks a pinned [upstream HTML source file](https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/extensions/html/src/html.rs) by SHA-256, builds it unchanged against Zed API 0.7.0, and exercises both guests through the worker and desktop broker. Test packages use a temporary profile and a fixture key. No hosted marketplace access or installation is required.
+The opt-in test needs Cargo, Python with PyYAML, Node.js, desktop build dependencies and network access for uncached dependencies. It checks a pinned [upstream HTML source file](https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/extensions/html/src/html.rs) by SHA-256, builds it unchanged against Zed API 0.7.0, and exercises both guests through the worker and desktop broker. Test packages use a temporary profile and a fixture key. No hosted marketplace access or installation is required.
 
 ## Byte-oriented language provider pilot
 
@@ -207,3 +207,25 @@ Place `parser.wasm`, `config.toml`, `highlights.scm`, `indents.scm`, `brackets.s
 The grammar backend creates a Tree-sitter store per parser. Each module is limited to 4 MiB, each configuration or query file to 256 KiB and source text to 2 MiB. Highlighting uses a cooperative 250 ms ceiling. Outlines stop at 2,048 targets. Grammar code runs in-process, with no WASI capabilities. Cooperative parser timeouts cannot interrupt an infinite loop inside guest code. The host therefore refuses unreviewed modules.
 
 Keep pure JSON parsing on the byte interface. It processes bytes without host services. The original command experiment also exercises resumable service callbacks that the component interface does not expose. New commands that need only settings and a text reply can use the typed component interface. Tree-sitter always uses its dedicated parser ABI.
+
+### Reproduce the component compatibility matrix
+
+Install the repository Rust toolchain, Python 3.11 or later with PyYAML, and the WASIp2 target. From the checkout, run
+
+```sh
+rustup target add wasm32-wasip2
+python3 -m pip install PyYAML==6.0.3
+python3 scripts/test-components.py --worker-only --report target/component-report
+```
+
+[Component compatibility](https://github.com/dotdirfm/dotdir/actions/workflows/component-matrix.yml) runs the worker suite for relevant pull requests and on demand. Download the Markdown and JSON reports for each platform from the workflow run. Reports record the commit, guest digests, WIT worlds, tested commands, flags, and timings. Omit `--worker-only` to test the signed desktop broker too. That requires desktop build prerequisites and a local Node.js 22.15 or newer.
+
+| World | Exercised calls |
+| --- | --- |
+| DotDir 1.0.0 | `setting`, `which`, `run`, `language-server` |
+| Zed 0.7.0 | `init-extension`, `language-server-command`, `language-server-initialization-options`, worktree ID and `which`, `get-settings` |
+| Zed 0.7.0 with runtime 1.1 | `language-server-workspace-configuration`, `worktree.read-text-file`, `download-file` for preapproved cache hits |
+
+The matrix builds the DotDir sample, the upstream HTML and Dockerfile guests and DotDir's CSS and Tailwind adapters from locked sources. A separate probe exercises host grants. Each timing starts with a new engine and ends when the guest returns its launch plan. The cold run uses an empty cache. The second run must record an actual cache hit and return settings for a different project. The harness verifies engine release and removes the cache. Timing excludes launching the LSP and varies with the runner and Rust profile.
+
+A passing row covers only the operations above. It does not imply support for arbitrary Zed packages, guest-controlled installation, ambient environment access, debug adapters or other API versions. Unknown imports and incompatible versions are rejection tests. [Server smoke tests](zed-extensions.md#language-components-in-the-dir-marketplace) exercise Node separately. Neither test needs the hosted Zed registry.

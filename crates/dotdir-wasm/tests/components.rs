@@ -125,3 +125,68 @@ fn both_worlds_share_the_supervisor() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "scripts/test-components.py builds marketplace components and a grant probe"]
+fn marketplace_components_use_the_worker_protocol() -> Result<()> {
+    use dotdir_provider_api::component::HostRequest;
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(std::env::var("DOTDIR_MATRIX")?)?)?;
+    for case in cases {
+        let binary = case["binary"].as_str().unwrap();
+        let reply = request(
+            serde_json::from_value(case["world"].clone())?,
+            &std::fs::read(case["module"].as_str().unwrap())?,
+            Operation::LanguageServer {
+                id: case["id"].as_str().unwrap().into(),
+                binary: binary.into(),
+                settings: json!({}),
+            },
+            &Cancellation::default(),
+        )?;
+        let Reply::Server { command, args, .. } = reply else {
+            panic!("missing server")
+        };
+        assert_eq!(command, binary);
+        assert_eq!(json!(args), case["args"]);
+    }
+    let module = STANDARD.encode(std::fs::read(std::env::var("DOTDIR_TEST_ZED_GRANTS")?)?);
+    let probe = |approved: bool| -> Result<_> {
+        let mut worker = Worker::start(
+            Path::new(env!("CARGO_BIN_EXE_dotdir-component")),
+            "component",
+        )?
+        .with_callback(move |root, value| {
+            ensure!(root.is_none(), "unexpected root");
+            match serde_json::from_value(value)? {
+                HostRequest::ReadText { path } if path == "package.json" => Ok(json!("fixture")),
+                HostRequest::Artifact { url, path }
+                    if approved
+                        && url == "https://example.org/server.cjs"
+                        && path == "server.cjs" =>
+                {
+                    Ok(json!(null))
+                }
+                _ => anyhow::bail!("denied"),
+            }
+        });
+        worker.request::<Result<Reply, String>>(
+            &Request {
+                world: World::Zed,
+                module: module.clone(),
+                operation: Operation::Configuration {
+                    id: "probe".into(),
+                    settings: json!({"scope":"local"}),
+                },
+            },
+            Duration::from_secs(30),
+            &Cancellation::default(),
+        )
+    };
+    assert!(
+        matches!(probe(true)?, Ok(Reply::Configuration { settings: Some(value) })
+        if value == json!({"project":"fixture","settings":{"scope":"local"}}))
+    );
+    assert!(probe(false)?.is_err());
+    Ok(())
+}
