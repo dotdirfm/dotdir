@@ -35,7 +35,7 @@ pub(crate) fn registry(namespace: &str) -> String {
     if let Some(base) = &policy.policy.distribution.marketplace {
         return origin(base).unwrap_or_default();
     }
-    if namespace.eq_ignore_ascii_case("dotdirfm") {
+    if Provider::for_id(namespace) == Provider::DotDir {
         DOTDIR.into()
     } else {
         REGISTRY.into()
@@ -97,7 +97,9 @@ pub(crate) mod publication;
 pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
 
 mod operations;
+mod provider;
 pub(crate) use operations::InstallSource;
+pub(crate) use provider::Provider;
 
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
@@ -372,6 +374,7 @@ pub(crate) struct Detail {
 
 #[derive(Clone)]
 pub(crate) struct Installed {
+    catalog: Option<Provider>,
     pub projected: bool,
     pub verification_failed: bool,
     pub incompatible: bool,
@@ -387,7 +390,7 @@ pub(crate) struct Installed {
 #[derive(Default)]
 pub(crate) struct Market {
     pub dismissed_suggestions: HashSet<String>,
-    pub dotdir_only: bool,
+    pub provider: Provider,
     pub updates_only: bool,
     pub update_revision: u64,
     pub query: String,
@@ -422,9 +425,16 @@ impl Market {
     }
 }
 
-pub(crate) fn search(query: &str, offset: usize, dotdir: bool) -> Result<SearchPage> {
+fn registry_search(query: &str, offset: usize, provider: &Provider) -> Result<SearchPage> {
+    let dotdir = matches!(provider, Provider::DotDir);
     if offset == 0
         && let Some((namespace, name)) = extension_id(query)
+        && (crate::policy::current()
+            .policy
+            .distribution
+            .marketplace
+            .is_some()
+            || &Provider::for_id(&namespace) == provider)
         && let Some(entry) = release(&namespace, &name)?
     {
         return Ok(SearchPage {
@@ -1217,7 +1227,18 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
         && root
             .parent()
             .is_some_and(|p| p.join(VSIX_MANIFEST).is_file());
+    let catalog = root
+        .join("extension.yaml")
+        .is_file()
+        .then(|| {
+            Provider::collection(
+                &format!("{namespace}.{name}"),
+                &contributes["marketplaceCollection"],
+            )
+        })
+        .flatten();
     let mut installed = Installed {
+        catalog,
         projected: crate::native_package::projected_service(&manifest),
         verification_failed: false,
         incompatible,
@@ -1241,7 +1262,8 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: manifest["dotdirAdapter"].is_object()
+        requires_enablement: contributes["marketplaceCollection"].is_array()
+            || manifest["dotdirAdapter"].is_object()
             || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
             || contributes["languageService"].is_object()
@@ -1540,7 +1562,7 @@ mod tests {
     #[test]
     #[ignore = "live DotDir registry"]
     fn dotdir_registry_install() {
-        let page = search("midnight", 0, true).unwrap();
+        let page = Provider::DotDir.search("midnight", 0).unwrap();
         let entry = page
             .extensions
             .iter()
@@ -1567,7 +1589,7 @@ mod tests {
     #[test]
     #[ignore = "uses the public Open VSX registry"]
     fn marketplace_first_page() {
-        let page = search("", 0, false).unwrap();
+        let page = Provider::OpenVsx.search("", 0).unwrap();
         assert!(!page.extensions.is_empty());
         assert_eq!(page.next_offset(), Some(PAGE_SIZE));
     }
@@ -1590,7 +1612,7 @@ mod tests {
         );
         let body = &python.readme.unwrap().body;
         assert!(body.contains(r#"InterpreterSelectionZoom.gif" width="280""#));
-        let results = search("", 0, false).unwrap();
+        let results = Provider::OpenVsx.search("", 0).unwrap();
         for entry in results
             .extensions
             .iter()

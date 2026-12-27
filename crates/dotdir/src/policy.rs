@@ -853,7 +853,14 @@ fn isolated_private_catalog() {
         );
     }
     for dotdir in [false, true] {
-        let page = crate::open_vsx::search("", 0, dotdir).unwrap();
+        use crate::open_vsx::Provider;
+        let page = (if dotdir {
+            Provider::DotDir
+        } else {
+            Provider::OpenVsx
+        })
+        .search("", 0)
+        .unwrap();
         assert_eq!(page.extensions[0].id(), "example.private");
     }
     assert!(crate::open_vsx::bytes(&format!("{base}/api/redirect"), 1024).is_err());

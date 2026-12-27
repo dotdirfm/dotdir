@@ -3,7 +3,7 @@ use crate::{
     archive::VirtualFile,
     markdown_view::markdown_view,
     media_native::NativeMedia,
-    open_vsx::{self, Detail, Entry, Event, InstallRequest, InstallSource, Installed},
+    open_vsx::{self, Detail, Entry, Event, InstallRequest, InstallSource, Installed, Provider},
     open_vsx_features::Support,
     open_vsx_media::{IconSource, MarketIcon, Readme, ReadmeVideo, VIDEO_BLOCK},
     ui::text,
@@ -54,6 +54,13 @@ impl DotDir {
     pub(crate) fn refresh_market_installed(&mut self) {
         self.market.installed = open_vsx::installed(&self.extensions_directory());
         let locale = crate::vscode_nls::Locale::detect(self.settings.vscode.locale.as_deref());
+        if !self
+            .market
+            .providers(|id| self.settings.vscode.enabled(id))
+            .contains(&self.market.provider)
+        {
+            self.market.select_provider(Provider::default());
+        }
         for package in self.market.installed.values_mut() {
             package.localize_labels(&locale);
         }
@@ -200,7 +207,7 @@ impl DotDir {
         self.market.search_request = None;
         self.market.search_error = None;
         self.market.updates_only = false;
-        self.market.dotdir_only = query.starts_with("dotdirfm.");
+        self.market.select_provider(Provider::for_id(query));
         self.market.installed_only = entry
             .as_ref()
             .is_some_and(|e| self.market.installed.contains_key(&e.id()));
@@ -277,12 +284,12 @@ impl DotDir {
         self.market.query.clone_from(&query);
         self.market.search_request = Some(request);
         self.market.search_error = None;
-        let dotdir = self.market.dotdir_only;
+        let provider = self.market.provider.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::Market(Event::Searched(
                 request,
-                open_vsx::search(&query, offset, dotdir),
+                provider.search(&query, offset),
             )));
         });
         cx.notify();
@@ -1340,11 +1347,7 @@ impl DotDir {
                     })),
             );
         }
-        let private = crate::policy::current()
-            .policy
-            .distribution
-            .marketplace
-            .is_some();
+        let providers = self.market.providers(|id| self.settings.vscode.enabled(id));
         let subtitle = if self.market.installed_only {
             crate::tr!(
                 "marketplace-render-marketplace-installed-bundled",
@@ -1354,13 +1357,7 @@ impl DotDir {
         } else if self.market.search_request.is_some() {
             tr_static!("marketplace-render-marketplace-searching").into()
         } else if self.market.query.is_empty() {
-            if private {
-                tr_static!("marketplace-render-marketplace-organization-extensions").into()
-            } else if self.market.dotdir_only {
-                tr_static!("marketplace-render-marketplace-dotdir-extensions").into()
-            } else {
-                tr_static!("marketplace-render-marketplace-popular-on-open-vsx").into()
-            }
+            self.market.provider.subtitle()
         } else {
             crate::tr!(
                 "marketplace-render-marketplace-results",
@@ -1399,54 +1396,41 @@ impl DotDir {
                             .gap(px(6.))
                             .text_size(px(12.))
                             .children(
-                                [
-                                    (
-                                        if private {
-                                            tr_static!(
-                                                "marketplace-render-marketplace-organization"
-                                            )
-                                        } else {
-                                            "Open VSX"
-                                        },
-                                        false,
-                                        false,
-                                    ),
-                                    (".dir", false, true),
-                                    (
-                                        tr_static!("marketplace-render-marketplace-installed"),
-                                        true,
-                                        false,
-                                    ),
-                                ]
-                                .into_iter()
-                                .filter(|(_, _, dotdir)| !private || !*dotdir)
-                                .map(
-                                    |(label, installed, dotdir)| {
+                                providers
+                                    .into_iter()
+                                    .map(Some)
+                                    .chain([None])
+                                    .enumerate()
+                                    .map(|(index, provider)| {
+                                        let installed = provider.is_none();
+                                        let label = provider
+                                            .as_ref()
+                                            .map(Provider::label)
+                                            .unwrap_or_else(|| {
+                                                tr_static!(
+                                                    "marketplace-render-marketplace-installed"
+                                                )
+                                                .into()
+                                            });
+                                        let selected = !self.market.updates_only
+                                            && self.market.installed_only == installed
+                                            && provider
+                                                .as_ref()
+                                                .is_none_or(|p| p == &self.market.provider);
                                         self.button(
-                                            label,
+                                            ("market-source", index),
                                             label,
                                             move |this, window, cx| {
                                                 this.market.updates_only = false;
-                                                if !installed && this.market.dotdir_only != dotdir {
-                                                    this.market.dotdir_only = dotdir;
-                                                    this.market.page = Default::default();
-                                                    this.market.detail = None;
-                                                    this.market.detail_request = None;
+                                                if let Some(provider) = &provider {
+                                                    this.market.select_provider(provider.clone());
                                                 }
                                                 this.marketplace_tab(installed, window, cx);
                                             },
                                             cx,
                                         )
-                                        .when(
-                                            !self.market.updates_only
-                                                && self.market.installed_only == installed
-                                                && (installed
-                                                    || private
-                                                    || self.market.dotdir_only == dotdir),
-                                            |s| s.bg(p.selected).border_color(p.accent),
-                                        )
-                                    },
-                                ),
+                                        .when(selected, |s| s.bg(p.selected).border_color(p.accent))
+                                    }),
                             ),
                     )
                     .child(
@@ -2157,7 +2141,7 @@ impl DotDir {
                     ),
                     move |a, w, cx| {
                         a.market.updates_only = false;
-                        a.market.dotdir_only = key.starts_with("dotdirfm.");
+                        a.market.select_provider(Provider::for_id(&key));
                         a.market.query = key
                             .split_once('.')
                             .map_or(key.as_str(), |(_, name)| name)
