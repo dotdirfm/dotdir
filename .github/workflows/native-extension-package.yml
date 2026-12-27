@@ -47,7 +47,7 @@ jobs:
         run: |
           rustup target add wasm32-wasip2
           src="extensions/marketplace/$PROVIDER"
-          python3 "$src/build.py"
+          python3 scripts/build-language-component.py "$PROVIDER"
           mkdir stage
           cp "$src"/{extension.wasm,server.cjs,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} stage/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

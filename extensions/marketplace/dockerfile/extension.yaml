@@ -1,0 +1,39 @@
+format: 1
+api_version: 1
+id: dotdirfm.dockerfile
+version: '1.0.0'
+name: Dockerfile (Zed)
+description: Complete Dockerfile instructions, format builds and check for syntax errors.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: dockerfile-language-server
+      binary: docker-langserver
+      args: [--stdio]
+      workspaceConfiguration: true
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languages:
+    - id: dockerfile
+      extensions: [.dockerfile]
+      filenames: [Dockerfile, Containerfile]
+  languageService:
+    protocol: lspV1
+    languages: [dockerfile]
+    executableSetting: docker.server.path
+    settings:
+      prefixes: [docker.]
+  configuration:
+    properties:
+      docker.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local Dockerfile language server. Leave empty to use automatic discovery or the approved bundled server.

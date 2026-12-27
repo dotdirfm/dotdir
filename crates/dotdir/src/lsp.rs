@@ -669,10 +669,11 @@ impl LanguageServers {
         id: u64,
         path: &Path,
         text: &Rope,
-        registry: &crate::native_language::Registry,
+        catalog: &crate::configuration::Catalog,
+        settings: &crate::extension_adapter::Settings,
         trusted: impl Fn(&Path) -> bool,
     ) {
-        for (service, language) in registry.companions(path) {
+        for (service, language) in catalog.native_languages.companions(path) {
             if services
                 .buffers
                 .iter()
@@ -683,12 +684,19 @@ impl LanguageServers {
             let Some(mut project) = self.native_project(path, language) else {
                 continue;
             };
+            if !service.project_markers.is_empty() {
+                let Some(root) = service.companion_root(path) else {
+                    continue;
+                };
+                project.root = root;
+            }
             project.trusted = trusted(&project.root);
             if !project.trusted {
                 continue;
             }
+            let service = service.for_project(catalog, settings, &project.root, language);
             if let Some(buffer) =
-                self.attach_native(project, id, path, text.clone(), language, service)
+                self.attach_native(project, id, path, text.clone(), language, &service)
             {
                 services.buffers.push(buffer);
             }

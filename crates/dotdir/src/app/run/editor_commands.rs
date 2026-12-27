@@ -173,11 +173,15 @@ impl DotDir {
                     .active_document()
                     .and_then(|id| self.documents.get(&id))
                 {
-                    let focus = doc.input.read(cx).focus_handle(cx);
                     if id == "definition" {
-                        focus.dispatch_action(&GoToDefinition, window, cx);
+                        doc.input.read(cx).focus_handle(cx).dispatch_action(
+                            &GoToDefinition,
+                            window,
+                            cx,
+                        );
                     } else {
-                        focus.dispatch_action(&ShowCompletions, window, cx);
+                        doc.input
+                            .update(cx, |editor, cx| editor.show_completions(window, cx));
                     }
                 }
             }

@@ -188,25 +188,6 @@ impl DotDir {
                 let Some((service, language, mut project)) = native else {
                     return;
                 };
-                let mut service = service.clone();
-                if let Some(setting) = &service.executable_setting
-                    && let Some(path) = self
-                        .config_catalog
-                        .runtime_value(
-                            setting,
-                            &self.settings.vscode,
-                            service
-                                .component_digest
-                                .is_none()
-                                .then_some(project.root.as_path()),
-                            Some(language),
-                            true,
-                        )
-                        .and_then(|value| value.as_str().map(PathBuf::from))
-                        .filter(|path| !path.as_os_str().is_empty())
-                {
-                    service.external_executable = Some(path);
-                }
                 let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
@@ -218,20 +199,12 @@ impl DotDir {
                     return;
                 }
                 project.trusted = true;
-                if service.component_digest.is_some() {
-                    service.component_workspace = Some(project.root.clone());
-                    service.server_approval = self
-                        .settings
-                        .vscode
-                        .component_servers
-                        .get(&service.id)
-                        .cloned();
-                    service.component_settings = service.preferences(
-                        &self.config_catalog,
-                        &self.settings.vscode,
-                        &project.root,
-                    );
-                }
+                let service = service.for_project(
+                    &self.config_catalog,
+                    &self.settings.vscode,
+                    &project.root,
+                    language,
+                );
                 // The connection worker verifies the binary at launch and reports
                 // failures via Notice::Failed. Reused sessions need no disk I/O.
                 let buffer = self
@@ -297,7 +270,8 @@ impl DotDir {
                 id,
                 local,
                 &snapshot,
-                &self.config_catalog.native_languages,
+                &self.config_catalog,
+                &self.settings.vscode,
                 |root| self.settings.trusts(root) && self.settings.trust_source(&target).is_some(),
             );
             self.language_servers.configure_native_languages(

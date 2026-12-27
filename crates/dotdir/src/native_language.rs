@@ -44,6 +44,7 @@ pub(crate) struct Service {
     pub version: String,
     pub root: PathBuf,
     pub languages: Vec<Language>,
+    pub project_markers: Vec<String>,
     pub provider_setting: Option<String>,
     pub executable_setting: Option<String>,
     pub settings_prefixes: Vec<String>,
@@ -151,6 +152,7 @@ impl Service {
             version: manifest["version"].as_str().unwrap_or_default().to_owned(),
             root: root.to_owned(),
             languages,
+            project_markers: strings(&contribution["projectMarkers"]),
             provider_setting: contribution["providerSetting"]
                 .as_str()
                 .filter(|setting| !setting.is_empty())
@@ -294,6 +296,47 @@ impl Service {
             options,
             uri_aliases,
         }
+    }
+
+    pub fn for_project(
+        &self,
+        catalog: &Catalog,
+        settings: &Settings,
+        root: &Path,
+        language: &str,
+    ) -> Self {
+        let mut service = self.clone();
+        let component = self.component_digest.is_some();
+        if let Some(key) = &self.executable_setting {
+            service.external_executable = catalog
+                .runtime_value(
+                    key,
+                    settings,
+                    (!component).then_some(root),
+                    Some(language),
+                    true,
+                )
+                .and_then(|v| v.as_str().map(PathBuf::from))
+                .filter(|p| !p.as_os_str().is_empty());
+        }
+        if component {
+            service.component_workspace = Some(root.to_owned());
+            service.server_approval = settings.component_servers.get(&self.id).cloned();
+            service.component_settings = self.preferences(catalog, settings, root);
+        }
+        service
+    }
+
+    /// The nearest config owns this companion. Do not start it for unrelated projects.
+    pub fn companion_root(&self, file: &Path) -> Option<PathBuf> {
+        file.parent()?
+            .ancestors()
+            .find(|dir| {
+                self.project_markers
+                    .iter()
+                    .any(|marker| dir.join(marker).is_file())
+            })
+            .map(Path::to_owned)
     }
 
     pub fn preferences(&self, catalog: &Catalog, settings: &Settings, root: &Path) -> Value {
@@ -481,6 +524,20 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
         }),
         "Invalid native language list"
     );
+    if let Some(markers) = value.get("projectMarkers") {
+        ensure!(
+            value["role"] == "companion"
+                && markers
+                    .as_array()
+                    .is_some_and(|files| (1..=16).contains(&files.len())
+                        && files.iter().all(|f| f
+                            .as_str()
+                            .is_some_and(|name| Path::new(name).file_name()
+                                == Some(name.as_ref())
+                                && !name.contains(['/', '\\', ':', '\0'])))),
+            "Expected literal companion marker filenames"
+        );
+    }
     for key in ["providerSetting", "executableSetting"] {
         if let Some(setting) = value.get(key) {
             ensure!(
@@ -779,6 +836,7 @@ impl Service {
                 filenames: vec![],
             })
             .collect(),
+            project_markers: vec![],
             provider_setting: Some("editor.typescriptProvider".into()),
             executable_setting: None,
             settings_prefixes: ["js/ts.", "typescript.", "javascript."]
@@ -1092,6 +1150,44 @@ mod tests {
             .by_id("fixture")
             .is_none()
         );
+    }
+
+    #[test]
+    fn component_companion_uses_the_nearest_project_and_filtered_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut service = Service::test(PathBuf::new());
+        service.project_markers = vec!["style.config.js".into()];
+        service.editor_settings.clear();
+        let root = dir.path().join("app");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("style.css");
+        assert!(service.companion_root(&file).is_none());
+        for project in [dir.path(), root.as_path()] {
+            std::fs::write(project.join("style.config.js"), "").unwrap();
+            assert_eq!(service.companion_root(&file).as_deref(), Some(project));
+        }
+        service.component_digest = Some(json!("signed"));
+        service.executable_setting = Some("style.path".into());
+        service.settings_prefixes = vec!["style.".into()];
+        let mut settings = Settings::default();
+        settings
+            .configuration
+            .insert("style.path".into(), json!("/opt/server"));
+        settings
+            .configuration
+            .insert("style.check".into(), json!(true));
+        let prepared = service.for_project(&Catalog::builtin(), &settings, &root, "css");
+        assert_eq!(prepared.component_workspace, Some(root));
+        assert_eq!(
+            prepared.external_executable,
+            Some(PathBuf::from("/opt/server"))
+        );
+        assert_eq!(prepared.component_settings, json!({"style":{"check":true}}));
+        assert!(service.component_workspace.is_none());
+        let mut declaration = json!({"role":"companion","protocol":"lspV1","languages":["css"],"projectMarkers":["style.config.js"]});
+        assert!(validate(&declaration).is_ok());
+        declaration["projectMarkers"] = json!(["../other"]);
+        assert!(validate(&declaration).is_err());
     }
 
     #[test]

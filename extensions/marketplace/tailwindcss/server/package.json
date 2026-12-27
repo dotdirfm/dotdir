@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "@tailwindcss/language-server": "0.16.0"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}

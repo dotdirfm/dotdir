@@ -1,0 +1,42 @@
+format: 1
+api_version: 1
+id: dotdirfm.css
+version: '1.0.0'
+name: CSS (Zed)
+description: Complete CSS properties and values, format stylesheets and check for errors.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: css
+      binary: vscode-css-language-server
+      args: [--stdio]
+      workspaceConfiguration: true
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languages:
+    - id: css
+      extensions: [.css]
+    - id: scss
+      extensions: [.scss]
+    - id: less
+      extensions: [.less]
+  languageService:
+    protocol: lspV1
+    languages: [css, scss, less]
+    executableSetting: css.server.path
+    settings:
+      prefixes: [css., scss., less.]
+  configuration:
+    properties:
+      css.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local CSS language server. Leave empty to use automatic discovery or the approved bundled server.
