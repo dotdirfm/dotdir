@@ -1,0 +1,36 @@
+name: Windows grammar linking
+on:
+  pull_request:
+    paths:
+      - .cargo/config.toml
+      - .github/workflows/windows-grammar.yml
+      - crates/dotdir-wasm/**
+
+permissions:
+  contents: read
+
+jobs:
+  grammar:
+    name: Link and parse a Makefile on MSVC
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_HOME: 'D:\c'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-Clink-arg=/WX:4217'
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the reviewed Make grammar
+        run: |
+          Invoke-WebRequest 'https://github.com/tree-sitter-grammars/tree-sitter-make/releases/download/v1.1.1/tree-sitter-make.wasm' -OutFile make.wasm
+          if ((Get-FileHash make.wasm).Hash -ne '1254d1e5787be8bb944d55d1f6552b6b2b7908272ed498013bfdc07bd7d042dd') {
+            throw 'Unexpected Make grammar digest'
+          }
+      - name: Reject LNK4217 and run the grammar tests
+        run: |
+          $env:DOTDIR_TEST_MAKE_WASM = (Resolve-Path make.wasm).Path
+          cargo test --locked -p dotdir-wasm --lib --no-default-features --features grammars -- --include-ignored

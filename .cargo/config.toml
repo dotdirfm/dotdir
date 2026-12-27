@@ -1,2 +1,8 @@
 [alias]
 dist = "run --quiet --locked --package xtask --"
+
+# Tree-sitter links the Rust Wasmtime C API into the executable. Its wasm.h
+# defaults to DLL imports on MSVC unless it knows the library is static.
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "-DLIBWASM_STATIC"
+CFLAGS_aarch64_pc_windows_msvc = "-DLIBWASM_STATIC"
