@@ -6,6 +6,14 @@ use std::sync::Arc;
 
 use super::SyntaxContext;
 
+#[derive(Clone)]
+struct IndentQuery(Arc<dyn Fn(&str) -> bool + Send + Sync>);
+impl std::fmt::Debug for IndentQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("IndentQuery")
+    }
+}
+
 /// A structural pair, used for indentation and splitting Enter between delimiters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -87,6 +95,7 @@ pub struct LanguageConfig {
     /// Automatic insertion is allowed before these characters, whitespace, or EOF.
     pub auto_close_before: SharedString,
     pub indentation_rules: Option<IndentationRules>,
+    indent_query: Option<IndentQuery>,
 }
 
 impl Default for LanguageConfig {
@@ -116,6 +125,7 @@ impl Default for LanguageConfig {
             auto_closing_pairs: Some(pairs),
             auto_close_before: ";:.,=}])>".into(),
             indentation_rules: None,
+            indent_query: None,
             word_pattern: None,
             enter_rules: vec![],
             line_comment: None,
@@ -159,7 +169,14 @@ impl LanguageConfig {
             .filter(|(open, close, _)| !open.is_empty() && !close.is_empty())
     }
 
+    pub fn set_indent_query(&mut self, f: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.indent_query = Some(IndentQuery(Arc::new(f)));
+    }
+
     pub(crate) fn opens_indent(&self, text: &str) -> bool {
+        if let Some(q) = &self.indent_query {
+            return (q.0)(text);
+        }
         self.indentation_rules
             .as_ref()
             .and_then(|r| r.increase_indent_pattern.as_ref())

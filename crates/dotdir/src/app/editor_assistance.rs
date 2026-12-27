@@ -89,7 +89,7 @@ impl SignatureState {
 struct SymbolRow {
     name: String,
     container: Option<String>,
-    uri: lsp_types::Uri,
+    uri: Option<lsp_types::Uri>,
     position: Option<lsp_types::Position>,
     resolve: Option<u64>,
 }
@@ -97,7 +97,8 @@ struct SymbolRow {
 pub(crate) struct SymbolSearch {
     id: u64,
     document: u64,
-    buffer: Rc<lsp::Buffer>,
+    buffer: Option<Rc<lsp::Buffer>>,
+    version: u64,
     workspace: bool,
     query: Option<String>,
     rows: Vec<SymbolRow>,
@@ -296,7 +297,7 @@ impl DotDir {
             return;
         };
         let doc = &self.documents[&document];
-        let Some(buffer) = doc
+        let buffer = doc
             .services
             .buffers
             .iter()
@@ -307,12 +308,20 @@ impl DotDir {
                     b.providers.borrow().document_symbols
                 }
             })
-            .cloned()
-        else {
+            .cloned();
+        if let Some(b) = &buffer {
+            b.change(doc.input.read(cx).text().clone());
+        } else if workspace
+            || !self
+                .native_services
+                .grammars
+                .contains_key(doc.editor_language())
+        {
             return;
-        };
-        buffer.change(doc.input.read(cx).text().clone());
+        }
+        let version = doc.version;
         let search = SymbolSearch {
+            version,
             id: self.id(),
             document,
             buffer,
@@ -374,23 +383,64 @@ impl DotDir {
         let workspace = search.workspace;
         let id = search.id;
         let buffer = search.buffer.clone();
-        search.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let (method, params) = if workspace {
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
-                ("dotdir/workspaceSymbols", json!({"query": query}))
-            } else {
-                (
-                    "dotdir/documentSymbols",
-                    json!({"textDocument":{"uri":buffer.uri()}}),
-                )
+        let fallback = if buffer.is_none() {
+            let Some(doc) = self.documents.get(&search.document) else {
+                return;
             };
-            let reply: anyhow::Result<Vec<SymbolRow>> = async {
-                let value = buffer.request(method, params)?.recv().await??;
-                Ok(serde_json::from_value(value)?)
-            }
-            .await;
+            let Some(grammar) = self
+                .native_services
+                .grammars
+                .get(doc.editor_language())
+                .cloned()
+            else {
+                return;
+            };
+            let text = doc.input.read(cx).text().clone();
+            Some(cx.background_executor().spawn(async move {
+                let source = text.to_string();
+                let ranges = grammar.symbols(&source)?;
+                Ok::<_, anyhow::Error>(
+                    ranges
+                        .into_iter()
+                        .filter_map(|r| {
+                            Some(SymbolRow {
+                                name: source.get(r.clone())?.to_string(),
+                                container: None,
+                                uri: None,
+                                position: Some(lsp::wire_position(&text, r.start)),
+                                resolve: None,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }))
+        } else {
+            None
+        };
+        search.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let reply = if let Some(fallback) = fallback {
+                fallback.await
+            } else if let Some(buffer) = &buffer {
+                let (method, params) = if workspace {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    ("dotdir/workspaceSymbols", json!({"query": query}))
+                } else {
+                    (
+                        "dotdir/documentSymbols",
+                        json!({"textDocument":{"uri":buffer.uri()}}),
+                    )
+                };
+                let reply: anyhow::Result<Vec<SymbolRow>> = async {
+                    let value = buffer.request(method, params)?.recv().await??;
+                    Ok(serde_json::from_value(value)?)
+                }
+                .await;
+                reply
+            } else {
+                return;
+            };
             let _ = this.update_in(cx, |this, _, cx| {
                 let Some(Modal::QuickPick {
                     request,
@@ -411,7 +461,12 @@ impl DotDir {
                                 label: row.name.clone(),
                                 description: row.container.clone().filter(|s| !s.is_empty()),
                                 detail: workspace
-                                    .then(|| buffer.source_location(&row.uri).map(|l| l.display()))
+                                    .then(|| {
+                                        buffer
+                                            .as_ref()?
+                                            .source_location(row.uri.as_ref()?)
+                                            .map(|l| l.display())
+                                    })
                                     .flatten(),
                                 separator: false,
                             })
@@ -439,18 +494,33 @@ impl DotDir {
         let Some(row) = search.rows.into_iter().nth(index) else {
             return;
         };
-        if let (Some(path), Some(pos)) = (search.buffer.source_location(&row.uri), row.position) {
+        let Some(buffer) = search.buffer else {
+            if self.active_document() == Some(search.document)
+                && let Some(doc) = self.documents.get(&search.document)
+                && doc.version == search.version
+            {
+                self.open_definition_preview(
+                    self.active,
+                    doc.path.clone(),
+                    row.position,
+                    window,
+                    cx,
+                );
+            }
+            return;
+        };
+        if let (Some(path), Some(pos)) = (
+            row.uri.as_ref().and_then(|u| buffer.source_location(u)),
+            row.position,
+        ) {
             self.open_definition_preview(self.active, path, Some(pos), window, cx);
         } else if let Some(id) = row.resolve {
-            let request = search
-                .buffer
-                .request("dotdir/resolveWorkspaceSymbol", json!({"id":id}));
+            let request = buffer.request("dotdir/resolveWorkspaceSymbol", json!({"id":id}));
             cx.spawn_in(window, async move |this, cx| {
                 let result: anyhow::Result<_> = async {
                     let location: lsp_types::Location =
                         serde_json::from_value(request?.recv().await??)?;
-                    let path = search
-                        .buffer
+                    let path = buffer
                         .source_location(&location.uri)
                         .context("Unsupported symbol location")?;
                     Ok((path, location.range.start))
@@ -476,7 +546,10 @@ impl DotDir {
         } else {
             self.report_error(
                 tr_static!("editor-assistance-jump-to-symbol-go-to-symbol"),
-                &anyhow::anyhow!("Unsupported symbol location: {}", row.uri.as_str()),
+                &anyhow::anyhow!(
+                    "Unsupported symbol location: {}",
+                    row.uri.as_ref().map(|u| u.as_str()).unwrap_or_default()
+                ),
                 cx,
             );
         }

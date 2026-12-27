@@ -87,3 +87,29 @@ callbacks. Subscriptions require a persistent host.
 
 Only command workers opt into this exchange. Ordinary `Plugin::call`
 returns bytes unchanged, even if they look like a service request.
+
+## Tree-sitter grammars
+
+Both DotDir and imported packages use the same declarative contribution. A grammar is a core WebAssembly module with the Tree-sitter ABI. It has no access to the worker command interface. No Zed adapter or Zed account is needed to load an installed grammar.
+
+```yaml
+format: 1
+api_version: 1
+id: demo.make
+name: Make
+version: '1.0.0'
+runtime: declarative
+contributes:
+  languages:
+    - id: make
+      filenames: [Makefile, GNUmakefile]
+      extensions: [.mk, .mak]
+  wasmGrammars:
+    - language: make
+```
+
+Place `parser.wasm`, `config.toml`, `highlights.scm`, `indents.scm`, `brackets.scm` and `outline.scm` in `grammars/make/`. Include both upstream licenses in the package. The desktop currently approves the exact [Make bundle](zed-extensions.md#reviewed-inputs) only. A new grammar requires reviewing the source, compiler artifact, queries and license notices and adding independent digest pins to the host. A manifest cannot authorize its own parser.
+
+The grammar backend creates a Tree-sitter store per parser. Each module is limited to 4 MiB, each configuration or query file to 256 KiB and source text to 2 MiB. Highlighting uses a cooperative 250 ms ceiling. Outlines stop at 2,048 targets. Grammar code runs in-process, with no WASI capabilities. Cooperative parser timeouts cannot interrupt an infinite loop inside guest code. The host therefore refuses unreviewed modules.
+
+The optional command and language worker still uses its existing byte interface. Its fuel, memory, permission and cancellation controls remain independent. A future Zed WASI component host would need explicit bindings for the operations it supports.

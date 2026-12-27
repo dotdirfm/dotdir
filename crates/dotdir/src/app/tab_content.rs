@@ -125,6 +125,9 @@ impl DotDir {
             restricted_folder: None,
             _subscription: subscription,
         });
+        if !self.native_services.grammars.is_empty() {
+            self.documents.get_mut(&id).unwrap().refresh_editing(cx);
+        }
         id
     }
     pub(super) fn release_unused_documents(&mut self, cx: &App) {

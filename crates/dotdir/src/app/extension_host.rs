@@ -375,6 +375,9 @@ impl DotDir {
 
         for id in self.documents.keys().copied().collect::<Vec<_>>() {
             self.refresh_detected_language(id, cx);
+            if let Some(doc) = self.documents.get_mut(&id) {
+                doc.refresh_editing(cx);
+            }
         }
         self.refresh_grammar_highlighters(cx);
         for error in self

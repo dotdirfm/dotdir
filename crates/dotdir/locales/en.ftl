@@ -5959,3 +5959,5 @@ marketplace-zed-snippets = Open a Rust file and search F1 for a snippet name or 
 marketplace-zed-notice = DotDir imports supported data directly from the linked revision. Updates become available after review. No Zed extension code runs.
 # F1 inserts a language-specific snippet in the current selection. $name is the snippet name and $prefix is its short trigger.
 editor-insert-snippet = Insert snippet “{ $name }” ({ $prefix })
+# F11 Make package summary explains the installed grammar and its limits.
+marketplace-zed-make = Highlight Makefiles, indent recipes and jump to targets using Go to Symbol. Uses a reviewed WebAssembly parser. No language server.

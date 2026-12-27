@@ -208,7 +208,7 @@ impl Grammars {
     pub fn configure(&self, path: &Path, editor: &mut EditorState, cx: &mut Context<EditorState>) {
         self.configure_as(path, None, editor, cx)
     }
-    fn parser_name<'a>(&'a self, path: &Path, requested: Option<&'a str>) -> &'a str {
+    pub(crate) fn parser_name<'a>(&'a self, path: &Path, requested: Option<&'a str>) -> &'a str {
         let native_parser = |id: &str| {
             gpui_kit::component::highlighter::LanguageRegistry::singleton()
                 .language(id)

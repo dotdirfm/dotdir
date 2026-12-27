@@ -186,13 +186,23 @@ impl Links {
 impl Document {
     pub(super) fn refresh_editing(&mut self, cx: &mut App) {
         self.editing = Editing::default();
-        let mut merged = serde_json::Map::new();
+        let grammar = crate::wasm_grammars::find(self.editor_language());
+        let mut merged = grammar
+            .as_ref()
+            .and_then(|g| g.editing.as_object())
+            .cloned()
+            .unwrap_or_default();
         for buffer in &self.services.buffers {
             if let Some(Value::Object(fields)) = &buffer.providers.borrow().language_configuration {
                 merged.extend(fields.clone());
             }
         }
-        let config = (!merged.is_empty()).then(|| rules(&Value::Object(merged)));
+        let mut config = (!merged.is_empty()).then(|| rules(&Value::Object(merged)));
+        if let (Some(grammar), Some(c)) = (grammar, config.as_mut())
+            && c.indentation_rules.is_none()
+        {
+            c.set_indent_query(move |text| grammar.indent_after(text));
+        }
         self.input
             .update(cx, |e, _| e.set_document_language_config(config));
     }

@@ -63,6 +63,9 @@ pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
 pub struct LanguageConfig {
     pub name: SharedString,
     pub language: Option<tree_sitter::Language>,
+    /// Construct a per-buffer parser with its required store. The factory
+    /// shares the lifetime of the grammar, including replacement and removal.
+    pub parser_constructor: Option<fn() -> Result<tree_sitter::Parser>>,
     pub injection_languages: Vec<SharedString>,
     pub highlights: SharedString,
     pub injections: SharedString,
@@ -74,6 +77,7 @@ pub struct LanguageConfig {
 impl PartialEq for LanguageConfig {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+            && self.parser_constructor.is_some() == other.parser_constructor.is_some()
             && self.language == other.language
             && self.injection_languages == other.injection_languages
             && self.highlights == other.highlights
@@ -103,6 +107,7 @@ impl LanguageConfig {
             injections: SharedString::from(injections.to_string()),
             locals: SharedString::from(locals.to_string()),
             prepared: None,
+            parser_constructor: None,
         }
     }
 
@@ -116,6 +121,7 @@ impl LanguageConfig {
             injections: SharedString::default(),
             locals: SharedString::default(),
             prepared: None,
+            parser_constructor: None,
         }
     }
 
@@ -655,7 +661,11 @@ impl LanguageRegistry {
         let language = config
             .language
             .ok_or_else(|| anyhow::anyhow!("language {name:?} has no grammar"))?;
-        Ok((tree_sitter::Parser::new(), language))
+        let parser = match config.parser_constructor {
+            Some(create) => create()?,
+            None => tree_sitter::Parser::new(),
+        };
+        Ok((parser, language))
     }
 
     /// Returns whether `name` can produce a parser, either through a registered

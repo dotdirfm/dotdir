@@ -47,6 +47,7 @@ gpui-kit = { version = "=0.11.0", features = [
 ] }
 libloading = "0.8"
 tree-sitter = "0.26"
+dotdir-wasm = { path = "../dotdir-wasm", default-features = false, features = ["grammars"] }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 dirs = "6"
 sys-locale = "0.3"

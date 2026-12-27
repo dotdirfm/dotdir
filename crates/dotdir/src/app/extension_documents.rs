@@ -1707,7 +1707,10 @@ impl DotDir {
             let spaces = doc.editor_options.spaces.unwrap_or_else(|| {
                 value("editor.insertSpaces")
                     .and_then(|v| v.as_bool())
-                    .unwrap_or(true)
+                    .unwrap_or_else(|| {
+                        !crate::wasm_grammars::find(doc.editor_language())
+                            .is_some_and(|g| g.hard_tabs)
+                    })
             });
             let lines = doc
                 .editor_options

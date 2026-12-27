@@ -134,6 +134,10 @@ pub(crate) fn publish(services: &native::Services) -> Result<()> {
             Err(e) => errors.push(format!("{id}: {e:#}")),
         }
     }
+    for (name, grammar) in &services.grammars {
+        replacements.push((name.clone(), grammar.config.clone()));
+    }
+    crate::wasm_grammars::publish(&services.grammars);
     LanguageRegistry::singleton().replace_group(&mut DISPLACED.lock().unwrap(), replacements);
     ensure!(errors.is_empty(), "{}", errors.join(", "));
     Ok(())

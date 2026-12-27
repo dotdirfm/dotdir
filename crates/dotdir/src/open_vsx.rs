@@ -1287,7 +1287,8 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: contributes["editorSnippets"].is_array()
+        requires_enablement: contributes["wasmGrammars"].is_array()
+            || contributes["editorSnippets"].is_array()
             || contributes["marketplaceCollection"].is_array()
             || manifest["dotdirAdapter"].is_object()
             || manifest["main"].is_string()
