@@ -6,7 +6,7 @@ Use a component for an extension command or to configure an installed language s
 A single worker runs two separately versioned interfaces.
 
 - `dotdir@1.0.0` implements the [DotDir WIT interface](../crates/dotdir-wasm/tests/example/wit/extension.wit). The [example](../crates/dotdir-wasm/tests/example/src/lib.rs) reads a declared setting and returns a command message. Its language action returns a server name, arguments and optional JSON initialization options.
-- `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a zero-argument slash command for text output or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Other APIs, including installation and downloads, are unavailable. The [Zed catalog](zed-extensions.md) remains declarative.
+- `zed@0.7.0` supports the 0.7.0 API marker and a subset of Zed's extension WIT. It calls `init-extension`, then either a zero-argument slash command for text output or the language server command and initialization options. The worker exposes one worktree ID, the declared server name and server-scoped LSP settings. Runtime 1.1 also supports the optional grants below. The [Zed catalog](zed-extensions.md) remains declarative.
 
 Install **WebAssembly Runtime** once from F11. The dependency installer selects the platform build and reuses it across components. The runtime has its own signature and version. Disabling it blocks dependent guests. To build it locally, run the following command.
 
@@ -73,6 +73,15 @@ Only trusted workspaces can start a component language service. Workspace overri
 Both interfaces require Workspace Trust and extension policy approval. The `context` permission supplies declared command settings or filtered language settings. The guest has no ambient filesystem, credentials, network or process APIs. It sees a synthetic `PWD=/` for initialization. Unsupported imports are rejected or trap when called.
 
 Each invocation gets a fresh supervised process and store. The worker shares Wasmtime's compilation cache across runs. Limits include a 16 MiB component, two linear memories of at most 64 MiB each, 500 million fuel units, a 1 MiB reply and a 30 second worker deadline. Cancellation or removal stops the worker. A trap cannot leave an instance running for the next invocation.
+
+### Optional Zed language server grants
+
+Require `dotdirfm.wasm-runtime: ^1.1.0` for these additions to `native.component.server`.
+
+- With the `filesystemRead` permission, `worktreeFiles: [package.json]` lets the guest call `worktree.read-text-file` for that exact file in the trusted project root. Declare up to 16 simple filenames. Subpaths, symlinks, non-regular files, invalid UTF-8 and files larger than 64 KiB are rejected.
+- Set `workspaceConfiguration: true` to translate filtered settings through `language-server-workspace-configuration` when they change. Only the configured server ID and worktree can request settings. The executable override remains private to DotDir. Use `context` to receive settings.
+- An optional `tool.source` names an exact HTTPS artifact. A guest can call `download-file` only for that source, uncompressed, as `server.cjs`. DotDir confirms a cache hit on the approved, digest-checked bundled script. There is no network fetch, extraction or guest filesystem write.
+- Each invocation shares a limit of 16 file and artifact requests. Removing a grant or retiring the session cancels pending work.
 
 ### Test both interfaces
 

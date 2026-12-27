@@ -36,6 +36,40 @@ pub(super) fn known(name: &str) -> bool {
 
 struct Worktree;
 
+use dotdir_provider_api::component::HostRequest;
+
+#[derive(ComponentType, Lift, Clone, Copy)]
+#[component(enum)]
+#[repr(u8)]
+#[expect(
+    dead_code,
+    reason = "Wasmtime lifts these discriminants from the guest"
+)]
+enum Download {
+    #[component(name = "gzip")]
+    Gzip,
+    #[component(name = "gzip-tar")]
+    GzipTar,
+    #[component(name = "zip")]
+    Zip,
+    #[component(name = "uncompressed")]
+    Uncompressed,
+}
+
+fn request(s: &mut State, req: HostRequest) -> Result<serde_json::Value, String> {
+    if s.calls >= 16 || matches!(s.operation, Operation::Command { .. }) {
+        return Err("Component service denied".into());
+    }
+    s.calls += 1;
+    dotdir_provider_api::callback(
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+        None,
+        serde_json::to_value(req).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
 #[derive(ComponentType, Lift)]
 #[component(record)]
 struct Location {
@@ -47,6 +81,36 @@ struct Location {
 pub(super) fn link(linker: &mut Linker<State>) -> Result<()> {
     let mut root = linker.root();
     root.resource("worktree", ResourceType::host::<Worktree>(), |_, _| Ok(()))?;
+    root.func_wrap(
+        "[method]worktree.read-text-file",
+        |mut s: StoreContextMut<State>, (tree, path): (Resource<Worktree>, String)| {
+            wasmtime::ensure!(
+                tree.rep() == 1 && path.len() <= 255,
+                "Invalid worktree request"
+            );
+            let result = request(s.data_mut(), HostRequest::ReadText { path }).and_then(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Invalid worktree text".to_owned())
+            });
+            Ok((result,))
+        },
+    )?;
+    root.func_wrap(
+        "download-file",
+        |mut s: StoreContextMut<State>, (url, path, kind): (String, String, Download)| {
+            wasmtime::ensure!(
+                url.len() <= 2048 && path.len() <= 255,
+                "Invalid artifact request"
+            );
+            let result = if matches!(kind, Download::Uncompressed) {
+                request(s.data_mut(), HostRequest::Artifact { url, path }).map(|_| ())
+            } else {
+                Err("Archive downloads denied".to_owned())
+            };
+            Ok((result,))
+        },
+    )?;
     root.func_wrap(
         "[method]worktree.which",
         |s: StoreContextMut<State>, (_tree, name): (Resource<Worktree>, String)| {
@@ -63,9 +127,12 @@ pub(super) fn link(linker: &mut Linker<State>) -> Result<()> {
          (location, category, key): (Option<Location>, String, Option<String>)| {
             let result = match &s.data().operation {
                 Operation::LanguageServer { id, settings, .. }
+                | Operation::Configuration { id, settings }
                     if category == "lsp"
                         && key.as_ref() == Some(id)
-                        && location.is_some_and(|l| l.id == 1 && l.path.is_empty()) =>
+                        && location
+                            .as_ref()
+                            .is_some_and(|l| l.id == 1 && l.path.is_empty()) =>
                 {
                     Ok(serde_json::json!({"settings":settings}).to_string())
                 }
@@ -119,6 +186,26 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
         .get_typed_func::<(), ()>(&mut *store, "init-extension")?
         .call(&mut *store, ())?;
     match &store.data().operation {
+        Operation::Configuration { id, .. } => {
+            let id = id.clone();
+            let config = instance
+                .get_typed_func::<(String, Resource<Worktree>), (Result<Option<String>, String>,)>(
+                    &mut *store,
+                    "language-server-workspace-configuration",
+                )?;
+            let result = config
+                .call(store, (id, Resource::new_borrow(1)))?
+                .0
+                .map_err(anyhow::Error::msg)?;
+            let settings = result
+                .map(|s| serde_json::from_str::<serde_json::Value>(&s))
+                .transpose()?;
+            ensure!(
+                settings.as_ref().is_none_or(|v| v.is_object()),
+                "Invalid workspace configuration"
+            );
+            Ok(Reply::Configuration { settings })
+        }
         Operation::Command { id, .. } => {
             let command = Slash {
                 name: id.clone(),

@@ -58,6 +58,7 @@ pub(crate) struct Service {
     pub serve: String,
     pub project_info: Option<String>,
     pub component_digest: Option<Value>,
+    pub guest_configuration: bool,
     pub has_server_tool: bool,
     pub server_approval: Option<crate::native_package::component::tools::Approval>,
     pub component_workspace: Option<PathBuf>,
@@ -193,6 +194,8 @@ impl Service {
                 .as_str()
                 .filter(|command| !command.is_empty())
                 .map(str::to_owned),
+            guest_configuration: manifest["dotdirNative"]["component"]["server"]["workspaceConfiguration"]
+                == true,
             has_server_tool: manifest["dotdirNative"]["component"]["server"]["tool"].is_object(),
             component_digest: manifest["dotdirNative"]
                 .get("component")
@@ -308,6 +311,15 @@ impl Service {
             .collect::<BTreeSet<_>>();
         let mut result = json!({});
         for key in keys {
+            if self.component_digest.is_some()
+                && self.executable_setting.as_ref().is_some_and(|path| {
+                    path == key
+                        || path.starts_with(&format!("{key}."))
+                        || key.starts_with(&format!("{path}."))
+                })
+            {
+                continue;
+            }
             if self
                 .excluded_settings
                 .iter()
@@ -799,6 +811,7 @@ impl Service {
             read_only_workspace: true,
             serve: "serve".into(),
             project_info: Some("custom/projectInfo".into()),
+            guest_configuration: false,
             has_server_tool: false,
             component_digest: None,
             component_workspace: None,
@@ -1098,6 +1111,16 @@ mod tests {
         let preferences = service.preferences(&catalog, &settings, temp.path());
         assert!(preferences["fixture"]["server"].is_null());
         assert_eq!(preferences["fixture"]["cargo"]["allTargets"], true);
+        service.excluded_settings.clear();
+        service.component_digest = Some(json!("signed"));
+        service.executable_setting = Some("fixture.server.path".into());
+        settings
+            .configuration
+            .insert("fixture.server".into(), json!({"path":"secret"}));
+        assert_eq!(
+            preferences,
+            service.preferences(&catalog, &settings, temp.path())
+        );
     }
 
     #[test]

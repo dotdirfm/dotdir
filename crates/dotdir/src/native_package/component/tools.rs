@@ -14,6 +14,7 @@ pub(crate) struct Approval {
 #[serde(deny_unknown_fields)]
 pub(super) struct Tool {
     pub node: String,
+    pub source: Option<String>,
     pub sha256: String,
 }
 
@@ -186,6 +187,7 @@ mod tests {
     fn server_payload_is_bound_to_signed_digest() -> Result<()> {
         let root = tempfile::tempdir()?;
         let tool = Tool {
+            source: None,
             node: ">=22".into(),
             sha256: format!("{:x}", Sha256::digest(b"ok")),
         };

@@ -219,11 +219,6 @@ impl DotDir {
                 }
                 project.trusted = true;
                 if service.component_digest.is_some() {
-                    // The executable path is a desktop-only grant. Never forward it
-                    // to the guest, even under a declared settings prefix.
-                    if let Some(key) = &service.executable_setting {
-                        service.excluded_settings.push(key.clone());
-                    }
                     service.component_workspace = Some(project.root.clone());
                     service.server_approval = self
                         .settings
