@@ -143,6 +143,8 @@ impl DotDir {
         }
         self.native_panels.clear();
         self.native_services = snapshot.services.clone();
+        self.editor_snippets =
+            crate::editor_snippets::collect(&snapshot.packages, &self.settings.vscode);
         self.remote_protocols = self.native_services.remote_protocols();
 
         for pane in &mut self.panes {

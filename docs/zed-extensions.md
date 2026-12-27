@@ -35,3 +35,11 @@ version: '1.0.0'
 contributes:
   marketplaceCollection: [dotdirfm.git, dotdirfm.rust, dotdirfm.typescript]
 ```
+
+## Using the reviewed catalog
+
+Open **F11 → Zed**. Select Catppuccin or Catppuccin Icons, install the package, then use the theme chooser on its details page. The importer maps editor and workbench colors, syntax scopes and file and folder icons to DotDir. Some Zed-specific styles have no matching DotDir setting.
+
+Install and enable Rust Snippets, open a Rust document for editing, then press F1 and search for a prefix such as `let-vec`. Select the snippet and use Tab to move through its placeholders.
+
+Update checks consult the reviewed versions included in DotDir. There is no background polling of upstream repositories. Remove an imported package from **F11 → Installed**. Managed marketplace configurations exclude the upstream catalog.

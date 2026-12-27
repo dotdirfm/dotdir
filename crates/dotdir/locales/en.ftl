@@ -5946,3 +5946,16 @@ pane-welcome-picker-error = Could not select a file
 
 # F11 catalog description. $owner is the extension ID that selected the listed packages.
 marketplace-collection-by = Extensions selected by { $owner }
+
+# F11 catalog subtitle explaining the source of the Zed tab.
+marketplace-zed-catalog = Reviewed Zed extensions from GitHub
+# F11 Catppuccin summary describes the available color choices.
+marketplace-zed-colors = Choose a light or dark color theme, with or without italics.
+# F11 icon package summary describes the supported mappings.
+marketplace-zed-icons = File and folder icons in color and monochrome.
+# F11 Rust Snippets summary explains how to insert a snippet.
+marketplace-zed-snippets = Open a Rust file and search F1 for a snippet name or prefix.
+# F11 source details explain the review boundary and updates.
+marketplace-zed-notice = DotDir imports supported data directly from the linked revision. Updates become available after review. No Zed extension code runs.
+# F1 inserts a language-specific snippet in the current selection. $name is the snippet name and $prefix is its short trigger.
+editor-insert-snippet = Insert snippet “{ $name }” ({ $prefix })

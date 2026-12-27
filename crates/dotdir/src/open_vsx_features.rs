@@ -140,6 +140,7 @@ fn support(key: &str, section: &str) -> Support {
         | "semanticTokenScopes"
         | "themes"
         | "iconThemes"
+        | "editorSnippets"
         | "marketplaceCollection"
         | "languageService"
         | "fileRecommendations"

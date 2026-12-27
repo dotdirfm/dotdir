@@ -75,6 +75,29 @@ impl DotDir {
                         )
                     }),
             )
+            .chain(
+                self.active_document()
+                    .and_then(|id| self.documents.get(&id))
+                    .filter(|d| !d.readonly && !d.saving())
+                    .into_iter()
+                    .flat_map(|doc| {
+                        self.editor_snippets
+                            .iter()
+                            .filter(move |(_, s)| s.language == doc.editor_language())
+                            .map(|(key, s)| {
+                                (
+                                    key.clone(),
+                                    crate::tr!(
+                                        "editor-insert-snippet",
+                                        name = s.label.clone(),
+                                        prefix = s.prefix.clone()
+                                    ),
+                                    tr_static!("extension-kind"),
+                                    Some("Insert Snippet"),
+                                )
+                            })
+                    }),
+            )
             .filter(|(id, title, _, original)| {
                 let id = id.to_lowercase();
                 let title = title.to_lowercase();

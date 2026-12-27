@@ -10,6 +10,7 @@ dotdir_i18n::catalog!("ru", "zh-CN");
 
 mod activation;
 mod app;
+mod editor_snippets;
 mod translated_actions;
 mod archive {
     pub(crate) use dotdir_storage::archive::*;
