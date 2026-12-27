@@ -1,0 +1,42 @@
+format: 1
+api_version: 1
+id: dotdirfm.tailwindcss
+version: '1.0.0'
+name: Tailwind CSS (Zed)
+description: Complete Tailwind utility classes alongside the HTML or CSS language server.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: tailwindcss
+      binary: tailwindcss-language-server
+      args: [--stdio]
+      workspaceConfiguration: true
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languages:
+    - id: html
+      extensions: [.html, .htm]
+    - id: css
+      extensions: [.css]
+  languageService:
+    protocol: lspV1
+    role: companion
+    projectMarkers: [tailwind.config.js, tailwind.config.cjs, tailwind.config.mjs, tailwind.config.ts]
+    languages: [html, css]
+    executableSetting: tailwindCSS.server.path
+    settings:
+      prefixes: [tailwindCSS.]
+  configuration:
+    properties:
+      tailwindCSS.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local Tailwind CSS language server. Leave empty to use automatic discovery or the approved bundled server.

@@ -496,14 +496,24 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires published HTML and WebAssembly Runtime packages or local signed archives"]
-    fn marketplace_html_component_lifecycle() -> Result<()> {
+    #[ignore = "requires published language components and runtime or local signed archives"]
+    fn marketplace_language_component_lifecycle() -> Result<()> {
+        for name in ["html", "css", "dockerfile", "tailwindcss"] {
+            check_component_install(name)?;
+        }
+        Ok(())
+    }
+
+    fn check_component_install(name: &str) -> Result<()> {
         let temp = tempfile::tempdir()?;
         let directory = temp.path().canonicalize()?.join("extensions");
         let runtime = crate::native_package::component::RUNTIME;
-        let id = "dotdirfm.html";
+        let id = format!("dotdirfm.{name}");
+        let id = id.as_str();
         let mut settings = crate::extension_adapter::Settings::default();
-        let request = if let Some(file) = std::env::var_os("DOTDIR_TEST_HTML_PACKAGE") {
+        let request = if let Some(file) =
+            std::env::var_os(format!("DOTDIR_TEST_{}_PACKAGE", name.to_uppercase()))
+        {
             let worker = std::env::var("DOTDIR_TEST_RUNTIME_PACKAGE")?;
             let (result, enable) =
                 install_requested(&directory, InstallRequest::Vsix(worker.into()));
@@ -511,7 +521,9 @@ mod tests {
             settings.enabled.extend(enable);
             InstallRequest::Vsix(file.into())
         } else {
-            InstallRequest::Marketplace(release("dotdirfm", "html")?.context("No HTML release")?)
+            InstallRequest::Marketplace(
+                release("dotdirfm", name)?.with_context(|| format!("No {name} release"))?,
+            )
         };
         let (result, enable) = install_requested(&directory, request);
         assert_eq!(result?.entry.id(), id);
@@ -520,7 +532,10 @@ mod tests {
         assert_eq!(dependents(&directory, runtime), [id]);
         let catalog = || crate::extension_adapter::discover_with_catalog(&directory, &settings).1;
         let active = catalog();
-        let service = active.native_languages.get(id).context("HTML missing")?;
+        let service = active
+            .native_languages
+            .get(id)
+            .context("Component missing")?;
         assert!(service.has_server_tool);
         assert!(service.launch(None).test_command().is_err());
         assert!(uninstall(&directory, runtime).is_err());

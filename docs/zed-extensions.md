@@ -53,3 +53,26 @@ Update checks consult the reviewed versions included in DotDir. There is no back
 Install and enable **Make** under **F11 → Zed**. Open a Makefile or a file ending in `.mk` or `.mak`. F3 and F4 use the same highlighting engine. In the editor, press Enter after a target for recipe indentation. Use **Go to Symbol in File** to jump to targets. DotDir prefers an existing language server for symbols. This package runs no language server, build command or Zed extension component.
 
 The importer downloads the pinned parser from the [tree-sitter-make v1.1.1 release](https://github.com/tree-sitter-grammars/tree-sitter-make/releases/tag/v1.1.1). The installed package uses the same [grammar contribution](wasm-extensions.md#tree-sitter-grammars) as a DotDir-authored package. Removing or disabling the extension removes its parser registration on the next inventory refresh.
+
+## Language components in the .dir marketplace
+
+From DotDir 2.37, install these packages from **F11 → .dir** with the shared WebAssembly Runtime 1.1. In a trusted project, use an existing server executable or choose **Set up server** on the installed package to approve its signed offline script. The language server is a local process that can load project code. The [component broker](wasm-extensions.md#optional-zed-language-server-grants) applies to the Wasm guest.
+
+| Package | Guest source with Zed SDK 0.7.0 | Included server | Verified use |
+| --- | --- | --- | --- |
+| CSS | [DotDir adapter](../extensions/marketplace/css/guest/src/lib.rs) | [vscode-langservers-extracted 4.10.0](https://www.npmjs.com/package/vscode-langservers-extracted/v/4.10.0) | Complete CSS properties. Also registers SCSS and Less. |
+| Dockerfile | [Upstream 0.3.0](https://github.com/zed-extensions/dockerfile/tree/b7654306705893d3617565443e1156ff956aacbe) | [dockerfile-language-server-nodejs 0.15.0](https://www.npmjs.com/package/dockerfile-language-server-nodejs/v/0.15.0) | Complete Dockerfile instructions. No debugger, Docker Compose or Go server. |
+| Tailwind CSS | [DotDir adapter](../extensions/marketplace/tailwindcss/guest/src/lib.rs) | [@tailwindcss/language-server 0.16.0](https://www.npmjs.com/package/@tailwindcss/language-server/v/0.16.0) | Complete utility classes in a Tailwind 3.4.17 project. Requires HTML or CSS as the primary language service. |
+
+CSS and Tailwind are built into Zed. The two independent adapters use its public SDK. The Dockerfile Rust sources are pinned by digest, with a standalone build manifest. Guests use Apache-2.0. All three npm server packages declare MIT. The package builder collects Rust and JavaScript dependency notices, including Tailwind’s third-party notices and the original Dockerfile server license. The CSS package also includes Microsoft's license for the extracted VS Code code. All three use a signed script for Node.js 22.15 or later.
+
+The Tailwind companion starts only for HTML and CSS files under a Tailwind config file. It uses the nearest config as the project boundary and falls back to the JavaScript watcher. The single-script distribution excludes optional native watchers and the separate oxide helper for CSS-first v4 discovery.
+
+To reproduce the builds with Node.js 24 and the pinned Rust toolchain, run the following from the repository root. No signing key or Zed marketplace connection is needed.
+
+```sh
+rustup target add wasm32-wasip2
+for name in html css dockerfile tailwindcss; do
+  python3 scripts/build-language-component.py "$name"
+done
+```

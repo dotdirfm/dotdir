@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "dockerfile-language-server-nodejs": "0.15.0",
+    "esbuild": "0.28.2"
+  }
+}

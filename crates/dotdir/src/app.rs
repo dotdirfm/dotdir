@@ -40,8 +40,7 @@ use dotdir_extension_host::{
 };
 use gpui_kit::{
     component::input::{
-        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions,
-        TextareaState,
+        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, TextareaState,
     },
     *,
 };
