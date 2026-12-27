@@ -151,6 +151,35 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         assert_eq!(json!(args), case["args"]);
     }
     let module = STANDARD.encode(std::fs::read(std::env::var("DOTDIR_TEST_ZED_GRANTS")?)?);
+    use dotdir_provider_api::component::{LabelInput, LabelTarget};
+    for (target, expected) in [
+        (LabelTarget::Symbols, "é"),
+        (LabelTarget::Completions, "é: red"),
+    ] {
+        let op = Operation::Labels {
+            id: "probe".into(),
+            target,
+            items: vec![LabelInput {
+                label: "é".into(),
+                kind: Some(10),
+                detail: None,
+                label_details: None,
+                insert_text_format: None,
+            }],
+        };
+        let Reply::Labels { items } = request(
+            World::Zed,
+            &STANDARD.decode(&module)?,
+            op,
+            &Cancellation::default(),
+        )?
+        else {
+            panic!("missing labels")
+        };
+        let label = items[0].as_ref().unwrap();
+        assert_eq!(label.display().unwrap(), expected);
+        assert_eq!(label.filter, 0..2);
+    }
     let probe = |approved: bool| -> Result<_> {
         let mut worker = Worker::start(
             Path::new(env!("CARGO_BIN_EXE_dotdir-component")),

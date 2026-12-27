@@ -141,6 +141,8 @@ impl StandardProviders for EditorProviders {
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(" "),
+            document_symbols: supports("documentSymbolProvider"),
+            workspace_symbols: supports("workspaceSymbolProvider"),
             linked_editing: supports("linkedEditingRangeProvider"),
             on_type_triggers: {
                 let format = &capabilities["documentOnTypeFormattingProvider"];

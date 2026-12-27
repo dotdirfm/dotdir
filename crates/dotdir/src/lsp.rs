@@ -34,6 +34,7 @@ pub(crate) mod command_files;
 #[cfg(test)]
 mod components;
 mod events;
+pub(crate) mod labels;
 mod participants;
 mod responses;
 mod sessions;
@@ -661,6 +662,11 @@ impl LanguageServers {
             language,
             || service.launch(None),
         )
+        .inspect(|buffer| {
+            if !service.labels.is_empty() {
+                buffer.labeler.replace(Some(service.clone()));
+            }
+        })
     }
 
     pub(crate) fn attach_native_companions(
@@ -1168,6 +1174,7 @@ impl Drop for Services {
 }
 
 pub struct Buffer {
+    labeler: RefCell<Option<crate::native_language::Service>>,
     state: Rc<BufferState>,
     detached: Cell<bool>,
     diagnostics: RefCell<Option<DiagnosticSet>>,
@@ -1265,6 +1272,7 @@ impl Buffer {
     }
     fn view(state: Rc<BufferState>, route: Option<shared::Route>) -> Self {
         Self {
+            labeler: Default::default(),
             view_revision: Cell::new(state.revision.get()),
             diagnostics: RefCell::default(),
             state,
@@ -1938,6 +1946,7 @@ impl CompletionProvider for EditorProvider {
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let mut params = self.0.position_params(text, offset);
+        let executor = cx.background_executor().clone();
         // GPUI sends the accumulated query as triggerCharacter while typing.
         // The protocol field describes only the character that triggered this request.
         let mut trigger = trigger;
@@ -1955,7 +1964,7 @@ impl CompletionProvider for EditorProvider {
             .filter(|b| b.providers.borrow().completion != Some(false))
             .map(|b| {
                 (
-                    b.session(),
+                    b.clone(),
                     b.query(text, "textDocument/completion", params.clone(), cx),
                     b.revision(),
                 )
@@ -1967,7 +1976,7 @@ impl CompletionProvider for EditorProvider {
             let mut seen = HashSet::new();
             let mut error = None;
             let mut answered = false;
-            for (session, request, revision) in requests {
+            for (buffer, request, revision) in requests {
                 let response: Option<CompletionResponse> =
                     match request.await.and_then(|v| Ok(serde_json::from_value(v)?)) {
                         Ok(response) => {
@@ -1979,7 +1988,14 @@ impl CompletionProvider for EditorProvider {
                             continue;
                         }
                     };
-                append_completions(&mut items, &mut seen, session, revision, response);
+                let start = items.len();
+                append_completions(&mut items, &mut seen, buffer.session(), revision, response);
+                buffer
+                    .label_completions(&mut items[start..], &text, offset, revision, &executor)
+                    .await;
+                if buffer.revision() != revision || buffer.detached.get() || buffer.closed.get() {
+                    items.truncate(start);
+                }
             }
             if !answered && let Some(error) = error {
                 return Err(error);

@@ -719,9 +719,34 @@ fn component_desktop_broker() -> Result<()> {
     server["tool"]["node"] = json!(">=22.15.0");
     server["tool"]["source"] = json!("https://example.org/server.cjs");
     server["workspaceConfiguration"] = json!(true);
+    server["labels"] = json!(["symbols"]);
     server["worktreeFiles"] = json!(["package.json"]);
     server["args"] = json!(["--stdio"]);
     let mut probe = service(&m)?;
+    use dotdir_provider_api::component::{LabelInput, LabelTarget};
+    let label = |target| {
+        crate::native_package::component::labels(
+            &probe,
+            target,
+            vec![LabelInput {
+                label: "abc".into(),
+                kind: Some(5),
+                detail: None,
+                label_details: None,
+                insert_text_format: None,
+            }],
+            &stop,
+        )
+    };
+    assert!(label(LabelTarget::Completions).is_err());
+    assert_eq!(
+        label(LabelTarget::Symbols)?[0]
+            .as_ref()
+            .unwrap()
+            .display()
+            .unwrap(),
+        "abc"
+    );
     probe.component_workspace = Some(profile.path().to_owned());
     fs::write(profile.path().join("package.json"), "A")?;
     assert!(configuration(&probe, &stop).is_err());

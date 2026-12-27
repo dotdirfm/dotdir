@@ -239,7 +239,8 @@ fn layout(
                     },
                 )
             });
-        let label = StyledText::new(item.label.clone()).with_highlights(highlights);
+        let label = crate::lsp::labels::completion(item, &menu.query, p.accent, cx)
+            .unwrap_or_else(|| StyledText::new(item.label.clone()).with_highlights(highlights));
         let target = editor.clone();
         list = list.child(
             div()

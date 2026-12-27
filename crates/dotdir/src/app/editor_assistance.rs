@@ -87,6 +87,9 @@ impl SignatureState {
 
 #[derive(Deserialize)]
 struct SymbolRow {
+    #[serde(skip)]
+    label: Option<dotdir_provider_api::component::CodeLabel>,
+    kind: Option<i32>,
     name: String,
     container: Option<String>,
     uri: Option<lsp_types::Uri>,
@@ -105,7 +108,77 @@ pub(crate) struct SymbolSearch {
     task: Option<Task<()>>,
 }
 
+// Normalize both flat SymbolInformation and hierarchical DocumentSymbol replies.
+// Prefer the identifier range so jumping never selects the entire declaration.
+fn standard_symbols(value: &serde_json::Value, uri: Option<&str>) -> Vec<SymbolRow> {
+    fn collect(
+        value: &serde_json::Value,
+        uri: Option<&str>,
+        parent: Option<&str>,
+        rows: &mut Vec<SymbolRow>,
+    ) {
+        for item in value.as_array().into_iter().flatten() {
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            let loc = &item["location"];
+            let position = loc
+                .pointer("/range/start")
+                .or_else(|| item.pointer("/selectionRange/start"))
+                .or_else(|| item.pointer("/range/start"));
+            if let (Some(uri), Some(position)) = (
+                loc["uri"].as_str().or(uri).and_then(|u| u.parse().ok()),
+                position.and_then(|v| serde_json::from_value(v.clone()).ok()),
+            ) {
+                rows.push(SymbolRow {
+                    name: name.into(),
+                    uri: Some(uri),
+                    position: Some(position),
+                    container: item["containerName"].as_str().or(parent).map(str::to_owned),
+                    kind: item["kind"].as_i64().and_then(|k| k.try_into().ok()),
+                    label: None,
+                    resolve: None,
+                });
+            }
+            collect(&item["children"], uri, Some(name), rows);
+        }
+    }
+    let mut rows = vec![];
+    collect(value, uri, None, &mut rows);
+    rows
+}
+
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn nested_and_flat_symbols_preserve_the_identifier_location() {
+    let rows = standard_symbols(
+        &json!([{"name":"outer","kind":5,"range":{"start":{"line":0,"character":0}},"children":[{"name":"child","kind":6,"selectionRange":{"start":{"line":1,"character":4}}}]}]),
+        Some("file:///a"),
+    );
+    assert_eq!(rows[1].position, Some(lsp_types::Position::new(1, 4)));
+    assert_eq!(rows[1].container.as_deref(), Some("outer"));
+    let workspace = standard_symbols(
+        &json!([{"name":"x","location":{"uri":"file:///b","range":{"start":{"line":3,"character":2}}}},{"name":"invalid"}]),
+        None,
+    );
+    assert_eq!(workspace.len(), 1);
+    assert_eq!(workspace[0].uri.as_ref().unwrap().as_str(), "file:///b");
+}
+
 impl QuickPickAction {
+    pub(crate) fn styled_symbol(&self, index: usize, cx: &App) -> Option<StyledText> {
+        let Self::Symbols(search) = self else {
+            return None;
+        };
+        let row = search.rows.get(index)?;
+        lsp::labels::styled(
+            row.label.as_ref()?,
+            &search.buffer.as_ref()?.language,
+            None,
+            cx,
+        )
+    }
+
     pub(crate) fn empty_message(&self) -> &'static str {
         match self {
             Self::Symbols(search) if search.task.is_some() => {
@@ -404,6 +477,8 @@ impl DotDir {
                         .into_iter()
                         .filter_map(|r| {
                             Some(SymbolRow {
+                                label: None,
+                                kind: None,
                                 name: source.get(r.clone())?.to_string(),
                                 container: None,
                                 uri: None,
@@ -425,16 +500,53 @@ impl DotDir {
                     cx.background_executor()
                         .timer(Duration::from_millis(150))
                         .await;
-                    ("dotdir/workspaceSymbols", json!({"query": query}))
+                    (
+                        if buffer.standard_lsp() {
+                            "workspace/symbol"
+                        } else {
+                            "dotdir/workspaceSymbols"
+                        },
+                        json!({"query": query}),
+                    )
                 } else {
                     (
-                        "dotdir/documentSymbols",
+                        if buffer.standard_lsp() {
+                            "textDocument/documentSymbol"
+                        } else {
+                            "dotdir/documentSymbols"
+                        },
                         json!({"textDocument":{"uri":buffer.uri()}}),
                     )
                 };
                 let reply: anyhow::Result<Vec<SymbolRow>> = async {
+                    use dotdir_provider_api::component::{LabelInput, LabelTarget};
+                    let revision = buffer.revision();
                     let value = buffer.request(method, params)?.recv().await??;
-                    Ok(serde_json::from_value(value)?)
+                    if !buffer.standard_lsp() {
+                        return Ok(serde_json::from_value(value)?);
+                    }
+                    let mut rows = standard_symbols(&value, (!workspace).then_some(buffer.uri()));
+                    let labels = buffer
+                        .labels(
+                            LabelTarget::Symbols,
+                            revision,
+                            rows.iter().map(|r| LabelInput {
+                                label: r.name.clone(),
+                                kind: r.kind,
+                                detail: None,
+                                label_details: None,
+                                insert_text_format: None,
+                            }),
+                            cx.background_executor(),
+                        )
+                        .await;
+                    if revision != buffer.revision() {
+                        return Ok(vec![]);
+                    }
+                    for (row, label) in rows.iter_mut().zip(labels) {
+                        row.label = label;
+                    }
+                    Ok(rows)
                 }
                 .await;
                 reply
@@ -458,7 +570,14 @@ impl DotDir {
                         request.items = rows
                             .iter()
                             .map(|row| extension_adapter::QuickPickItem {
-                                label: row.name.clone(),
+                                label: row
+                                    .label
+                                    .as_ref()
+                                    .and_then(|l| {
+                                        Some(l.display()?.get(l.filter.clone())?.to_owned())
+                                    })
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| row.name.clone()),
                                 description: row.container.clone().filter(|s| !s.is_empty()),
                                 detail: workspace
                                     .then(|| {

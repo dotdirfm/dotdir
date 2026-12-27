@@ -22,7 +22,10 @@ pub(super) fn validate(server: &Server, world: World) -> Result<()> {
     let source = server.tool.as_ref().and_then(|t| t.source.as_ref());
     ensure!(
         world == World::Zed
-            || (source.is_none() && server.files.is_empty() && !server.configuration),
+            || (source.is_none()
+                && server.files.is_empty()
+                && !server.configuration
+                && server.labels.is_empty()),
         "Expected Zed server"
     );
     if let Some(source) = source {
