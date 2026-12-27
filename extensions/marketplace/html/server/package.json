@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "@zed-industries/vscode-langservers-extracted": "4.10.8",
+    "esbuild": "0.28.2"
+  }
+}

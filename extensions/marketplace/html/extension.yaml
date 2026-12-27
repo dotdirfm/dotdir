@@ -1,0 +1,39 @@
+format: 1
+api_version: 1
+id: dotdirfm.html
+version: '1.0.0'
+name: HTML (Zed)
+description: Complete HTML tags and attributes, format markup and check embedded CSS and JavaScript.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.0.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: html
+      binary: vscode-html-language-server
+      args: [--stdio]
+      tool:
+        node: '>=22.15.0'
+contributes:
+  languages:
+    - id: html
+      extensions: [.html, .htm]
+      aliases: [HTML]
+      mimetypes: [text/html]
+  languageService:
+    protocol: lspV1
+    languages: [html]
+    executableSetting: html.server.path
+    settings:
+      prefixes: [html.]
+  configuration:
+    properties:
+      html.server.path:
+        type: string
+        default: ''
+        description: Absolute path to a local HTML language server. Leave empty to use automatic discovery or the approved bundled server.

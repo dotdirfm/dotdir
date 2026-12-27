@@ -496,6 +496,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires published HTML and WebAssembly Runtime packages or local signed archives"]
+    fn marketplace_html_component_lifecycle() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().canonicalize()?.join("extensions");
+        let runtime = crate::native_package::component::RUNTIME;
+        let id = "dotdirfm.html";
+        let mut settings = crate::extension_adapter::Settings::default();
+        let request = if let Some(file) = std::env::var_os("DOTDIR_TEST_HTML_PACKAGE") {
+            let worker = std::env::var("DOTDIR_TEST_RUNTIME_PACKAGE")?;
+            let (result, enable) =
+                install_requested(&directory, InstallRequest::Vsix(worker.into()));
+            assert_eq!(result?.entry.id(), runtime);
+            settings.enabled.extend(enable);
+            InstallRequest::Vsix(file.into())
+        } else {
+            InstallRequest::Marketplace(release("dotdirfm", "html")?.context("No HTML release")?)
+        };
+        let (result, enable) = install_requested(&directory, request);
+        assert_eq!(result?.entry.id(), id);
+        settings.enabled.extend(enable);
+        assert!(settings.enabled(runtime) && settings.enabled(id));
+        assert_eq!(dependents(&directory, runtime), [id]);
+        let catalog = || crate::extension_adapter::discover_with_catalog(&directory, &settings).1;
+        let active = catalog();
+        let service = active.native_languages.get(id).context("HTML missing")?;
+        assert!(service.has_server_tool);
+        assert!(service.launch(None).test_command().is_err());
+        assert!(uninstall(&directory, runtime).is_err());
+        // Remove the disposable installation without leaving test files in the OS Trash.
+        fs::rename(service.root.parent().unwrap(), temp.path().join("removed"))?;
+        assert!(catalog().native_languages.get(id).is_none());
+        assert!(dependents(&directory, runtime).is_empty());
+        assert!(installed(&directory).contains_key(runtime));
+        Ok(())
+    }
+
+    #[test]
     fn vsix_dependency_ids_are_case_insensitive() {
         let deps = dependencies(&json!({
             "extensionDependencies": ["Example.Languages", "dotdirfm.typescript"],

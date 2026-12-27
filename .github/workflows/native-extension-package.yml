@@ -13,15 +13,48 @@ permissions:
   contents: read
 jobs:
   validate:
+    outputs:
+      component: ${{ steps.manifest.outputs.component }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - run: python3 -m pip install PyYAML==6.0.3
-      - run: |
+      - id: manifest
+        run: |
           python3 scripts/test-changed-extensions.py
           python3 scripts/marketplace_manifest.py "extensions/marketplace/$PROVIDER"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import os, pathlib, yaml
+          manifest = pathlib.Path("extensions/marketplace") / os.environ["PROVIDER"] / "extension.yaml"
+          component = "component" in yaml.safe_load(manifest.read_bytes()).get("native", {})
+          print(f"component={str(component).lower()}")
+          PYTHON
+  component:
+    needs: validate
+    if: needs.validate.outputs.component == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build and test portable component without signing credentials
+        run: |
+          rustup target add wasm32-wasip2
+          src="extensions/marketplace/$PROVIDER"
+          python3 "$src/build.py"
+          mkdir stage
+          cp "$src"/{extension.wasm,server.cjs,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} stage/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: component
+          path: stage/
+          if-no-files-found: error
   declarative:
     needs: validate
     if: (inputs.provider == 'textmate' || inputs.provider == 'material-icons')
@@ -48,7 +81,7 @@ jobs:
           path: dist/*.dotdirext
   build:
     needs: validate
-    if: (inputs.provider != 'textmate' && inputs.provider != 'material-icons')
+    if: needs.validate.outputs.component == 'false' && inputs.provider != 'textmate' && inputs.provider != 'material-icons'
     strategy:
       fail-fast: false
       matrix:
@@ -118,8 +151,10 @@ jobs:
           name: ${{ matrix.target }}
           path: stage/
   sign:
-    if: github.ref == 'refs/heads/main'
-    needs: build
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' || needs.component.result == 'success')
+    needs: [build, component]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -166,6 +201,13 @@ jobs:
           trap 'unlink "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           unset SIGNING_KEY
+          if [[ "${{ needs.component.result }}" == success ]]; then
+            cp platforms/component/{extension.wasm,server.cjs,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} "extensions/marketplace/$PROVIDER/"
+            for target in universal darwin-arm64 linux-x64 win32-x64; do
+              python3 scripts/package-native-extension.py --provider "$PROVIDER" --key "$key" --target "$target"
+            done
+            exit 0
+          fi
           if [[ "$PROVIDER" == vscode-adapter ]]; then
             openssl pkey -in "$key" -pubout | diff - scripts/update-public.pem
             python3 scripts/package-vscode-adapter.py --key "$key" --out dist \
