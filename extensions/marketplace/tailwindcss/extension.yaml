@@ -19,6 +19,7 @@ native:
       args: [--stdio]
       workspaceConfiguration: true
       tool:
+        helpers: [oxide-helper.js]
         node: '>=22.15.0'
 contributes:
   languages:
@@ -29,7 +30,8 @@ contributes:
   languageService:
     protocol: lspV1
     role: companion
-    projectMarkers: [tailwind.config.js, tailwind.config.cjs, tailwind.config.mjs, tailwind.config.ts]
+    projectMarkers: [tailwind.config.js, tailwind.config.cjs, tailwind.config.mjs, tailwind.config.ts, tailwind.config.cts, tailwind.config.mts]
+    projectNpmDependencies: [tailwindcss]
     languages: [html, css]
     executableSetting: tailwindCSS.server.path
     settings:

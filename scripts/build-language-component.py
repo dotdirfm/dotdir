@@ -120,7 +120,14 @@ def build():
             # Use the upstream JS fallback watcher, without optional native add-ons.
             entry = "node_modules/@tailwindcss/language-server/bin/tailwindcss-language-server"
             shutil.copyfile(SERVER / entry, SERVER / "server.cjs")
-            (SERVER / "meta.json").write_text(json.dumps({"inputs": {entry: {}}}))
+            # The server forks this script with inherited stdout. Keep the
+            # helper's status logs off the parent's JSON-RPC transport.
+            helper = Path(entry).with_name("oxide-helper.js")
+            body = (SERVER / helper).read_bytes().removeprefix(b"#!/usr/bin/env node\n")
+            script = b"console.log = console.error;\n" + body
+            (SERVER / helper.name).write_bytes(script)
+            (ROOT / helper.name).write_bytes(script)
+            (SERVER / "meta.json").write_text(json.dumps({"inputs": {entry: {}, str(helper): {}}}))
         else:
             entry = {
                 "css": "vscode-langservers-extracted/lib/css-language-server/node/cssServerMain.js",
@@ -143,11 +150,11 @@ def build():
                 cwd=SERVER,
                 check=True,
             )
-        subprocess.run(
-            [sys.executable, Path(__file__).with_name("test-language-server.py"), ROOT.name],
-            cwd=ROOT.parent,
-            check=True,
-        )
+        smoke = [sys.executable, Path(__file__).with_name("test-language-server.py"), ROOT.name]
+        subprocess.run(smoke, cwd=ROOT.parent, check=True)
+        if ROOT.name == "tailwindcss":
+            for case in ("html", "css"):
+                subprocess.run([*smoke, "--v4", case], cwd=ROOT.parent, check=True)
     guest = tomllib.loads((GUEST / "Cargo.toml").read_text())["package"]["name"]
     shutil.copyfile(GUEST / f"target/wasm32-wasip2/release/{guest}.wasm", ROOT / "extension.wasm")
     shutil.copyfile(SERVER / "server.cjs", ROOT / "server.cjs")

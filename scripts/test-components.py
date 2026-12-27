@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -142,10 +143,13 @@ def main():
         matrix = base / "cases.json"
         matrix.write_text(json.dumps(cases, default=str), encoding="utf-8")
         timings = base / "timings.json"
+        cache = base / "worker-cache"
+        cache.mkdir()
         env = dict(
             os.environ,
             DOTDIR_MATRIX=str(matrix),
             DOTDIR_TIMINGS=str(timings),
+            DOTDIR_MATRIX_CACHE=str(cache),
             DOTDIR_TEST_ZED_GRANTS=str(build(FIXTURES / "zed-grants", base / "out")),
             DOTDIR_TEST_DOTDIR_COMPONENT=str(cases[0]["module"]),
             DOTDIR_TEST_ZED_COMPONENT=str(cases[1]["module"]),
@@ -165,6 +169,8 @@ def main():
             "--include-ignored",
             env=env,
         )
+        # Only the test process and its cache threads use this directory.
+        shutil.rmtree(cache)
         if not args.worker_only:
             run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
             metadata = subprocess.check_output(

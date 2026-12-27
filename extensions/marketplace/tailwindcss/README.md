@@ -2,15 +2,30 @@
 
 Complete Tailwind utility classes alongside the HTML or CSS language server.
 
-Enable the HTML or CSS extension too. In a trusted Tailwind project with a `tailwind.config.js`, `.cjs`, `.mjs` or `.ts` file, type `bg-re` in an HTML class attribute. The companion adds utilities like `bg-red-500` alongside ordinary completions. It also attaches to CSS files. This release targets config-based projects, tested with Tailwind 3.4.17. CSS-first v4 discovery and native scanning are outside this release.
+## CSS-first projects (Tailwind v4)
+
+Install Tailwind in the project and declare `tailwindcss` in the nearest `package.json`. In your CSS entrypoint, for example `src/styles/app.css`, add your theme.
+
+```css
+@import "tailwindcss";
+@theme {
+  --color-dotdir: #ea9822;
+}
+```
+
+Open an HTML file in the same package and type `bg-dot` inside a class attribute. You should see `bg-dotdir`. The same utility is available in CSS after `@apply`. The server finds the stylesheet on disk, so save it first. You can open the HTML file directly without opening the stylesheet.
+
+## Config-based projects (Tailwind v3)
+
+DotDir also recognizes `tailwind.config.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `.mts`. Try typing `bg-re` in an HTML class attribute to complete `bg-red-500`.
 
 ## Setup
 
-Install and enable this extension in **F11 → .dir** with the shared WebAssembly Runtime 1.1 or later. Open a trusted project in DotDir 2.37 or newer.
+Install this extension and the shared WebAssembly Runtime 1.1 or later in **F11 → .dir**. Enable the HTML or CSS language service for the files you edit and trust the project. CSS-first discovery requires a DotDir build with npm dependency discovery and signed helper support.
 
 DotDir looks for `tailwindcss-language-server` on your PATH. To override discovery, set `tailwindCSS.server.path` in user settings to the absolute path of an executable. Otherwise use **Set up server** in F11 to approve the included server for this version. Setup uses Node.js 22.15 or newer and may offer a verified Node.js download. You can revoke permission with **Disable bundled server**.
 
-The language server runs as a local process and may load workspace code. Only trust projects whose contents you know.
+The language server runs as a local process and may load workspace code. Its signed scanner helper uses the project’s own `@tailwindcss/oxide` when available. Only trust projects whose contents you know.
 
 ## Source and notices
 

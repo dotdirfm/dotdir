@@ -21,13 +21,18 @@ fn component_cache_matrix() -> Result<()> {
     let input = std::env::var("DOTDIR_MATRIX")?;
     let cases: Vec<Case> = serde_json::from_slice(&fs::read(input)?)?;
     let mut measurements = vec![];
-    for case in cases {
-        let directory = tempfile::tempdir()?;
+    // Wasmtime's cache worker can still write bookkeeping files after the
+    // last engine drops. The parent harness deletes the caches after process exit.
+    let cache =
+        PathBuf::from(std::env::var_os("DOTDIR_MATRIX_CACHE").context("Missing matrix cache")?);
+    for (index, case) in cases.into_iter().enumerate() {
+        let directory = cache.join(index.to_string());
+        fs::create_dir(&directory)?;
         let module = STANDARD.encode(fs::read(&case.module)?);
         let mut times = Vec::new();
         for cached in [false, true] {
             let start = Instant::now();
-            let runtime = Runtime::new(Some(directory.path()))?;
+            let runtime = Runtime::new(Some(&directory))?;
             let weak = runtime.engine.weak();
             let call = |operation| {
                 invoke(
@@ -84,7 +89,6 @@ fn component_cache_matrix() -> Result<()> {
             drop(runtime);
             ensure!(weak.upgrade().is_none(), "Leaked engine for {}", case.name);
         }
-        directory.close()?;
         measurements.push(json!({"name":case.name,"cold_ms":times[0],"cached_ms":times[1]}));
     }
     fs::write(

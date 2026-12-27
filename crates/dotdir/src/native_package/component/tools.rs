@@ -16,6 +16,8 @@ pub(super) struct Tool {
     pub node: String,
     pub source: Option<String>,
     pub sha256: String,
+    #[serde(default)]
+    helpers: std::collections::BTreeMap<String, String>,
 }
 
 impl Tool {
@@ -26,6 +28,21 @@ impl Tool {
             !data.is_empty() && format!("{:x}", Sha256::digest(&data)) == self.sha256,
             "Language server does not match signed package"
         );
+        ensure!(self.helpers.len() <= 8, "Too many language server helpers");
+        for (name, hash) in &self.helpers {
+            ensure!(
+                name.ends_with("-helper.js")
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+                "Invalid language server helper filename"
+            );
+            let data = bytes(&root.join(name), 2 << 20)?;
+            ensure!(
+                !data.is_empty() && &format!("{:x}", Sha256::digest(&data)) == hash,
+                "Language server helper does not match signed package"
+            );
+        }
         Ok(path)
     }
 }
@@ -184,10 +201,34 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn server_helpers_are_bound_to_signed_digests() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let digest = format!("{:x}", Sha256::digest(b"ok"));
+        let mut tool = Tool {
+            source: None,
+            node: ">=22".into(),
+            sha256: digest.clone(),
+            helpers: [("scanner-helper.js".into(), digest.clone())].into(),
+        };
+        fs::write(root.path().join("server.cjs"), b"ok")?;
+        let path = root.path().join("scanner-helper.js");
+        assert!(tool.check(root.path()).is_err());
+        fs::write(&path, b"ok")?;
+        tool.check(root.path())?;
+        fs::write(&path, b"changed")?;
+        assert!(tool.check(root.path()).is_err());
+        fs::write(&path, b"ok")?;
+        tool.helpers = [("./scanner-helper.js".into(), digest)].into();
+        assert!(tool.check(root.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn server_payload_is_bound_to_signed_digest() -> Result<()> {
         let root = tempfile::tempdir()?;
         let tool = Tool {
             source: None,
+            helpers: Default::default(),
             node: ">=22".into(),
             sha256: format!("{:x}", Sha256::digest(b"ok")),
         };
