@@ -32,7 +32,7 @@ contributes:
     role: companion
     projectMarkers: [tailwind.config.js, tailwind.config.cjs, tailwind.config.mjs, tailwind.config.ts, tailwind.config.cts, tailwind.config.mts]
     projectNpmDependencies: [tailwindcss]
-    languages: [html, css]
+    languages: [html, css, javascriptreact, typescriptreact, vue, svelte, astro]
     executableSetting: tailwindCSS.server.path
     settings:
       prefixes: [tailwindCSS.]

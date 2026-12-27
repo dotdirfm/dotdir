@@ -153,7 +153,7 @@ def build():
         smoke = [sys.executable, Path(__file__).with_name("test-language-server.py"), ROOT.name]
         subprocess.run(smoke, cwd=ROOT.parent, check=True)
         if ROOT.name == "tailwindcss":
-            for case in ("html", "css"):
+            for case in ("html", "css", "jsx", "tsx", "vue", "svelte", "astro"):
                 subprocess.run([*smoke, "--v4", case], cwd=ROOT.parent, check=True)
     guest = tomllib.loads((GUEST / "Cargo.toml").read_text())["package"]["name"]
     shutil.copyfile(GUEST / f"target/wasm32-wasip2/release/{guest}.wasm", ROOT / "extension.wasm")

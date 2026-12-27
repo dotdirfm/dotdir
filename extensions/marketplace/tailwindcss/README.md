@@ -1,6 +1,6 @@
 # Tailwind CSS for DotDir
 
-Complete Tailwind utility classes alongside the HTML or CSS language server.
+Complete Tailwind utility classes in HTML, CSS, JSX, TSX, Vue, Svelte and Astro.
 
 ## CSS-first projects (Tailwind v4)
 
@@ -21,7 +21,7 @@ DotDir also recognizes `tailwind.config.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `
 
 ## Setup
 
-Install this extension and the shared WebAssembly Runtime 1.1 or later in **F11 → .dir**. Enable the HTML or CSS language service for the files you edit and trust the project. CSS-first discovery requires a DotDir build with npm dependency discovery and signed helper support.
+Install this extension and the shared WebAssembly Runtime 1.1 or later in **F11 → .dir**. Enable the primary language service for the files you edit and trust the project. For example, use the TypeScript extension for TSX and type `className="bg-dot"` to try the theme above. For Vue, Svelte or Astro, enable the corresponding framework extension too. CSS-first discovery requires a DotDir build with npm dependency discovery and signed helper support.
 
 DotDir looks for `tailwindcss-language-server` on your PATH. To override discovery, set `tailwindCSS.server.path` in user settings to the absolute path of an executable. Otherwise use **Set up server** in F11 to approve the included server for this version. Setup uses Node.js 22.15 or newer and may offer a verified Node.js download. You can revoke permission with **Disable bundled server**.
 

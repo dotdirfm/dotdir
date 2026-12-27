@@ -249,20 +249,7 @@ impl DotDir {
         };
         let doc = self.documents.get_mut(&id).unwrap();
         doc.services.buffers.push(buffer);
-        let native_primary = doc.services.primary().is_some_and(|buffer| {
-            self.config_catalog
-                .native_languages
-                .get(buffer.extension_id())
-                .is_some()
-                || self
-                    .config_catalog
-                    .json
-                    .provider
-                    .as_ref()
-                    .is_some_and(|provider| provider.service.id == buffer.extension_id())
-        });
-        if native_primary
-            && let Some(local) = path.local()
+        if let Some(local) = path.local()
             && let Ok(target) = local.canonicalize()
         {
             self.language_servers.attach_native_companions(
@@ -279,10 +266,6 @@ impl DotDir {
                 &self.settings.vscode,
                 &self.config_catalog.native_languages,
             );
-        }
-        if let Some(local) = path.local()
-            && let Ok(target) = local.canonicalize()
-        {
             self.language_servers.attach_companions(
                 &mut doc.services,
                 id,

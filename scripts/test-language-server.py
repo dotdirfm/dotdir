@@ -11,7 +11,16 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("kind", choices=("css", "dockerfile", "tailwindcss"))
-parser.add_argument("--v4", choices=("html", "css"))
+templates = {
+    "html": ("index.html", "html", '<div class="bg-dot'),
+    "css": ("page.css", "css", ".page { @apply bg-dot"),
+    "jsx": ("Page.jsx", "javascriptreact", 'export default () => <div className="bg-dot'),
+    "tsx": ("Page.tsx", "typescriptreact", 'export default () => <div className="bg-dot'),
+    "vue": ("Page.vue", "vue", '<template><div class="bg-dot'),
+    "svelte": ("Page.svelte", "svelte", '<div class="bg-dot'),
+    "astro": ("Page.astro", "astro", '<div class="bg-dot'),
+}
+parser.add_argument("--v4", choices=templates)
 args = parser.parse_args()
 kind, v4 = args.kind, args.v4
 folder = Path(kind).resolve() / "server"
@@ -23,10 +32,8 @@ filename, lang, text, label = {
 if v4:
     assert kind == "tailwindcss"
     label = "bg-dotdir"
-    if v4 == "css":
-        filename, lang, text = "src/page.css", "css", ".page { @apply bg-dot"
-    else:
-        filename, text = "src/index.html", '<div class="bg-dot'
+    filename, lang, text = templates[v4]
+    filename = "src/" + filename
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "server.cjs"
     shutil.copyfile(folder / "server.cjs", path)
