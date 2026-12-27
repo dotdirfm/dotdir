@@ -2084,3 +2084,11 @@ marketplace-zed-snippets = 打开 Rust 文件，按 F1 按名称或前缀搜索�
 marketplace-zed-notice = DotDir 直接从链接的版本导入支持的数据。更新经审核后提供。不会运行 Zed 扩展代码。
 editor-insert-snippet = 插入代码片段“{ $name }”（{ $prefix }）
 marketplace-zed-make = 高亮 Makefile、缩进命令并通过“转到符号”跳转至目标。使用已审核的 WebAssembly 解析器，无需语言服务器。
+
+component-server-install = 配置服务器
+component-server-consent = 允许在受信任的工作区运行此版本附带的语言服务器。配置时可能需要下载 Node.js。
+component-server-disable = 禁用内置服务器
+component-server-preparing = 正在配置服务器…
+component-server-error = 无法配置语言服务器
+component-server-invalid-override = 请将语言服务器路径设置为可执行文件的绝对路径。
+component-server-missing = 找不到 { $binary }。请在扩展 (F11) 中检查服务器配置，或将 { $setting } 设为其绝对路径。

@@ -58,6 +58,9 @@ pub(crate) struct Service {
     pub serve: String,
     pub project_info: Option<String>,
     pub component_digest: Option<Value>,
+    pub has_server_tool: bool,
+    pub server_approval: Option<crate::native_package::component::tools::Approval>,
+    pub component_workspace: Option<PathBuf>,
     pub component_settings: Value,
     pub binary_override: Option<PathBuf>,
     pub external_executable: Option<PathBuf>,
@@ -190,9 +193,12 @@ impl Service {
                 .as_str()
                 .filter(|command| !command.is_empty())
                 .map(str::to_owned),
+            has_server_tool: manifest["dotdirNative"]["component"]["server"]["tool"].is_object(),
             component_digest: manifest["dotdirNative"]
                 .get("component")
                 .map(|_| manifest["dotdirManifestSha256"].clone()),
+            component_workspace: None,
+            server_approval: None,
             component_settings: Value::Null,
             binary_override: None,
             external_executable: None,
@@ -793,7 +799,10 @@ impl Service {
             read_only_workspace: true,
             serve: "serve".into(),
             project_info: Some("custom/projectInfo".into()),
+            has_server_tool: false,
             component_digest: None,
+            component_workspace: None,
+            server_approval: None,
             component_settings: Value::Null,
             binary_override: Some(binary),
             external_executable: None,

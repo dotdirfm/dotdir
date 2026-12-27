@@ -57,6 +57,14 @@ def build(inputs, destination, key, public, name="typescript", *, target=None):
             raise ValueError("Expected a WebAssembly component")
         component["sha256"] = hashlib.sha256(data).hexdigest()
         files["extension.wasm"] = wasm
+        tool = component.get("server", {}).get("tool")
+        if tool is not None:
+            script = SOURCE / "server.cjs"
+            if (not tool.get("node") or script.is_symlink() or not script.is_file()
+                    or not 0 < script.stat().st_size <= 16 * 1024 * 1024):
+                raise ValueError("Invalid bundled server.cjs or missing Node requirement")
+            tool["sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+            files["server.cjs"] = script
     elif target:
         raise ValueError("Target overrides are only supported for components")
     delivery_target = target

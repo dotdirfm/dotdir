@@ -224,6 +224,13 @@ impl DotDir {
                     if let Some(key) = &service.executable_setting {
                         service.excluded_settings.push(key.clone());
                     }
+                    service.component_workspace = Some(project.root.clone());
+                    service.server_approval = self
+                        .settings
+                        .vscode
+                        .component_servers
+                        .get(&service.id)
+                        .cloned();
                     service.component_settings = service.preferences(
                         &self.config_catalog,
                         &self.settings.vscode,

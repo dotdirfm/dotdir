@@ -64,7 +64,11 @@ contributes:
       demo.html.path: {type: string}
 ```
 
-Set `demo.html.path` in user settings to the absolute path of an installed executable. Workspace overrides cannot choose the executable. The worker only receives the logical binary name. The desktop verifies the exact command and arguments, rejects guest environment variables and owns the LSP session. The installed server runs as a regular local process outside the guest sandbox.
+DotDir first checks `demo.html.path` in user settings for an absolute executable. An invalid override stops discovery. Otherwise DotDir searches absolute PATH directories outside the current workspace for the declared name (an .exe on Windows).
+
+To offer an offline fallback, include a self-contained `server.cjs` and add `tool: {node: ">=22.15.0"}` under `component.server`. Signing records the script digest. In F11, use **Set up server** to approve this release and let DotDir find a compatible Node.js or download a verified runtime from the configured mirror if policy permits. Opening a document never downloads a tool. **Disable bundled server** revokes approval. A changed manifest requires fresh consent.
+
+Only trusted workspaces can start a component language service. Workspace overrides cannot choose the executable. The worker only receives the logical binary name. The desktop verifies the exact command and arguments, rejects guest environment variables and owns the LSP session. The installed server runs as a regular local process outside the guest sandbox.
 
 Both interfaces require Workspace Trust and extension policy approval. The `context` permission supplies declared command settings or filtered language settings. The guest has no ambient filesystem, credentials, network or process APIs. It sees a synthetic `PWD=/` for initialization. Unsupported imports are rejected or trap when called.
 
