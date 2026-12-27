@@ -4,15 +4,13 @@ use super::*;
 // has one immutable root. Changing workspace folders starts a new session.
 fn supported_workspace_events(registrations: &Value) -> bool {
     registrations.as_array().is_some_and(|items| {
-        !items.is_empty()
-            && items.iter().all(|item| {
-                matches!(
-                    item["method"].as_str(),
-                    Some(
-                        "workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders"
-                    )
-                )
-            })
+        // Some servers send an empty batch when no dynamic features apply.
+        items.iter().all(|item| {
+            matches!(
+                item["method"].as_str(),
+                Some("workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders")
+            )
+        })
     })
 }
 
@@ -25,7 +23,9 @@ fn accepts_only_implemented_workspace_registrations() {
     assert!(!supported_workspace_events(
         &json!([folders,{"method":"textDocument/formatting"}])
     ));
-    assert!(!supported_workspace_events(&json!([])));
+    assert!(supported_workspace_events(&json!([])));
+    assert!(!supported_workspace_events(&Value::Null));
+    assert!(!supported_workspace_events(&json!([{}])));
 }
 
 impl Server {
