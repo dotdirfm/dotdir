@@ -20,3 +20,7 @@ wasmtime = { optional = true, version = "51", default-features = false, features
 [dev-dependencies]
 tempfile = "3"
 wat = "1"
+
+[[test]]
+name = "commands"
+required-features = ["worker"]
