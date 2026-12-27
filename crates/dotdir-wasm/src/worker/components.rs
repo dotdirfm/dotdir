@@ -33,7 +33,9 @@ pub fn serve() -> Result<()> {
         "Expected component worker protocol"
     );
     let request = dotdir_provider_api::recv(std::io::stdin().lock())?;
-    let result = invoke(request).map_err(|e| format!("{e:#}"));
+    let result = Runtime::new(None)
+        .and_then(|runtime| invoke(&runtime, request))
+        .map_err(|e| format!("{e:#}"));
     let result = match result {
         Err(reason) if reason.len() > MIB => Err("Component diagnostic too large".into()),
         other => other,
@@ -42,6 +44,7 @@ pub fn serve() -> Result<()> {
 }
 
 fn invoke(
+    runtime: &Runtime,
     Request {
         world,
         module,
@@ -61,7 +64,6 @@ fn invoke(
         zed::check_version(&bytes)?;
     }
 
-    let runtime = Runtime::new(None)?;
     let engine = &runtime.engine;
     let component = Component::from_binary(engine, &bytes)?;
     let mut linker = Linker::new(engine);
@@ -128,3 +130,6 @@ fn server(command: String, args: Vec<String>, options: Option<String>) -> Result
         options,
     })
 }
+
+#[cfg(test)]
+mod compatibility;

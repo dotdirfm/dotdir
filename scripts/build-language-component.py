@@ -1,19 +1,18 @@
 """Build the portable guest and its offline server. Never run with signing secrets."""
 
-from collections import defaultdict
-import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
-
 import tomllib
+from collections import defaultdict
+from pathlib import Path
+
+from component_sources import check_source
 
 ROOT = Path(__file__).resolve().parents[1] / "extensions/marketplace" / sys.argv[1]
 GUEST = ROOT / "guest"
 SERVER = ROOT / "server"
-EXPECTED = "3444b05348d4a19eb89ddf32df2a290ec974c6c0c1e31106a50a26bd9017d389"
 
 
 def notices():
@@ -87,18 +86,7 @@ def notices():
 
 
 def build():
-    if (
-        ROOT.name == "html"
-        and hashlib.sha256((GUEST / "src/lib.rs").read_bytes()).hexdigest() != EXPECTED
-    ):
-        raise ValueError("Unexpected upstream HTML guest")
-    if ROOT.name == "dockerfile":
-        actual = {
-            f.relative_to(GUEST).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
-            for f in (GUEST / "src").rglob("*.rs")
-        }
-        if actual != json.loads((GUEST / "sources.json").read_text()):
-            raise ValueError("Unexpected upstream Dockerfile guest")
+    check_source(GUEST)
     subprocess.run(
         [
             "cargo",

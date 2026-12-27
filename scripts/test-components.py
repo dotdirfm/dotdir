@@ -1,48 +1,196 @@
-"""Opt-in real component interop. Run from the checkout with wasm32-wasip2 installed."""
+"""Probe the shared component runtime, optionally including the desktop broker."""
+
+import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
-import shutil
+import platform
 import subprocess
 import tempfile
+import tomllib
+from pathlib import Path
 
+import yaml
+from component_sources import check_source
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = ROOT / "extensions/marketplace/html/guest"
-EXPECTED = "3444b05348d4a19eb89ddf32df2a290ec974c6c0c1e31106a50a26bd9017d389"
+FIXTURES = ROOT / "crates/dotdir-wasm/tests"
+MARKET = ROOT / "extensions/marketplace"
 
 
 def run(*args, **kwargs):
     subprocess.run(args, cwd=ROOT, check=True, **kwargs)
 
 
+def build(guest, out):
+    manifest = guest / "Cargo.toml"
+    name = tomllib.loads(manifest.read_text())["package"]["name"]
+    run(
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--target",
+        "wasm32-wasip2",
+        "--target-dir",
+        out,
+        "--manifest-path",
+        manifest,
+    )
+    return out / "wasm32-wasip2/release" / f"{name}.wasm"
+
+
+def inputs(out):
+    binary = "vscode-html-language-server"
+    yield {
+        "name": "DotDir sample",
+        "module": build(FIXTURES / "example", out),
+        "world": "dotdir@1.0.0",
+        "id": binary,
+        "binary": binary,
+        "args": ["--stdio"],
+        "configuration": False,
+        "formatter": False,
+    }
+    for name in ("html", "css", "dockerfile", "tailwindcss"):
+        guest = MARKET / name / "guest"
+        check_source(guest)
+        component = yaml.safe_load((guest.parent / "extension.yaml").read_bytes())[
+            "native"
+        ]["component"]
+        server = component["server"]
+        yield {
+            "name": name,
+            "module": build(guest, out),
+            "world": component["world"],
+            "id": server["id"],
+            "binary": server["binary"],
+            "args": server["args"],
+            "configuration": server.get("workspaceConfiguration", False),
+            "formatter": name in ("html", "css"),
+        }
+
+
+def publish(directory, cases, timings, desktop):
+    system = f"{platform.system()} {platform.machine()}"
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    lines = [
+        f"## Component compatibility on {system}",
+        "",
+        f"Commit `{revision}`",
+        "",
+        "| Guest | WIT world | Server | Config | Cold (ms) | Cached (ms) |",
+        "|---|---|---|---|---:|---:|",
+    ]
+    rows = []
+    for case, time in zip(cases, timings, strict=True):
+        assert time["name"] == case["name"]
+        row = {
+            **case,
+            **time,
+            "sha256": hashlib.sha256(case["module"].read_bytes()).hexdigest(),
+        }
+        del row["module"]
+        rows.append(row)
+        config = "pass" if case["configuration"] else "not requested"
+        lines.append(
+            f"| {row['name']} | {row['world']} | {row['binary']} | {config} | {row['cold_ms']} | {row['cached_ms']} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Verified server commands and arguments, cache hits, engine release and cache cleanup.",
+            "Passed worktree and artifact grant probes, import and version rejection, cancellation and restart.",
+            "Desktop broker test passed."
+            if desktop
+            else "Worker protocol only. Desktop installation and server processes are tested separately.",
+            "",
+            "Unsupported: ambient filesystem, arbitrary executables, network downloads and other Zed API versions.",
+            "Times cover engine creation through server plan, excluding server startup.",
+        ]
+    )
+    summary = "\n".join(lines) + "\n"
+    print(summary)
+    if directory:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "report.md").write_text(summary, encoding="utf-8")
+        (directory / "report.json").write_text(
+            json.dumps(
+                {
+                    "system": system,
+                    "revision": revision,
+                    "desktop": desktop,
+                    "guests": rows,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker-only", action="store_true")
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        data = (HTML / "src/lib.rs").read_bytes()
-        if hashlib.sha256(data).hexdigest() != EXPECTED:
-            raise ValueError("Unexpected Zed HTML source")
-        shutil.copytree(ROOT / "crates/dotdir-wasm/tests/example", base / "example",
-                        ignore=shutil.ignore_patterns("target"))
-        for guest in (base / "example", HTML, ROOT / "crates/dotdir-wasm/tests/zed-grants"):
-            run("cargo", "build", "--release", "--target", "wasm32-wasip2",
-                "--target-dir", base / "out", "--manifest-path", guest / "Cargo.toml",
-                *(["--locked"] if guest.parent != base else []))
-        run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
-        metadata = subprocess.check_output(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT)
-        binary = "dotdir-wasm-runtime.exe" if os.name == "nt" else "dotdir-wasm-runtime"
-        guests = base / "out/wasm32-wasip2/release"
-        env = dict(os.environ,
-                   DOTDIR_TEST_WORKER=str(Path(json.loads(metadata)["target_directory"]) / "debug" / binary),
-                   DOTDIR_TEST_DOTDIR_COMPONENT=str(guests / "dotdir_component_example.wasm"),
-                   DOTDIR_TEST_ZED_GRANTS=str(guests / "dotdir_zed_grants.wasm"),
-                   DOTDIR_TEST_ZED_COMPONENT=str(guests / "zed_html.wasm"))
-        run("cargo", "test", "--locked", "-p", "dotdir-wasm", "--features", "components",
-            "--test", "components", "--", "--include-ignored", env=env)
-        run("cargo", "test", "--locked", "-p", "dotdir", "--lib", "component_desktop_broker",
-            "--", "--ignored", env=env)
+        cases = list(inputs(base / "out"))
+        matrix = base / "cases.json"
+        matrix.write_text(json.dumps(cases, default=str), encoding="utf-8")
+        timings = base / "timings.json"
+        env = dict(
+            os.environ,
+            DOTDIR_MATRIX=str(matrix),
+            DOTDIR_TIMINGS=str(timings),
+            DOTDIR_TEST_ZED_GRANTS=str(build(FIXTURES / "zed-grants", base / "out")),
+            DOTDIR_TEST_DOTDIR_COMPONENT=str(cases[0]["module"]),
+            DOTDIR_TEST_ZED_COMPONENT=str(cases[1]["module"]),
+        )
+        run(
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "dotdir-wasm",
+            "--features",
+            "components",
+            "--lib",
+            "--test",
+            "components",
+            "--",
+            "--include-ignored",
+            env=env,
+        )
+        if not args.worker_only:
+            run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
+            metadata = subprocess.check_output(
+                ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
+            )
+            binary = (
+                "dotdir-wasm-runtime.exe" if os.name == "nt" else "dotdir-wasm-runtime"
+            )
+            env["DOTDIR_TEST_WORKER"] = str(
+                Path(json.loads(metadata)["target_directory"]) / "debug" / binary
+            )
+            run(
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dotdir",
+                "--lib",
+                "component_desktop_broker",
+                "--",
+                "--ignored",
+                env=env,
+            )
+        publish(
+            args.report, cases, json.loads(timings.read_bytes()), not args.worker_only
+        )
 
 
 if __name__ == "__main__":
