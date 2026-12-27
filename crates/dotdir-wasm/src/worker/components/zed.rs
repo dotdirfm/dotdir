@@ -129,6 +129,7 @@ pub(super) fn link(linker: &mut Linker<State>) -> Result<()> {
          (location, category, key): (Option<Location>, String, Option<String>)| {
             let result = match &s.data().operation {
                 Operation::LanguageServer { id, settings, .. }
+                | Operation::Additional { id, settings, .. }
                 | Operation::Configuration { id, settings }
                     if category == "lsp"
                         && key.as_ref() == Some(id)
@@ -183,6 +184,17 @@ struct Output {
     sections: Vec<Section>,
 }
 
+fn configuration(result: Option<String>) -> Result<Reply> {
+    let settings = result
+        .map(|s| serde_json::from_str::<serde_json::Value>(&s))
+        .transpose()?;
+    ensure!(
+        settings.as_ref().is_none_or(|v| v.is_object()),
+        "Invalid workspace configuration"
+    );
+    Ok(Reply::Configuration { settings })
+}
+
 pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply> {
     instance
         .get_typed_func::<(), ()>(&mut *store, "init-extension")?
@@ -190,6 +202,26 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
     match &store.data().operation {
         Operation::Labels { id, target, items } => {
             labels::call(instance, id.clone(), *target, items.clone(), store)
+        }
+        Operation::Additional {
+            id,
+            target,
+            initialization,
+            ..
+        } => {
+            let export = if *initialization {
+                "language-server-additional-initialization-options"
+            } else {
+                "language-server-additional-workspace-configuration"
+            };
+            let args = (id.clone(), target.clone(), Resource::new_borrow(1));
+            let result=instance.get_typed_func::<(String,String,Resource<Worktree>),(Result<Option<String>,String>,)>(&mut *store,export)?
+                .call(store,args)?.0.map_err(anyhow::Error::msg)?;
+            ensure!(
+                result.as_ref().is_none_or(|s| s.len() <= 65536),
+                "Additional settings too large"
+            );
+            configuration(result)
         }
         Operation::Configuration { id, .. } => {
             let id = id.clone();
@@ -202,14 +234,7 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
                 .call(store, (id, Resource::new_borrow(1)))?
                 .0
                 .map_err(anyhow::Error::msg)?;
-            let settings = result
-                .map(|s| serde_json::from_str::<serde_json::Value>(&s))
-                .transpose()?;
-            ensure!(
-                settings.as_ref().is_none_or(|v| v.is_object()),
-                "Invalid workspace configuration"
-            );
-            Ok(Reply::Configuration { settings })
+            configuration(result)
         }
         Operation::Command { id, .. } => {
             let command = Slash {

@@ -180,7 +180,7 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         assert_eq!(label.display().unwrap(), expected);
         assert_eq!(label.filter, 0..2);
     }
-    let probe = |approved: bool| -> Result<_> {
+    let probe = |approved: bool, operation: Operation| -> Result<_> {
         let mut worker = Worker::start(
             Path::new(env!("CARGO_BIN_EXE_dotdir-component")),
             "component",
@@ -203,19 +203,40 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
             &Request {
                 world: World::Zed,
                 module: module.clone(),
-                operation: Operation::Configuration {
-                    id: "probe".into(),
-                    settings: json!({"scope":"local"}),
-                },
+                operation,
             },
             Duration::from_secs(30),
             &Cancellation::default(),
         )
     };
+    for initialization in [true, false] {
+        let op = Operation::Additional {
+            id: "probe".into(),
+            target: "html".into(),
+            initialization,
+            settings: json!({"root":"a"}),
+        };
+        let Ok(Reply::Configuration {
+            settings: Some(result),
+        }) = probe(false, op)?
+        else {
+            panic!("missing peer settings")
+        };
+        if initialization {
+            assert_eq!(result["target"], "html");
+        } else {
+            assert_eq!(result["html"]["project"], "fixture");
+            assert_eq!(result["html"]["scope"]["root"], "a");
+        }
+    }
+    let own = || Operation::Configuration {
+        id: "probe".into(),
+        settings: json!({"scope":"local"}),
+    };
     assert!(
-        matches!(probe(true)?, Ok(Reply::Configuration { settings: Some(value) })
+        matches!(probe(true,own())?, Ok(Reply::Configuration { settings: Some(value) })
         if value == json!({"project":"fixture","settings":{"scope":"local"}}))
     );
-    assert!(probe(false)?.is_err());
+    assert!(probe(false, own())?.is_err());
     Ok(())
 }

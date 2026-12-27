@@ -27,6 +27,32 @@ impl zed::Extension for Probe {
         })
     }
 
+    fn language_server_additional_initialization_options(
+        &mut self,
+        _: &zed::LanguageServerId,
+        target: &zed::LanguageServerId,
+        _: &zed::Worktree,
+    ) -> zed::Result<Option<zed::serde_json::Value>> {
+        Ok(Some(zed::serde_json::json!({"target":target.as_ref(), "provideFormatter":false, "command":"blocked"})))
+    }
+
+    fn language_server_additional_workspace_configuration(
+        &mut self,
+        id: &zed::LanguageServerId,
+        target: &zed::LanguageServerId,
+        tree: &zed::Worktree,
+    ) -> zed::Result<Option<zed::serde_json::Value>> {
+        if LspSettings::for_worktree(target.as_ref(), tree).is_ok() {
+            return Err("target settings leaked".into());
+        }
+        let settings = LspSettings::for_worktree(id.as_ref(), tree)?.settings;
+        let project = tree.read_text_file("package.json")?;
+        Ok(Some(zed::serde_json::json!({
+            "html":{"scope":settings,"project":project,"validate":false},
+            "executable":"blocked"
+        })))
+    }
+
     fn language_server_workspace_configuration(
         &mut self,
         id: &zed::LanguageServerId,
