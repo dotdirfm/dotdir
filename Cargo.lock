@@ -3739,6 +3739,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-wasm-runtime"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dotdir-wasm",
+]
+
+[[package]]
 name = "dotdir-yaml"
 version = "1.2.4"
 dependencies = [

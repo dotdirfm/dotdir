@@ -7,6 +7,7 @@ members = [
     "crates/dotdir-storage",
     "crates/dotdir-http",
     "crates/dotdir-wasm",
+    "extensions/marketplace/wasm-runtime",
     "extensions/marketplace/json-language/syntax",
     "crates/dotdir-schema-store",
     "extensions/marketplace/json",

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 pub enum Capability {
     Archive,
     Commands,
+    ComponentRuntime,
     TreeSitter,
     Filesystem,
     Panel,
@@ -76,6 +77,7 @@ impl Providers {
         for (field, role) in [
             ("archiveFormat", Archive),
             ("guestCommands", Commands),
+            ("componentRuntime", ComponentRuntime),
             ("treeSitterGrammars", TreeSitter),
             ("remoteProtocols", Filesystem),
             ("virtualPanel", Panel),

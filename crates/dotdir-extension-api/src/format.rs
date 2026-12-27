@@ -94,6 +94,12 @@ fn parse(value: Value, source: bool) -> Result<ExtensionManifest> {
                     && declaration["capabilities"]
                         .as_array()
                         .is_some_and(|c| !c.is_empty() && c.iter().all(Value::is_string)))
+                    || (declaration.get("platforms").is_none()
+                        && declaration["component"]["sha256"]
+                            .as_str()
+                            .is_some_and(|s| {
+                                s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                            }))
                     || declaration["platforms"].as_object().is_some_and(|p| {
                         !p.is_empty()
                             && p.values().all(|v| {

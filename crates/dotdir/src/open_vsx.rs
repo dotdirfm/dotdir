@@ -885,7 +885,9 @@ fn install_package_with_dependencies(
         "Extension policy changed during installation. Try again."
     );
     let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&root)?;
-    if manifest["contributes"]["languageService"].is_object()
+    if manifest["dotdirNative"]["component"].is_object()
+        || manifest["contributes"]["componentRuntime"].is_object()
+        || manifest["contributes"]["languageService"].is_object()
         || manifest["contributes"]["archiveFormat"].is_object()
         || manifest["contributes"]["dotdirViewer"].is_object()
         || manifest["contributes"]["treeSitterGrammars"].is_array()
@@ -1287,7 +1289,9 @@ fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json:
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: contributes["wasmGrammars"].is_array()
+        requires_enablement: contributes["componentRuntime"].is_object()
+            || manifest["dotdirNative"]["component"].is_object()
+            || contributes["wasmGrammars"].is_array()
             || contributes["editorSnippets"].is_array()
             || contributes["marketplaceCollection"].is_array()
             || manifest["dotdirAdapter"].is_object()

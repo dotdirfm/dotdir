@@ -1,0 +1,9 @@
+[package]
+name = "dotdir-wasm-runtime"
+version = "1.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+dotdir-wasm = { path = "../../../crates/dotdir-wasm", features = ["components"] }

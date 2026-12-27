@@ -45,11 +45,10 @@ zed_extension_api = "=0.7.0"
         for guest in ("example", "html"):
             run("cargo", "build", "--release", "--target", "wasm32-wasip2",
                 "--target-dir", base / "out", "--manifest-path", base / guest / "Cargo.toml")
-        run("cargo", "build", "--locked", "-p", "dotdir-wasm", "--features", "components",
-            "--bin", "dotdir-component")
+        run("cargo", "build", "--locked", "-p", "dotdir-wasm-runtime")
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT)
-        binary = "dotdir-component.exe" if os.name == "nt" else "dotdir-component"
+        binary = "dotdir-wasm-runtime.exe" if os.name == "nt" else "dotdir-wasm-runtime"
         guests = base / "out/wasm32-wasip2/release"
         env = dict(os.environ,
                    DOTDIR_TEST_WORKER=str(Path(json.loads(metadata)["target_directory"]) / "debug" / binary),

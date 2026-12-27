@@ -23,7 +23,12 @@ def declaration(raw, name=None, *, staged=False):
         native = m.get("native") or {}
         if native.get("protocol") != 1 or not native.get("capabilities") or "main" in m:
             raise ValueError("Invalid native provider")
-        if staged:
+        if "component" in native:
+            if "platforms" in native or "dotdirfm.wasm-runtime" not in m.get("dependencies", {}):
+                raise ValueError("Invalid shared runtime declaration")
+            if staged and not re.fullmatch(r"[a-f0-9]{64}", str(native["component"].get("sha256"))):
+                raise ValueError("Missing or invalid component digest")
+        elif staged:
             hashes = native.get("platforms")
             if not isinstance(hashes, dict) or not hashes or not all(re.fullmatch(r"[a-fA-F0-9]{64}", str(v)) for v in hashes.values()):
                 raise ValueError("Missing or invalid native hashes")
@@ -40,7 +45,7 @@ def source(root):
         raise ValueError(f"Unexpected package.json in {root}")
     m = declaration((root / "extension.yaml").read_bytes(), root.name)
     if m["runtime"] == "native":
-        if tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"] != m["version"]:
+        if "component" not in m["native"] and tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"] != m["version"]:
             raise ValueError(f"Update both versions for {root.name}")
         if not (root / "README.md").is_file():
             raise ValueError(f"Missing README for {root.name}")

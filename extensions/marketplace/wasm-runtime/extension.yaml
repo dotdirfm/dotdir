@@ -1,0 +1,13 @@
+format: 1
+api_version: 1
+id: dotdirfm.wasm-runtime
+name: WebAssembly Runtime
+version: '1.0.0'
+description: Runs signed DotDir and Zed components in isolated worker processes.
+runtime: native
+native:
+  protocol: 1
+  capabilities: [componentRuntime]
+contributes:
+  componentRuntime:
+    protocol: 1

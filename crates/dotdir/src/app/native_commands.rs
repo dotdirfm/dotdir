@@ -538,17 +538,28 @@ fn component_desktop_broker() -> Result<()> {
     let dir = profile.path().canonicalize()?.join("extensions");
     let root = dir.join("component").join("extension");
     let platform = crate::open_vsx::target_platform().unwrap();
-    let bin = root.join("bin").join(platform);
+    fs::create_dir_all(&root)?;
+    let runtime = dir.join("runtime/extension");
+    let bin = runtime.join("bin").join(platform);
     fs::create_dir_all(&bin)?;
-    let executable = bin.join(format!("dotdir-component{}", std::env::consts::EXE_SUFFIX));
+    let executable = bin.join(format!(
+        "dotdir-wasm-runtime{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     fs::copy(std::env::var("DOTDIR_TEST_WORKER")?, &executable)?;
     let module = root.join("extension.wasm");
     fs::copy(std::env::var("DOTDIR_TEST_DOTDIR_COMPONENT")?, &module)?;
     let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
     FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let runtime_manifest = json!({
+        "name":"wasm-runtime","publisher":"dotdirfm","version":"1.0.0",
+        "dotdirNative":{"protocol":1,"capabilities":["componentRuntime"],"platforms":{(platform):hash(&executable)?}},
+        "contributes":{"componentRuntime":{"protocol":1}}
+    });
     let mut m = json!({
+        "dotdirDependencies":{"dotdirfm.wasm-runtime":"^1.0.0"},
         "name":"component","publisher":"demo","version":"1.0.0","dotdirPermissions":["context"],
-        "dotdirNative":{"protocol":1,"capabilities":["commands"],"platforms":{(platform):hash(&executable)?},
+        "dotdirNative":{"protocol":1,"capabilities":["commands"],
             "component":{"world":"dotdir@1.0.0","sha256":hash(&module)?}},
         "contributes":{"guestCommands":[{"id":"greet","title":"Greet"},{"id":"spin","title":"Spin"}]}
     });
@@ -582,6 +593,8 @@ fn component_desktop_broker() -> Result<()> {
             .to_string()
             .contains("Unavailable native command")
     );
+    assert!(call(&worker, true).is_err());
+    sign_fixture(&runtime, &runtime_manifest, &pair)?;
     assert!(call(&worker, false).is_err());
     assert_eq!(call(&worker, true)?.as_deref(), Some("Welcome"));
     crate::policy::set_test_machine(r#"{"AllowedExtensions":{"demo.component":false}}"#);
@@ -637,6 +650,14 @@ fn component_desktop_broker() -> Result<()> {
     assert_eq!(prepared.get_program(), configured);
     assert_eq!(prepared.get_args().collect::<Vec<_>>(), ["--stdio"]);
     assert_eq!(launch.options["provideFormatter"], true);
+    assert!(!root.join("bin").exists());
+    assert_eq!(
+        fs::read_dir(profile.path().join("native-cache"))?.count(),
+        1
+    );
+    fs::write(&executable, b"tampered")?;
+    assert!(html.launch(None).test_command().is_err());
+    fs::copy(std::env::var("DOTDIR_TEST_WORKER")?, &executable)?;
     m["dotdirNative"]["component"]["server"]["args"] = json!([]);
     let mut mismatch = service(&m)?;
     mismatch.external_executable = Some(configured);
