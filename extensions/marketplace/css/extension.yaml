@@ -1,13 +1,13 @@
 format: 1
 api_version: 1
 id: dotdirfm.css
-version: '1.0.0'
+version: '1.1.0'
 name: CSS (Zed)
 description: Complete CSS properties and values, format stylesheets and check for errors.
 runtime: native
 permissions: [context]
 dependencies:
-  dotdirfm.wasm-runtime: ^1.1.0
+  dotdirfm.wasm-runtime: ^1.2.0
 native:
   protocol: 1
   capabilities: [language]
