@@ -1,6 +1,8 @@
 name: Component compatibility
 
 on:
+  schedule:
+    - cron: '17 4 1 * *'
   workflow_dispatch:
   pull_request:
     paths:
@@ -16,17 +18,26 @@ on:
       - 'extensions/marketplace/dockerfile/extension.yaml'
       - 'extensions/marketplace/tailwindcss/extension.yaml'
       - 'scripts/component_sources.py'
+      - 'scripts/component_review.py'
+      - 'scripts/test-component-review.py'
+      - 'scripts/build-language-component.py'
+      - 'scripts/test-language-server.py'
+      - 'extensions/marketplace/*/server/package-lock.json'
+      - 'crates/dotdir/src/open_vsx/zed*.rs'
+      - 'crates/dotdir/src/open_vsx/zed/**'
+      - 'crates/dotdir/src/wasm_grammars.rs'
       - 'scripts/test-components.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: component-compatibility-${{ github.ref }}
+  group: component-compatibility-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   matrix:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -61,4 +72,53 @@ jobs:
         with:
           name: component-report-${{ matrix.os }}
           path: component-report/
+          if-no-files-found: error
+
+  servers:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Smoke test the reviewed offline servers
+        run: |
+          rustup target add wasm32-wasip2
+          for name in html css dockerfile tailwindcss emmet docker-compose; do
+            python3 scripts/build-language-component.py "$name"
+          done
+
+  fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-component-review.py -v
+
+  review:
+    if: always() && github.event_name != 'pull_request' && !cancelled()
+    needs: [matrix, servers, fixtures]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compare upstream sources without executing candidates
+        run: |
+          python3 scripts/component_review.py --out source-review \
+            --matrix "${{ needs.matrix.result }}" --servers "${{ needs.servers.result }}"
+      - if: always()
+        run: cat source-review/review.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: source-review
+          path: source-review/
           if-no-files-found: error

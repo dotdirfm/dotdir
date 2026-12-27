@@ -80,3 +80,14 @@ for name in html css dockerfile tailwindcss emmet docker-compose; do
   python3 scripts/build-language-component.py "$name"
 done
 ```
+
+## Reviewing upstream changes
+
+Use **Actions → Component compatibility → Run workflow** to compare sources and check the reviewed packages on Linux, macOS and Windows. The Linux server job runs the same offline smoke tests as packaging. The monthly run on the first day of each month checks sources and offline review fixtures only. Pull requests exercise the reviewed code and fixtures without depending on live upstream comparisons.
+
+For a local, read-only report, run `python3 scripts/component_review.py --out /tmp/zed-review` with Python 3.11 or newer. Run `python3 scripts/test-component-review.py -v` for offline tests. The report uses public GitHub sources, crates.io and npm. It never uses Zed's hosted marketplace. Candidates are data only. The tool does not update pins, execute candidate code, install or publish packages.
+
+- Open `review.md` for the summary and `review.json` for the exact revisions, upstream URLs, hashes and declaration changes. GitHub comparisons use the repository head, which may have changed without a version bump. The Make parser uses the latest published release. The SDK and direct npm tools, including test dependencies, use stable releases. Keep the Tailwind 3 fixture when checking newer versions.
+- For each review, inspect the source diff and any new host calls, permissions, server declarations and notices. GitHub archives include notice hashes. The HTML check reads the packaged source, manifest and license from the monorepo. The registry comparisons use declared licenses and integrity metadata, so review all dependency notices again when a package digest changes. An unchanged manifest cannot establish unchanged behavior.
+- Treat missing releases, moved tags, changed pinned bytes and failed tests as blockers. A rate limit means the check is incomplete. Retry it later. Untested rows mean the corresponding job did not run.
+- After human review, propose a pin change in a separate PR. Rebuild the guest and offline server, run the component matrix and server probes on the proposed pins, then review the resulting notices before approving distribution.
