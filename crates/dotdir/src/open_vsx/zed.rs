@@ -4,6 +4,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
+mod language;
 mod themes;
 
 pub(super) fn allowed() -> Result<()> {
@@ -19,11 +20,12 @@ enum Kind {
     Themes,
     Icons,
     RustSnippets,
+    Make,
 }
 
 pub(super) struct Item {
     id: &'static str,
-    title: &'static str,
+    upstream_name: &'static str,
     pub(super) version: &'static str,
     repo: &'static str,
     revision: &'static str,
@@ -33,7 +35,7 @@ pub(super) struct Item {
 static CATALOG: &[Item] = &[
     Item {
         id: "catppuccin",
-        title: "Catppuccin",
+        upstream_name: "Catppuccin",
         version: "0.2.27",
         repo: "catppuccin/zed",
         revision: "4314cb05c74d141b7962290a41d6087e8c0ad02f",
@@ -42,7 +44,7 @@ static CATALOG: &[Item] = &[
     },
     Item {
         id: "catppuccin-icons",
-        title: "Catppuccin Icons",
+        upstream_name: "Catppuccin Icons",
         version: "1.24.0",
         repo: "catppuccin/zed-icons",
         revision: "f695ec0d81d53d6776471c3d3cad702cf11670e3",
@@ -51,12 +53,21 @@ static CATALOG: &[Item] = &[
     },
     Item {
         id: "rust-snippets",
-        title: "Rust Snippets",
+        upstream_name: "Rust Snippets",
         version: "0.1.0",
         repo: "bobbymannino/rust-snippets-for-zed",
         revision: "e41a43f39f507930c10236237b349a22ac51afa0",
         digest: "aed0d8cf8ab0771c50a3fdbf6d18b5aeb958381b36f69f56790599e7e8d612e2",
         kind: Kind::RustSnippets,
+    },
+    Item {
+        id: "make",
+        upstream_name: "Make",
+        version: "1.1.2",
+        repo: "caius/zed-make",
+        revision: "f7c5052790c20b4ec2aad87f28fc85860d151443",
+        digest: "87fbe5a7fcdcd6a1a509310885ae143cd7d60c57a576d99f8abf08f2182fad87",
+        kind: Kind::Make,
     },
 ];
 
@@ -89,6 +100,7 @@ impl Item {
         match self.kind {
             Kind::Themes => crate::tr!("marketplace-zed-colors"),
             Kind::Icons => crate::tr!("marketplace-zed-icons"),
+            Kind::Make => crate::tr!("marketplace-zed-make"),
             Kind::RustSnippets => crate::tr!("marketplace-zed-snippets"),
         }
     }
@@ -97,7 +109,7 @@ impl Item {
             namespace: "zed-catalog".into(),
             name: self.id.into(),
             version: self.version.into(),
-            display_name: Some(self.title.into()),
+            display_name: Some(self.upstream_name.into()),
             description: Some(self.summary()),
             download_count: None,
             average_rating: None,
@@ -112,10 +124,11 @@ impl Item {
     }
     pub(super) fn preview(&self) -> Value {
         let c = match self.kind {
-            Kind::Themes => json!({"themes":[{"label":self.title}]}),
-            Kind::Icons => json!({"iconThemes":[{"label":self.title}]}),
+            Kind::Make => json!({"languages":[{"id":"make"}],"wasmGrammars":[{"language":"make"}]}),
+            Kind::Themes => json!({"themes":[{"label":self.upstream_name}]}),
+            Kind::Icons => json!({"iconThemes":[{"label":self.upstream_name}]}),
             Kind::RustSnippets => {
-                json!({"editorSnippets":[{"language":"rust","label":self.title}]})
+                json!({"editorSnippets":[{"language":"rust","label":self.upstream_name}]})
             }
         };
         json!({"contributes":c})
@@ -124,7 +137,7 @@ impl Item {
         let release = self.entry();
         let body = format!(
             "## {}\n\n{}\n\n{}\n\n[{} @ {}]({}) · MIT",
-            self.title,
+            self.upstream_name,
             self.summary(),
             crate::tr!("marketplace-zed-notice"),
             self.repo,
@@ -156,6 +169,7 @@ impl Item {
             toml::from_str(std::str::from_utf8(&source.read("extension.toml")?)?)?;
         ensure!(
             manifest.get("id").and_then(|v| v.as_str()) == Some(self.id)
+                && manifest.get("name").and_then(|v| v.as_str()) == Some(self.upstream_name)
                 && manifest.get("version").and_then(|v| v.as_str()) == Some(self.version)
                 && manifest.get("schema_version").and_then(|v| v.as_integer()) == Some(1),
             "Unexpected Zed extension identity"
@@ -171,6 +185,7 @@ impl Item {
         out.put("LICENSE", &source.read("LICENSE")?)?;
         out.put("SOURCE", self.repository().as_bytes())?;
         let contributions = match self.kind {
+            Kind::Make => language::make(&mut source, &mut out, &manifest)?,
             Kind::Themes => themes::colors(&mut source, &mut out)?,
             Kind::Icons => {
                 out.put("icons.LICENSE", include_bytes!("zed/icons.LICENSE"))?;
@@ -182,7 +197,7 @@ impl Item {
                 json!({"editorSnippets":entries})
             }
         };
-        let manifest = json!({"format":1,"api_version":1,"id":self.entry().id(),"name":self.title,"version":self.version,"description":manifest.get("description").and_then(|v|v.as_str()),"runtime":"declarative","contributes":contributions});
+        let manifest = json!({"format":1,"api_version":1,"id":self.entry().id(),"name":self.upstream_name,"version":self.version,"description":manifest.get("description").and_then(|v|v.as_str()),"runtime":"declarative","contributes":contributions});
         out.put("extension.yaml", &serde_json::to_vec(&manifest)?)?;
         out.0.finish()?.rewind()?;
         Ok(())
@@ -280,6 +295,7 @@ mod tests {
             assert!(crate::updates::managed(root, &entry));
             assert!(installed(tmp.path()).contains_key(&entry.id()));
             match item.kind {
+                Kind::Make => language::verify(tmp.path(), &package)?,
                 Kind::Themes => {
                     let themes = ThemeSource::discover(root, None)?;
                     assert_eq!(themes.len(), 8);

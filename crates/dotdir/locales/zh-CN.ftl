@@ -2083,3 +2083,4 @@ marketplace-zed-icons = 彩色和单色的文件与文件夹图标。
 marketplace-zed-snippets = 打开 Rust 文件，按 F1 按名称或前缀搜索代码片段。
 marketplace-zed-notice = DotDir 直接从链接的版本导入支持的数据。更新经审核后提供。不会运行 Zed 扩展代码。
 editor-insert-snippet = 插入代码片段“{ $name }”（{ $prefix }）
+marketplace-zed-make = 高亮 Makefile、缩进命令并通过“转到符号”跳转至目标。使用已审核的 WebAssembly 解析器，无需语言服务器。

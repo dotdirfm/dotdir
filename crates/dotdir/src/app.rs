@@ -1084,6 +1084,10 @@ impl DotDir {
                 crate::detection::user_language(p, &self.resource_setting(p, "files.associations")?)
             })
             .or_else(|| {
+                let parser = self.grammars.parser_name(name, None);
+                if self.native_services.grammars.contains_key(parser) {
+                    return Some(parser.to_owned());
+                }
                 if self.config_catalog.languages.language(name).is_some()
                     || extension_adapter::language_id(name) != "plaintext"
                     || self.config_catalog.json.language(name).is_some()

@@ -212,7 +212,12 @@ impl DotDir {
             show_keystrokes: self.keystrokes.enabled,
             inlay_hints: supports(|p| p.inlay_hints),
             signature_help: supports(|p| p.signature_help) && editable.is_some(),
-            document_symbols: supports(|p| p.document_symbols),
+            document_symbols: supports(|p| p.document_symbols)
+                || document.is_some_and(|d| {
+                    self.native_services
+                        .grammars
+                        .contains_key(d.editor_language())
+                }),
             workspace_symbols: supports(|p| p.workspace_symbols),
             document_colors: supports(|p| p.document_colors),
             call_hierarchy: supports(|p| p.call_hierarchy),

@@ -12,6 +12,7 @@ mod activation;
 mod app;
 mod editor_snippets;
 mod translated_actions;
+mod wasm_grammars;
 mod archive {
     pub(crate) use dotdir_storage::archive::*;
 }

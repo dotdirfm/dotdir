@@ -145,6 +145,7 @@ fn support(key: &str, section: &str) -> Support {
         | "languageService"
         | "fileRecommendations"
         | "jsonValidation"
+        | "wasmGrammars"
         | "treeSitterGrammars"
         | "grammars"
         | "commands"

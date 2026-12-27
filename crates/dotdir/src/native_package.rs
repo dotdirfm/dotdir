@@ -765,6 +765,7 @@ pub(crate) fn provider_launch(
 /// Registrations come from one policy-filtered, signature-verified refresh.
 #[derive(Default)]
 pub(crate) struct Services {
+    pub grammars: crate::wasm_grammars::Catalog,
     entries: Vec<(Service, Providers, serde_json::Value)>,
     remotes: std::collections::BTreeMap<String, (RemoteProtocol, Service)>,
 }
@@ -855,6 +856,26 @@ impl Services {
             } else {
                 enabled.iter().any(|entry| entry.eq_ignore_ascii_case(id))
             };
+            if active && manifest["dotdirManifestSha256"].is_string() {
+                for rule in manifest["contributes"]["wasmGrammars"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(16)
+                {
+                    let Some(language) = rule["language"].as_str() else {
+                        continue;
+                    };
+                    if !result.grammars.contains_key(language) {
+                        match crate::wasm_grammars::load(root, language) {
+                            Ok(grammar) => {
+                                result.grammars.insert(language.to_owned(), grammar);
+                            }
+                            Err(e) => diagnostic(format!("{id}: {e:#}")),
+                        }
+                    }
+                }
+            }
             if !active
                 || !manifest["dotdirNative"].is_object()
                 || !manifest["dotdirManifestSha256"].is_string()

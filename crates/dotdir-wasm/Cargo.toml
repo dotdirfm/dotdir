@@ -4,13 +4,23 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+default = ["worker"]
+worker = ["dep:wasmtime", "dep:dotdir-provider-api", "dep:serde", "dep:serde_json"]
+grammars = ["dep:tree-sitter"]
+
 [dependencies]
+tree-sitter = { version = "0.26", features = ["wasm"], optional = true }
 anyhow.workspace = true
-dotdir-provider-api = { path = "../dotdir-provider-api" }
-serde.workspace = true
-serde_json.workspace = true
-wasmtime = { version = "51", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "cache"] }
+dotdir-provider-api = { optional = true, path = "../dotdir-provider-api" }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+wasmtime = { optional = true, version = "51", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "cache"] }
 
 [dev-dependencies]
 tempfile = "3"
 wat = "1"
+
+[[test]]
+name = "commands"
+required-features = ["worker"]

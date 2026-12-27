@@ -43,3 +43,9 @@ Open **F11 → Zed**. Select Catppuccin or Catppuccin Icons, install the package
 Install and enable Rust Snippets, open a Rust document for editing, then press F1 and search for a prefix such as `let-vec`. Select the snippet and use Tab to move through its placeholders.
 
 Update checks consult the reviewed versions included in DotDir. There is no background polling of upstream repositories. Remove an imported package from **F11 → Installed**. Managed marketplace configurations exclude the upstream catalog.
+
+## Makefiles
+
+Install and enable **Make** under **F11 → Zed**. Open a Makefile or a file ending in `.mk` or `.mak`. F3 and F4 use the same highlighting engine. In the editor, press Enter after a target for recipe indentation. Use **Go to Symbol in File** to jump to targets. DotDir prefers an existing language server for symbols. This package runs no language server, build command or Zed extension component.
+
+The importer downloads the pinned parser from the [tree-sitter-make v1.1.1 release](https://github.com/tree-sitter-grammars/tree-sitter-make/releases/tag/v1.1.1). The installed package uses the same [grammar contribution](wasm-extensions.md#tree-sitter-grammars) as a DotDir-authored package. Removing or disabling the extension removes its parser registration on the next inventory refresh.

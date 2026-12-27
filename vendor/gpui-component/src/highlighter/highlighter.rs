@@ -133,6 +133,7 @@ pub struct SyntaxHighlighter {
     /// The last parsed source text.
     text: Rope,
     parser: Parser,
+    isolated_parser: bool,
     /// The last parsed tree.
     tree: Option<Tree>,
 
@@ -493,6 +494,7 @@ impl SyntaxHighlighter {
             local_ref_capture_index: None,
             text: Rope::new(),
             parser: Parser::new(),
+            isolated_parser: false,
             tree: None,
             injection_layers: Vec::new(),
         }
@@ -584,6 +586,7 @@ impl SyntaxHighlighter {
             local_ref_capture_index,
             text: Rope::new(),
             parser,
+            isolated_parser: config.parser_constructor.is_some(),
             tree: None,
             injection_layers: Vec::new(),
         })
@@ -670,6 +673,21 @@ impl SyntaxHighlighter {
             return true;
         }
 
+        let timeout = if self.isolated_parser {
+            if text.len() > 2 * 1024 * 1024 {
+                self.tree = None;
+                self.text = text.clone();
+                self.parser.reset();
+                return true;
+            }
+            Some(
+                timeout
+                    .unwrap_or(Duration::from_millis(250))
+                    .min(Duration::from_millis(250)),
+            )
+        } else {
+            timeout
+        };
         // If there's no grammar for the language, just update the text.
         if self.parser.language().is_none() {
             self.text = text.clone();
@@ -726,6 +744,7 @@ impl SyntaxHighlighter {
         );
 
         if timed_out || new_tree.is_none() {
+            self.parser.reset();
             // Restore the old tree so highlighting continues with stale data.
             self.tree = Some(old_tree);
             self.text = text.clone();
