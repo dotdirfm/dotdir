@@ -65,6 +65,7 @@ mod document_service;
 mod file_launch;
 mod filesystem_service;
 use file_launch::LaunchTarget;
+mod argument_picker;
 mod code_lenses;
 pub(crate) mod comments;
 pub(crate) mod custom_editors;
@@ -552,6 +553,8 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Arguments(Box<argument_picker::Picker>),
+    CopyOutput(String, Vec<dotdir_provider_api::component::OutputSection>),
     Notebook(Vec<notebooks::Choice>),
     Debug(Vec<debug_sessions::Choice>),
     Task(task_picker::Pending),

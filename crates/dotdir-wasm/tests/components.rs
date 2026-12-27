@@ -150,7 +150,41 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         assert_eq!(command, binary);
         assert_eq!(json!(args), case["args"]);
     }
-    let module = STANDARD.encode(std::fs::read(std::env::var("DOTDIR_TEST_ZED_GRANTS")?)?);
+    let guest = std::fs::read(std::env::var("DOTDIR_TEST_ZED_GRANTS")?)?;
+    let slash = |id: &str, complete: bool, args: Vec<String>| {
+        request(
+            World::Zed,
+            &guest,
+            Operation::Arguments {
+                spec: dotdir_provider_api::component::ArgumentSpec {
+                    description: "Insert city".into(),
+                    tooltip: "City".into(),
+                    required: true,
+                },
+                id: id.into(),
+                args,
+                complete,
+            },
+            &Cancellation::default(),
+        )
+    };
+    let args = || vec!["東京".into(), "San José".into()];
+    assert!(
+        matches!(slash("city",true,args())?,Reply::Suggestions{items} if items[0].label=="Insert city" && items[0].text=="東京 San José" && items[0].run)
+    );
+    assert!(
+        matches!(slash("city",false,args())?,Reply::Output{text,sections} if text=="東京|San José" && sections[0].label=="City" && text[sections[0].range.clone()]==text)
+    );
+    assert!(matches!(slash("city",true,vec![])?,Reply::Suggestions{items} if items.is_empty()));
+    assert!(slash("city", false, vec![]).is_err());
+    assert!(slash("split", false, args()).is_err());
+    assert!(
+        slash("error", false, args())
+            .unwrap_err()
+            .to_string()
+            .contains("guest rejected input")
+    );
+    let module = STANDARD.encode(guest);
     use dotdir_provider_api::component::{LabelInput, LabelTarget};
     for (target, expected) in [
         (LabelTarget::Symbols, "é"),

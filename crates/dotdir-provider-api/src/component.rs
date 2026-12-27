@@ -29,6 +29,12 @@ pub enum Operation {
         target: LabelTarget,
         items: Vec<LabelInput>,
     },
+    Arguments {
+        id: String,
+        spec: ArgumentSpec,
+        args: Vec<String>,
+        complete: bool,
+    },
     Command {
         id: String,
         settings: Value,
@@ -58,6 +64,13 @@ pub enum Reply {
     },
     Configuration {
         settings: Option<Value>,
+    },
+    Suggestions {
+        items: Vec<Suggestion>,
+    },
+    Output {
+        text: String,
+        sections: Vec<OutputSection>,
     },
     Message {
         text: String,
@@ -140,5 +153,65 @@ impl CodeLabel {
         }
         text.get(self.filter.clone())?;
         Some(text)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ArgumentSpec {
+    pub description: String,
+    #[serde(default)]
+    pub tooltip: String,
+    #[serde(default)]
+    pub required: bool,
+}
+impl ArgumentSpec {
+    pub fn valid(&self) -> bool {
+        !self.description.trim().is_empty()
+            && self.description.len() <= 1024
+            && self.tooltip.len() <= 1024
+    }
+    pub fn accepts(&self, args: &[String], complete: bool) -> bool {
+        self.valid()
+            && args.len() <= 64
+            && args.iter().map(String::len).sum::<usize>() <= 8192
+            && (complete || !self.required || args.iter().any(|arg| !arg.is_empty()))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub label: String,
+    pub text: String,
+    pub run: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OutputSection {
+    pub label: String,
+    pub range: std::ops::Range<usize>,
+}
+impl Reply {
+    pub fn valid_arguments(&self, complete: bool) -> bool {
+        match self {
+            Self::Suggestions { items } => {
+                complete
+                    && items.len() <= 128
+                    && items.iter().all(|i| {
+                        !i.label.trim().is_empty()
+                            && i.label.len() <= 512
+                            && i.text.len() <= 4096
+                            && !i.text.chars().chain(i.label.chars()).any(char::is_control)
+                    })
+            }
+            Self::Output { text, sections } => {
+                !complete
+                    && text.len() <= 1024 * 1024
+                    && sections.len() <= 128
+                    && sections
+                        .iter()
+                        .all(|s| s.label.len() <= 512 && text.get(s.range.clone()).is_some())
+            }
+            _ => false,
+        }
     }
 }

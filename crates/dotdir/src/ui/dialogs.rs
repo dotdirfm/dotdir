@@ -1226,12 +1226,13 @@ impl DotDir {
                 content = content.child(self.prompt_content(&mut footer, form, cx))
             }
             Modal::QuickPick { request, action } => {
+                let label = if matches!(action, crate::app::QuickPickAction::Arguments(_)) {
+                    tr_static!("command-arguments-label")
+                } else {
+                    tr_static!("dialogs-render-modal-search")
+                };
                 content = content
-                    .child(self.input_label(
-                        tr_static!("dialogs-render-modal-search"),
-                        &self.dialog_input,
-                        cx,
-                    ))
+                    .child(self.input_label(label, &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input));
                 let indices = action.matches(request, &self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));

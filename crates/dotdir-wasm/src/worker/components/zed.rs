@@ -59,7 +59,12 @@ enum Download {
 }
 
 fn request(s: &mut State, req: HostRequest) -> Result<serde_json::Value, String> {
-    if s.calls >= 16 || matches!(s.operation, Operation::Command { .. }) {
+    if s.calls >= 16
+        || matches!(
+            s.operation,
+            Operation::Command { .. } | Operation::Arguments { .. }
+        )
+    {
         return Err("Component service denied".into());
     }
     s.calls += 1;
@@ -184,6 +189,16 @@ struct Output {
     sections: Vec<Section>,
 }
 
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct Completion {
+    label: String,
+    #[component(name = "new-text")]
+    text: String,
+    #[component(name = "run-command")]
+    run: bool,
+}
+
 fn configuration(result: Option<String>) -> Result<Reply> {
     let settings = result
         .map(|s| serde_json::from_str::<serde_json::Value>(&s))
@@ -236,12 +251,54 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
                 .map_err(anyhow::Error::msg)?;
             configuration(result)
         }
-        Operation::Command { id, .. } => {
-            let command = Slash {
+        Operation::Command { id, .. } | Operation::Arguments { id, .. } => {
+            use dotdir_provider_api::component::{OutputSection, Suggestion};
+            let mut command = Slash {
                 name: id.clone(),
                 description: String::new(),
                 tooltip: String::new(),
                 requires_argument: false,
+            };
+            let mut arguments = Vec::new();
+            let structured = if let Operation::Arguments {
+                spec,
+                args,
+                complete,
+                ..
+            } = &store.data().operation
+            {
+                ensure!(spec.accepts(args, *complete), "Invalid command arguments");
+                command.description = spec.description.clone();
+                command.tooltip = spec.tooltip.clone();
+                command.requires_argument = spec.required;
+                arguments = args.clone();
+                if *complete {
+                    let func = instance
+                        .get_typed_func::<(Slash, Vec<String>), (Result<Vec<Completion>, String>,)>(
+                            &mut *store,
+                            "complete-slash-command-argument",
+                        )?;
+                    let entries = func
+                        .call(store, (command, arguments))?
+                        .0
+                        .map_err(anyhow::Error::msg)?;
+                    let reply = Reply::Suggestions {
+                        items: entries
+                            .into_iter()
+                            .take(128)
+                            .map(|c| Suggestion {
+                                label: c.label,
+                                text: c.text,
+                                run: c.run,
+                            })
+                            .collect(),
+                    };
+                    ensure!(reply.valid_arguments(true), "Invalid command completion");
+                    return Ok(reply);
+                }
+                true
+            } else {
+                false
             };
             type SlashArgs = (Slash, Vec<String>, Option<Resource<Worktree>>);
             let run = instance.get_typed_func::<SlashArgs, (Result<Output, String>,)>(
@@ -249,18 +306,25 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
                 "run-slash-command",
             )?;
             let out = run
-                .call(store, (command, vec![], None))?
+                .call(store, (command, arguments, None))?
                 .0
                 .map_err(anyhow::Error::msg)?;
-            for section in out.sections {
-                ensure!(
-                    section.range.start <= section.range.end
-                        && section.range.end as usize <= out.text.len()
-                        && section.label.len() <= 4096,
-                    "Invalid slash command section"
-                );
+            let reply = Reply::Output {
+                text: out.text,
+                sections: out
+                    .sections
+                    .into_iter()
+                    .map(|s| OutputSection {
+                        label: s.label,
+                        range: s.range.start as usize..s.range.end as usize,
+                    })
+                    .collect(),
+            };
+            ensure!(reply.valid_arguments(false), "Invalid slash command output");
+            if !structured && let Reply::Output { text, .. } = reply {
+                return Ok(Reply::Message { text });
             }
-            Ok(Reply::Message { text: out.text })
+            Ok(reply)
         }
         Operation::LanguageServer { id, .. } => {
             let id = id.clone();

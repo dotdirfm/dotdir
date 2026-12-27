@@ -206,6 +206,34 @@ impl Component {
             .map_err(anyhow::Error::msg)
     }
 
+    pub(crate) fn arguments(
+        &self,
+        binary: &Path,
+        id: String,
+        spec: dotdir_provider_api::component::ArgumentSpec,
+        args: Vec<String>,
+        complete: bool,
+        stop: &Cancellation,
+    ) -> Result<Reply> {
+        ensure!(
+            self.declaration.world == World::Zed,
+            "Expected a Zed component"
+        );
+        let reply = self.request(
+            binary,
+            Operation::Arguments {
+                id,
+                spec,
+                args,
+                complete,
+            },
+            stop,
+            None,
+        )?;
+        ensure!(reply.valid_arguments(complete), "Invalid argument response");
+        Ok(reply)
+    }
+
     pub(crate) fn command(
         &self,
         binary: &Path,

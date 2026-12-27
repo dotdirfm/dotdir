@@ -5976,3 +5976,22 @@ component-server-error = Could not configure language server
 component-server-invalid-override = Set the language server path to an absolute, executable file.
 # Editor status on failed server discovery. $binary is the command name and $setting is the user setting for its path.
 component-server-missing = Could not find { $binary }. Check server setup in Extensions (F11) or set { $setting } to its absolute path.
+
+# Input label in the extension command picker where users supply arguments.
+command-arguments-label = Arguments
+# Command picker action to execute with the current argument text.
+command-arguments-run = Run command
+# Shown when the user has to enter arguments before running the command.
+command-arguments-required = Enter an argument or choose a suggestion.
+# Shown while waiting for the extension to return output.
+command-arguments-running = Running command…
+# Shown when trust, registration or workspace changes invalidate the picker.
+command-arguments-unavailable = Command unavailable. Check workspace trust and enabled extensions.
+# Shown in the picker for invalid or oversized command arguments.
+command-arguments-invalid = Check the arguments and close any open quotes.
+# Command picker error heading when execution or completion fails.
+command-arguments-failed = Extension command failed
+# First output picker action copies the complete command response.
+command-output-copy = Copy all output
+# Output picker instructions for copying a single section of a command result.
+command-output-explanation = Choose a section to copy its contents.

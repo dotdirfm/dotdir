@@ -34,6 +34,14 @@ impl DotDir {
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
         self.native_panels.clear();
+        if let Some(Modal::QuickPick {
+            action: QuickPickAction::Arguments(picker),
+            request,
+        }) = &mut self.modal
+        {
+            picker.retire();
+            request.items.clear();
+        }
         self.native_commands = Default::default();
         self.guest_lifetime = Arc::new(());
         self.test_explorer.clear_guests();
