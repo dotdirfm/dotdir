@@ -673,7 +673,11 @@ impl LanguageServers {
         settings: &crate::extension_adapter::Settings,
         trusted: impl Fn(&Path) -> bool,
     ) {
-        for (service, language) in catalog.native_languages.companions(path) {
+        let Some(primary) = services.primary() else {
+            return;
+        };
+        let companions = catalog.native_languages.companions(&primary.language);
+        for (service, language) in companions {
             if services
                 .buffers
                 .iter()

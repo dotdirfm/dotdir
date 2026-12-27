@@ -44,6 +44,7 @@ pub(crate) struct Service {
     pub version: String,
     pub root: PathBuf,
     pub languages: Vec<Language>,
+    companion_languages: BTreeMap<String, String>,
     project_markers: Vec<String>,
     project_npm_dependencies: Vec<String>,
     pub provider_setting: Option<String>,
@@ -114,8 +115,18 @@ impl Service {
         if !selected.is_empty() {
             languages.retain(|language| selected.contains(language.id.as_str()));
         }
-        if languages.is_empty() {
+        // Companions consume the primary's source language. They need no file
+        // associations and must not register as owners of framework documents.
+        let companion = contribution["role"] == "companion";
+        if languages.is_empty() && !companion {
             return None;
+        }
+        let mut companion_languages = BTreeMap::new();
+        if companion {
+            for id in selected {
+                let wire = contribution["languageIds"][id].as_str().unwrap_or(id);
+                companion_languages.insert(id.to_owned(), wire.to_owned());
+            }
         }
         let strings = |value: &Value| -> Vec<String> {
             value
@@ -140,7 +151,7 @@ impl Service {
         Some(Self {
             id: id.to_owned(),
             key,
-            role: if contribution["role"] == "companion" {
+            role: if companion {
                 Role::Companion
             } else {
                 Role::Primary
@@ -153,6 +164,7 @@ impl Service {
             version: manifest["version"].as_str().unwrap_or_default().to_owned(),
             root: root.to_owned(),
             languages,
+            companion_languages,
             project_markers: strings(&contribution["projectMarkers"]),
             project_npm_dependencies: strings(&contribution["projectNpmDependencies"]),
             provider_setting: contribution["providerSetting"]
@@ -571,6 +583,24 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
         }),
         "Invalid native language list"
     );
+    if let Some(ids) = value.get("languageIds") {
+        ensure!(
+            value["role"] == "companion"
+                && ids.as_object().is_some_and(|ids| {
+                    ids.iter().all(|(from, to)| {
+                        value["languages"]
+                            .as_array()
+                            .is_some_and(|ls| ls.iter().any(|id| id == from))
+                            && to.as_str().is_some_and(|id| {
+                                !id.is_empty()
+                                    && id.len() <= 128
+                                    && !id.contains(char::is_whitespace)
+                            })
+                    })
+                }),
+            "Expected companion language ID mappings for declared languages"
+        );
+    }
     if let Some(markers) = value.get("projectMarkers") {
         ensure!(
             value["role"] == "companion"
@@ -725,10 +755,13 @@ impl Registry {
             .map(|(service, language, _)| (service, language))
     }
 
-    pub fn companions(&self, path: &Path) -> Vec<(&Service, &str)> {
-        self.matches(path, Role::Companion)
-            .into_iter()
-            .map(|(service, language, _)| (service, language))
+    pub fn companions(&self, source_language: &str) -> Vec<(&Service, &str)> {
+        self.services
+            .iter()
+            .filter_map(|service| {
+                let language = service.companion_languages.get(source_language)?;
+                Some((service, language.as_str()))
+            })
             .collect()
     }
 
@@ -901,6 +934,7 @@ impl Service {
                 filenames: vec![],
             })
             .collect(),
+            companion_languages: BTreeMap::new(),
             project_markers: vec![],
             project_npm_dependencies: vec![],
             provider_setting: Some("editor.typescriptProvider".into()),
@@ -1047,12 +1081,48 @@ mod tests {
         );
         assert_eq!(
             registry
-                .companions(Path::new("fixture.fx"))
+                .companions("fixture")
                 .iter()
                 .map(|(s, _)| s.id.as_str())
                 .collect::<Vec<_>>(),
             ["example.companion"]
         );
+    }
+
+    #[test]
+    fn companions_follow_the_original_language_without_claiming_files() -> Result<()> {
+        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/tailwindcss/extension.yaml"
+        ))?;
+        validate_all(&manifest)?;
+        let service =
+            Service::from_manifest("example.companion", Path::new("/tmp"), &manifest).unwrap();
+        let registry = Registry::test(vec![service]);
+        for id in [
+            "javascriptreact",
+            "typescriptreact",
+            "svelte",
+            "vue",
+            "astro",
+            "html",
+            "css",
+        ] {
+            let matches = registry.companions(id);
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].1, id);
+            assert!(registry.by_id(id).is_none());
+        }
+        assert!(registry.language(Path::new("Page.tsx")).is_none());
+        assert!(registry.companions("plaintext").is_empty());
+        manifest["contributes"]["languageService"]["languageIds"] = json!({"astro": "html"});
+        validate_all(&manifest)?;
+        let mapped =
+            Service::from_manifest("example.mapped", Path::new("/tmp"), &manifest).unwrap();
+        let registry = Registry::test(vec![mapped]);
+        assert_eq!(registry.companions("astro")[0].1, "html");
+        manifest["contributes"]["languageService"]["languageIds"] = json!({"rust": "html"});
+        assert!(validate_all(&manifest).is_err());
+        Ok(())
     }
 
     #[test]

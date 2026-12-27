@@ -76,7 +76,9 @@ Each invocation gets a fresh supervised process and store. The worker shares Was
 
 ### Companion discovery and server helpers
 
-Set `contributes.languageService.role` to `companion` to attach alongside a native primary service. Use `projectMarkers` for literal config filenames or `projectNpmDependencies` for exact npm names. When both are set, the first match walking upward from the document wins. Only the nearest `package.json` participates in npm matching, even if it is malformed. The desktop reads a regular file of up to 256 KiB in a trusted directory and checks dependency, dev, peer and optional dependency entries. The guest receives no file access from this rule.
+Set `contributes.languageService.role` to `companion` to attach alongside an active local primary service, including one supplied by VS Code. List the primary document language IDs under `languageService.languages`. A companion receives the original path and source even when the primary works on a generated projection. To change only the companion’s wire ID, supply a mapping such as `languageIds: {astro: html}`. A companion can serve existing language IDs without declaring file associations.
+
+Use `projectMarkers` for literal config filenames or `projectNpmDependencies` for exact npm names. When both are set, the first match walking upward from the document wins. Only the nearest `package.json` participates in npm matching, even if it is malformed. The desktop reads a regular file of up to 256 KiB in a trusted directory and checks dependency, dev, peer and optional dependency entries. The guest receives no file access from this rule.
 
 List helper scripts under `native.component.server.tool.helpers`, for example `[oxide-helper.js]`. The packager records a signed SHA-256 digest per file. Use up to eight top-level files ending in `-helper.js`, each at most 2 MiB. The desktop verifies the helper files with `server.cjs` before launch. Changes to the signed manifest require fresh approval. Helpers that inherit the server's standard output must keep logs off the LSP stream.
 
