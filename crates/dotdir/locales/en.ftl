@@ -5943,3 +5943,6 @@ pane-welcome-reopen = Reopen previous folder
 pane-welcome-open = Open file…
 # Title of an error when the system file chooser on the Welcome screen fails.
 pane-welcome-picker-error = Could not select a file
+
+# F11 catalog description. $owner is the extension ID that selected the listed packages.
+marketplace-collection-by = Extensions selected by { $owner }
