@@ -333,11 +333,28 @@ pub(crate) enum Protocol {
     ExtensionHost,
 }
 
+pub(crate) struct LaunchContext<'a> {
+    pub trusted: bool,
+    pub options: &'a mut Value,
+    pub stop: &'a dotdir_provider_api::Cancellation,
+}
+
+#[cfg(test)]
+impl Launch {
+    pub(crate) fn test_command(mut self) -> Result<Command> {
+        (self.command)(LaunchContext {
+            trusted: true,
+            options: &mut self.options,
+            stop: &Default::default(),
+        })
+    }
+}
+
 pub(crate) struct Launch {
     pub protocol: Protocol,
     pub name: String,
     pub script: Option<Box<dyn FnOnce() -> Result<tempfile::TempPath> + Send>>,
-    pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
+    pub command: Box<dyn FnOnce(LaunchContext) -> Result<Command> + Send>,
     pub options: Value,
     pub uri_aliases: std::collections::BTreeMap<String, String>,
 }
@@ -2201,6 +2218,7 @@ struct Connection {
     extension: String,
     name: String,
     events: Transport,
+    launch_stop: dotdir_provider_api::Cancellation,
     running: Arc<AtomicBool>,
     commands: Arc<RwLock<CommandState>>,
     virtual_workspace: Option<Arc<Workspace>>,
@@ -2210,7 +2228,7 @@ impl Connection {
     fn start(
         id: u64,
         extension: String,
-        launch: Launch,
+        mut launch: Launch,
         project: Project,
         virtual_workspace: Option<Arc<Workspace>>,
         logs: ExtensionLogs,
@@ -2220,6 +2238,7 @@ impl Connection {
         let running = Arc::new(AtomicBool::new(true));
         let commands = Arc::new(RwLock::new(CommandState::default()));
         let log = logs.source(&extension, &format!("{} #{id}", launch.name));
+        let launch_stop = dotdir_provider_api::Cancellation::default();
         let connection = Rc::new(Self {
             protocol: launch.protocol,
             root: project
@@ -2232,13 +2251,20 @@ impl Connection {
             extension,
             name: launch.name.clone(),
             events: Transport::Process(events.clone()),
+            launch_stop: launch_stop.clone(),
             running: running.clone(),
             commands: commands.clone(),
             virtual_workspace: virtual_workspace.clone(),
         });
         std::thread::spawn(move || {
             log.append(&format!("Starting in {}", project.root.display()));
-            let result = (launch.command)().and_then(|mut command| {
+            let result = (launch.command)(LaunchContext {
+                trusted: project.trusted,
+                options: &mut launch.options,
+                stop: &launch_stop,
+            })
+            .and_then(|mut command| {
+                anyhow::ensure!(!launch_stop.cancelled(), "Language server retired");
                 let script = launch.script.map(|load| load()).transpose()?;
                 if let Some(path) = &script {
                     command.arg(path);
@@ -2293,6 +2319,7 @@ impl Connection {
     }
 
     fn stop(&self) {
+        self.launch_stop.cancel();
         if let Some(remote) = self
             .virtual_workspace
             .as_ref()

@@ -220,6 +220,7 @@ impl Instance {
         command: String,
         mut context: Value,
         event: Value,
+        trusted: bool,
     ) -> mpsc::Receiver<Result<ExtensionReply>> {
         let (tx, rx) = mpsc::channel();
         let this = self.clone();
@@ -237,7 +238,13 @@ impl Instance {
                     this.commands.contains(&command) && !this.stop.cancelled(),
                     "Unavailable native command"
                 );
-                let (binary, permissions, digest) = crate::native_package::provider_launch(
+                let policy = crate::policy::current();
+                let crate::native_package::ProviderLaunch {
+                    binary,
+                    permissions,
+                    digest,
+                    component,
+                } = crate::native_package::provider_launch(
                     &this.service.root,
                     &this.service.id,
                     Capability::Commands,
@@ -246,6 +253,27 @@ impl Instance {
                     permissions == this.manifest.permissions && digest == this.digest,
                     "Command registration changed"
                 );
+                if let Some(component) = component {
+                    ensure!(trusted, "Component requires Workspace Trust");
+                    let settings = if permissions.contains(&Permission::Context) {
+                        context["configuration"].take()
+                    } else {
+                        Value::Null
+                    };
+                    ensure!(
+                        Arc::ptr_eq(&policy, &crate::policy::current()),
+                        "Component retired"
+                    );
+                    let message = component.command(&binary, command, settings, &this.stop)?;
+                    ensure!(
+                        !this.stop.cancelled() && Arc::ptr_eq(&policy, &crate::policy::current()),
+                        "Component retired"
+                    );
+                    return Ok(ExtensionReply {
+                        message: Some(message),
+                        ..Default::default()
+                    });
+                }
                 let workspace = context
                     .as_object_mut()
                     .and_then(|o| o.remove("__workspace"));
@@ -332,7 +360,14 @@ send(dict(Ok=dict(message='finished')))
     )?;
     assert_eq!(registered.len(), 1);
     let worker = commands.get("demo.worker").unwrap().clone();
-    let run = || worker.invoke("demo".into(), json!({"__workspace":"/demo"}), Value::Null);
+    let run = || {
+        worker.invoke(
+            "demo".into(),
+            json!({"__workspace":"/demo"}),
+            Value::Null,
+            true,
+        )
+    };
     let result = run();
     for action in ["snapshot", "status", "progress"] {
         let request = rx.recv_timeout(Duration::from_secs(8))?;
@@ -491,4 +526,121 @@ fn queued_service_deadlines_and_claims_are_per_invocation() {
         next.timeout(),
         tr_static!("native-commands-timeout-guest-service-timed-out-after-dispatch")
     );
+}
+
+#[test]
+#[ignore = "scripts/test-components.py runs this with isolated policy state and two real components"]
+fn component_desktop_broker() -> Result<()> {
+    use crate::native_package::{FIXTURE_KEY, hash, sign_fixture};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::fs;
+    let profile = tempfile::tempdir()?;
+    let dir = profile.path().canonicalize()?.join("extensions");
+    let root = dir.join("component").join("extension");
+    let platform = crate::open_vsx::target_platform().unwrap();
+    let bin = root.join("bin").join(platform);
+    fs::create_dir_all(&bin)?;
+    let executable = bin.join(format!("dotdir-component{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(std::env::var("DOTDIR_TEST_WORKER")?, &executable)?;
+    let module = root.join("extension.wasm");
+    fs::copy(std::env::var("DOTDIR_TEST_DOTDIR_COMPONENT")?, &module)?;
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let mut m = json!({
+        "name":"component","publisher":"demo","version":"1.0.0","dotdirPermissions":["context"],
+        "dotdirNative":{"protocol":1,"capabilities":["commands"],"platforms":{(platform):hash(&executable)?},
+            "component":{"world":"dotdir@1.0.0","sha256":hash(&module)?}},
+        "contributes":{"guestCommands":[{"id":"greet","title":"Greet"},{"id":"spin","title":"Spin"}]}
+    });
+    let register = |manifest: &Value| -> Result<_> {
+        sign_fixture(&root, manifest, &pair)?;
+        let mut commands = Commands::default();
+        let registered = commands.register(
+            &Services::discover(&dir, &["demo.component".into()]),
+            Arc::new(|_| panic!("unexpected callback")),
+        )?;
+        assert_eq!(registered.len(), 1);
+        Ok(commands)
+    };
+    let commands = register(&m)?;
+    let worker = commands.get("demo.component").unwrap().clone();
+    let call = |worker: &Arc<Instance>, trusted| -> Result<_> {
+        let result = worker.invoke(
+            "greet".into(),
+            json!({"configuration":{"example.greeting":"Welcome"}}),
+            Value::Null,
+            trusted,
+        );
+        Ok(result.recv_timeout(Duration::from_secs(30))??.message)
+    };
+    assert!(
+        worker
+            .invoke("trap".into(), json!({}), Value::Null, true)
+            .recv_timeout(Duration::from_secs(3))?
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Unavailable native command")
+    );
+    assert!(call(&worker, false).is_err());
+    assert_eq!(call(&worker, true)?.as_deref(), Some("Welcome"));
+    crate::policy::set_test_machine(r#"{"AllowedExtensions":{"demo.component":false}}"#);
+    assert!(call(&worker, true).is_err());
+    crate::policy::set_test_machine("{}");
+    let spinning = worker.invoke("spin".into(), json!({}), Value::Null, true);
+    std::thread::sleep(Duration::from_millis(100));
+    drop(commands);
+    assert!(spinning.recv_timeout(Duration::from_secs(5))?.is_err());
+    assert!(call(&worker, true).is_err());
+    m["dotdirPermissions"] = json!([]);
+    let commands = register(&m)?;
+    let worker = commands.get("demo.component").unwrap();
+    assert_eq!(call(worker, true)?.as_deref(), Some("Hello"));
+    fs::write(&module, b"replacement")?;
+    assert!(call(worker, true).is_err());
+
+    fs::copy(std::env::var("DOTDIR_TEST_ZED_COMPONENT")?, &module)?;
+    m["dotdirNative"]["capabilities"] = json!(["language"]);
+    m["dotdirNative"]["component"] = json!({"world":"zed@0.7.0","sha256":hash(&module)?,"server":{
+        "binary":"vscode-html-language-server","id":"html","args":["--stdio"]}});
+    m["contributes"] = json!({"languages":[{"id":"html","extensions":[".html"]}],
+        "languageService":{"protocol":"lspV1","languages":["html"],"executableSetting":"demo.html.path"}});
+    let service = |manifest: &Value| -> Result<_> {
+        sign_fixture(&root, manifest, &pair)?;
+        let inventory = dotdir_extension_host::discovery::inventory_bytes(&fs::read(
+            root.join("extension.yaml"),
+        )?)?;
+        Ok(
+            crate::native_language::Service::from_manifest("demo.component", &root, &inventory)
+                .unwrap(),
+        )
+    };
+    let mut html = service(&m)?;
+    assert!(html.launch(None).test_command().is_err());
+    let configured = std::env::current_exe()?;
+    html.external_executable = Some(configured.clone());
+    let mut launch = html.launch(None);
+    let stop = Cancellation::default();
+    assert!(
+        (html.launch(None).command)(crate::lsp::LaunchContext {
+            trusted: false,
+            options: &mut json!({}),
+            stop: &stop
+        })
+        .is_err()
+    );
+    let prepared = (launch.command)(crate::lsp::LaunchContext {
+        trusted: true,
+        options: &mut launch.options,
+        stop: &stop,
+    })?;
+    assert_eq!(prepared.get_program(), configured);
+    assert_eq!(prepared.get_args().collect::<Vec<_>>(), ["--stdio"]);
+    assert_eq!(launch.options["provideFormatter"], true);
+    m["dotdirNative"]["component"]["server"]["args"] = json!([]);
+    let mut mismatch = service(&m)?;
+    mismatch.external_executable = Some(configured);
+    assert!(mismatch.launch(None).test_command().is_err());
+    assert!(html.launch(None).test_command().is_err());
+    Ok(())
 }

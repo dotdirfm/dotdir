@@ -195,7 +195,10 @@ impl DotDir {
                         .runtime_value(
                             setting,
                             &self.settings.vscode,
-                            Some(&project.root),
+                            service
+                                .component_digest
+                                .is_none()
+                                .then_some(project.root.as_path()),
                             Some(language),
                             true,
                         )
@@ -215,6 +218,18 @@ impl DotDir {
                     return;
                 }
                 project.trusted = true;
+                if service.component_digest.is_some() {
+                    // The executable path is a desktop-only grant. Never forward it
+                    // to the guest, even under a declared settings prefix.
+                    if let Some(key) = &service.executable_setting {
+                        service.excluded_settings.push(key.clone());
+                    }
+                    service.component_settings = service.preferences(
+                        &self.config_catalog,
+                        &self.settings.vscode,
+                        &project.root,
+                    );
+                }
                 // The connection worker verifies the binary at launch and reports
                 // failures via Notice::Failed. Reused sessions need no disk I/O.
                 let buffer = self

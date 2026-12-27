@@ -132,6 +132,7 @@ impl LanguageServers {
             extension: registration.owner.clone(),
             name: registration.owner.clone(),
             events: Transport::Command(route),
+            launch_stop: Default::default(),
             running: Arc::new(AtomicBool::new(true)),
             commands: Default::default(),
             virtual_workspace: None,

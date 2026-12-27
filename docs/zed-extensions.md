@@ -6,6 +6,10 @@ DotDir has no confirmed permission to use Zed's hosted marketplace as a third-pa
 
 The pilot uses a local list of reviewed revisions. Installations fetch individual sources directly from their upstream repositories. DotDir operates no mirror. An update requires a new review and digest. [Zed's license requirements](https://zed.dev/docs/extensions/publishing/license-requirements) cover multiple licenses and exclude external tools. A listing is insufficient evidence for reuse.
 
+## Executable components
+
+The [signed component worker](wasm-extensions.md#signed-components) can run a limited set of Zed API 0.7.0 operations. Only separately reviewed, signed DotDir packages can register these commands and language servers. The interoperability test builds pinned HTML extension source locally. It adds no executable to the catalog and makes no requests to Zed's hosted registry.
+
 ## Reviewed inputs
 
 All rows below use the [MIT license](https://opensource.org/license/mit). Retain the full copyright and permission notices alongside the installed files, including converted data. Review each new version for additional asset licenses. No endorsement or trademark rights are assumed.

@@ -57,6 +57,8 @@ pub(crate) struct Service {
     pub read_only_workspace: bool,
     pub serve: String,
     pub project_info: Option<String>,
+    pub component_digest: Option<Value>,
+    pub component_settings: Value,
     pub binary_override: Option<PathBuf>,
     pub external_executable: Option<PathBuf>,
 }
@@ -188,6 +190,10 @@ impl Service {
                 .as_str()
                 .filter(|command| !command.is_empty())
                 .map(str::to_owned),
+            component_digest: manifest["dotdirNative"]
+                .get("component")
+                .map(|_| manifest["dotdirManifestSha256"].clone()),
+            component_settings: Value::Null,
             binary_override: None,
             external_executable: None,
         })
@@ -261,7 +267,10 @@ impl Service {
             protocol: crate::lsp::Protocol::Standard,
             name: self.title.clone(),
             script: None,
-            command: Box::new(move || {
+            command: Box::new(move |context| {
+                if let Some(digest) = &service.component_digest {
+                    return crate::native_package::component::launch(&service, digest, context);
+                }
                 let binary = service.binary()?;
                 let mut command = crate::native_package::worker_command(&binary);
                 command.args([dotdir_language_protocol::PROTOCOL, &service.serve]);
@@ -784,6 +793,8 @@ impl Service {
             read_only_workspace: true,
             serve: "serve".into(),
             project_info: Some("custom/projectInfo".into()),
+            component_digest: None,
+            component_settings: Value::Null,
             binary_override: Some(binary),
             external_executable: None,
         }
@@ -1082,7 +1093,7 @@ mod tests {
         std::fs::write(&wrapper, b"fixture").unwrap();
         let mut service = Service::test(wrapper);
         service.external_executable = Some(PathBuf::from("/opt/fixture"));
-        let command = (service.launch(None).command)().unwrap();
+        let command = service.launch(None).test_command().unwrap();
         assert!(command.get_envs().any(|(key, value)| {
             key == "DOTDIR_LOCALE" && value == Some(std::ffi::OsStr::new(dotdir_i18n::locale()))
         }));
@@ -1145,10 +1156,10 @@ mod tests {
         let service = Service::test(executable.clone());
         let launch = service.launch(None);
         std::fs::write(&executable, b"fixture").unwrap();
-        assert_eq!((launch.command)().unwrap().get_program(), executable);
+        assert_eq!(launch.test_command().unwrap().get_program(), executable);
         let launch = service.launch(None);
         std::fs::remove_file(executable).unwrap();
-        assert!((launch.command)().is_err());
+        assert!(launch.test_command().is_err());
     }
 
     #[test]

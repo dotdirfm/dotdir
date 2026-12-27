@@ -43,6 +43,18 @@ def build(inputs, destination, key, public, name="typescript"):
         if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.sig", "extension.json", "extension.yaml"}:
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
+    if "component" in m["native"]:
+        component = m["native"]["component"]
+        if component.get("world") not in {"dotdir@1.0.0", "zed@0.7.0"}:
+            raise ValueError("Unsupported component world")
+        wasm = SOURCE / "extension.wasm"
+        if wasm.is_symlink() or not wasm.is_file() or wasm.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError("Invalid extension.wasm")
+        data = wasm.read_bytes()
+        if not data.startswith(b"\0asm\x0d\0\x01\0"):
+            raise ValueError("Expected a WebAssembly component")
+        component["sha256"] = hashlib.sha256(data).hexdigest()
+        files["extension.wasm"] = wasm
     for folder in inputs:
         target = folder.name
         if (

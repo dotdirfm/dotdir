@@ -7,9 +7,12 @@ publish = false
 [features]
 default = ["worker"]
 worker = ["dep:wasmtime", "dep:dotdir-provider-api", "dep:serde", "dep:serde_json"]
+components = ["worker", "wasmtime/component-model", "dep:wasmparser", "dep:base64"]
 grammars = ["dep:tree-sitter"]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+wasmparser = { version = "0.263", optional = true, default-features = false, features = ["component-model"] }
 tree-sitter = { version = "0.26", features = ["wasm"], optional = true }
 anyhow.workspace = true
 dotdir-provider-api = { optional = true, path = "../dotdir-provider-api" }
@@ -24,3 +27,12 @@ wat = "1"
 [[test]]
 name = "commands"
 required-features = ["worker"]
+
+[[bin]]
+name = "dotdir-component"
+path = "src/component_main.rs"
+required-features = ["components"]
+
+[[test]]
+name = "components"
+required-features = ["components"]

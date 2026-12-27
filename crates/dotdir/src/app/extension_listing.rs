@@ -133,7 +133,12 @@ impl DotDir {
                     tr_static!("extension-listing-queue-extension-command-worker-busy").into();
                 return;
             }
-            worker.invoke(command.clone(), context, event)
+            worker.invoke(
+                command.clone(),
+                context,
+                event,
+                self.guest_workspace_trusted(),
+            )
         } else if let Some(host) = &self.extension_host {
             host.invoke(extension.clone(), command.clone(), context, event)
         } else {

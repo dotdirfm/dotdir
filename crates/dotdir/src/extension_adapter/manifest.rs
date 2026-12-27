@@ -842,7 +842,7 @@ impl Extension {
             protocol: crate::lsp::Protocol::ExtensionHost,
             name: self.title.clone(),
             script: Some(Box::new(move || adapter::program(adapter_root.as_deref()))),
-            command: Box::new(move || {
+            command: Box::new(move |_| {
                 for root in &roots {
                     crate::open_vsx::check_host_package(root)?;
                 }

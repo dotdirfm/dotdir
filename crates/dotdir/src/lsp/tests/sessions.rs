@@ -14,6 +14,7 @@ fn peer(id: u64) -> (Rc<Connection>, mpsc::Receiver<Event>) {
         events: Transport::Process(events),
         documents: Cell::new(0),
         idle_until: Cell::new(None),
+        launch_stop: Default::default(),
         running: Arc::new(AtomicBool::new(true)),
         commands: Default::default(),
         virtual_workspace: None,

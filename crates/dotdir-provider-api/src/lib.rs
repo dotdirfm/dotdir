@@ -367,3 +367,4 @@ impl<I: Read, O: Write> Guest<I, O> {
         self.call(json!({"storage":request}))
     }
 }
+pub mod component;

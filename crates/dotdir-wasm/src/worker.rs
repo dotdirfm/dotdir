@@ -333,3 +333,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(feature = "components")]
+pub mod components;

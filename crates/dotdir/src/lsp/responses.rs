@@ -1,5 +1,33 @@
 use super::*;
 
+// StandardConfiguration already sends changes for every section. A session
+// has one immutable root. Changing workspace folders starts a new session.
+fn supported_workspace_events(registrations: &Value) -> bool {
+    registrations.as_array().is_some_and(|items| {
+        !items.is_empty()
+            && items.iter().all(|item| {
+                matches!(
+                    item["method"].as_str(),
+                    Some(
+                        "workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders"
+                    )
+                )
+            })
+    })
+}
+
+#[test]
+fn accepts_only_implemented_workspace_registrations() {
+    let folders = json!({"id":"html","method":"workspace/didChangeWorkspaceFolders"});
+    assert!(supported_workspace_events(
+        &json!([folders,{"method":"workspace/didChangeConfiguration"}])
+    ));
+    assert!(!supported_workspace_events(
+        &json!([folders,{"method":"textDocument/formatting"}])
+    ));
+    assert!(!supported_workspace_events(&json!([])));
+}
+
 impl Server {
     pub(super) fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
         if let Some(method) = message["method"].as_str() {
@@ -304,16 +332,13 @@ impl Server {
                         .collect();
                     self.respond(&message, Value::Array(values))?;
                 }
-                // StandardConfiguration already sends changes for every section.
                 "client/registerCapability"
-                    if message["params"]["registrations"]
-                        .as_array()
-                        .is_some_and(|rs| {
-                            !rs.is_empty()
-                                && rs
-                                    .iter()
-                                    .all(|r| r["method"] == "workspace/didChangeConfiguration")
-                        }) =>
+                    if supported_workspace_events(&message["params"]["registrations"]) =>
+                {
+                    self.respond(&message, Value::Null)?
+                }
+                "client/unregisterCapability"
+                    if supported_workspace_events(&message["params"]["unregisterations"]) =>
                 {
                     self.respond(&message, Value::Null)?
                 }
