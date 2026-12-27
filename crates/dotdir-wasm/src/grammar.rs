@@ -71,3 +71,16 @@ fn creates_a_store_on_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+#[ignore = "requires the reviewed tree-sitter-make v1.1.1 module"]
+fn parses_make_with_static_wasmtime() -> Result<()> {
+    let bytes = std::fs::read(std::env::var("DOTDIR_TEST_MAKE_WASM")?)?;
+    let make = language("make", &bytes)?;
+    let mut parser = parser()?;
+    parser.set_language(&make)?;
+    let tree = parser.parse("build:\n\techo built\n", None).unwrap();
+    assert!(!tree.root_node().has_error());
+    assert!(tree.root_node().to_sexp().contains("(rule "));
+    Ok(())
+}
