@@ -1,5 +1,5 @@
 use super::*;
-use crate::wasm_grammars::{FILES, MAKE};
+use crate::wasm_grammars::{FILES, reviewed::MAKE};
 
 const PARSER: &str = "https://github.com/tree-sitter-grammars/tree-sitter-make/releases/download/v1.1.1/tree-sitter-make.wasm";
 

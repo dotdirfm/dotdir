@@ -204,6 +204,14 @@ pub(crate) fn inventory_compatible(root: &Path, observed: &serde_json::Value) ->
 fn signed_manifest(root: &Path, key: &[u8]) -> Result<serde_json::Value> {
     signed_payload(root, key, DOMAIN)
 }
+pub(crate) fn verify_grammar_manifest(root: &Path, observed: &serde_json::Value) -> Result<()> {
+    let signed = signed_payload(root, &publisher_key()?, b"dotdir.grammar.package.v1\0")?;
+    ensure!(
+        &signed == observed,
+        "Grammar manifest changed during discovery"
+    );
+    Ok(())
+}
 pub(crate) fn adapter_manifest(root: &Path) -> Result<serde_json::Value> {
     signed_payload(root, &publisher_key()?, b"dotdir.vscode.adapter.v1\0")
 }
@@ -896,7 +904,7 @@ impl Services {
                         continue;
                     };
                     if !result.grammars.contains_key(language) {
-                        match crate::wasm_grammars::load(root, language) {
+                        match crate::wasm_grammars::load(root, manifest, rule) {
                             Ok(grammar) => {
                                 result.grammars.insert(language.to_owned(), grammar);
                             }

@@ -21,15 +21,7 @@ pub const FILES: [&str; 6] = [
     "brackets.scm",
     "outline.scm",
 ];
-// Keep the approval independent of the manifest. See docs/zed-extensions.md.
-pub const MAKE: [&str; 6] = [
-    "1254d1e5787be8bb944d55d1f6552b6b2b7908272ed498013bfdc07bd7d042dd",
-    "f4d32eac2883fc12beb68e17986e52929019c5336fb1e77ac3d2d885a32972c4",
-    "31ba605b65ddeb592b083cf976a84b7d7096e4434fba9dd94715888bca34e36f",
-    "6ba2a38888f79b9801f96ce34cd28db4357fb1aab0fac483d42293ede9906de4",
-    "50acedcb957090379cd21761a617b5f44ebff2ceefda68b3d12119b3dfc51521",
-    "c14c6de048cb71ff738f7682c71cca50dd10340f612b2a0bcca2758b56d11cb7",
-];
+pub(crate) mod reviewed;
 pub type Catalog = BTreeMap<String, Arc<Grammar>>;
 static CURRENT: LazyLock<RwLock<Catalog>> = LazyLock::new(Default::default);
 pub fn find(id: &str) -> Option<Arc<Grammar>> {
@@ -39,6 +31,7 @@ pub fn publish(catalog: &Catalog) {
     *CURRENT.write().unwrap() = catalog.clone();
 }
 pub struct Grammar {
+    revision: Value,
     pub config: GrammarConfig,
     pub editing: Value,
     pub hard_tabs: bool,
@@ -46,19 +39,55 @@ pub struct Grammar {
     indent: Query,
     outline: Query,
 }
-pub fn load(root: &Path, id: &str) -> Result<Arc<Grammar>> {
-    let hashes = match id {
-        "make" => MAKE,
-        _ => anyhow::bail!("Unreviewed parser {id}"),
-    };
-    let root = root.canonicalize()?;
-    let dir = root.join("grammars").join(id).canonicalize()?;
+pub fn load(root: &Path, manifest: &Value, rule: &Value) -> Result<Arc<Grammar>> {
+    let id = rule["language"].as_str().context("Missing language")?;
     ensure!(
-        dir.starts_with(&root),
-        "Grammar directory escapes its package"
+        !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+        "Invalid grammar id"
+    );
+    let (symbol, hashes) = if let Some(files) = rule.get("files") {
+        crate::native_package::verify_grammar_manifest(root, manifest)?;
+        ensure!(
+            manifest["contributes"]["wasmGrammars"]
+                .as_array()
+                .is_some_and(|rules| rules.contains(rule))
+                && manifest["contributes"]["languages"]
+                    .as_array()
+                    .is_some_and(|languages| languages.iter().any(|l| l["id"] == id)),
+            "Undeclared grammar"
+        );
+        (
+            rule["parser"].as_str().context("Missing parser symbol")?,
+            files.clone(),
+        )
+    } else {
+        (id, reviewed::bundle(id).context("Unreviewed parser")?)
+    };
+    let pins = hashes.as_object().context("Missing file digests")?;
+    ensure!(
+        pins.keys().all(|n| FILES.contains(&n.as_str())),
+        "Unknown grammar file"
+    );
+    let root = root.canonicalize()?;
+    let dir = root.join("grammars").join(id);
+    ensure!(
+        dir.canonicalize()? == dir,
+        "Grammar directory is redirected"
     );
     let mut files = Vec::new();
-    for (name, expected) in FILES.into_iter().zip(hashes) {
+    for (index, name) in FILES.into_iter().enumerate() {
+        if index >= 3 && !pins.contains_key(name) {
+            files.push(Vec::new());
+            continue;
+        }
+        let expected = pins
+            .get(name)
+            .and_then(Value::as_str)
+            .context("Missing file digest")?;
         let size = if name == "parser.wasm" {
             dotdir_wasm::grammar::MAX_MODULE
         } else {
@@ -71,18 +100,17 @@ pub fn load(root: &Path, id: &str) -> Result<Arc<Grammar>> {
         );
         files.push(bytes);
     }
-    // Each language currently has one approved revision. Reuse it only after
-    // verifying all files again, including query changes and missing assets.
-    if let Some(active) = find(id) {
+    let revision = json!([symbol, hashes]);
+    if let Some(active) = find(id).filter(|g| g.revision == revision) {
         return Ok(active);
     }
     let text = |i: usize| std::str::from_utf8(&files[i]);
     let meta: toml::Value = toml::from_str(text(1)?)?;
     ensure!(
-        meta["grammar"].as_str() == Some(id),
+        meta.get("grammar").and_then(toml::Value::as_str) == Some(symbol),
         "Incorrect grammar identity"
     );
-    let language = dotdir_wasm::grammar::language(id, &files[0])?;
+    let language = dotdir_wasm::grammar::language(symbol, &files[0])?;
     let mut parser = dotdir_wasm::grammar::parser()?;
     parser.set_language(&language)?;
     let indent = Query::new(&language, text(3)?)?;
@@ -101,12 +129,18 @@ pub fn load(root: &Path, id: &str) -> Result<Arc<Grammar>> {
             serde_json::from_str(b.split_once("@close").context("Missing close")?.0)?;
         brackets.push([open, close]);
     }
-    let closing = meta["brackets"]
-        .as_array()
-        .context("Missing brackets")?
-        .iter()
+    let closing = meta
+        .get("brackets")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
         .filter(|pair| pair.get("close").and_then(|v| v.as_bool()) == Some(true))
-        .map(|pair| json!([pair["start"], pair["end"]]))
+        .filter_map(|pair| {
+            Some(json!([
+                pair.get("start")?.as_str()?,
+                pair.get("end")?.as_str()?
+            ]))
+        })
         .collect::<Vec<_>>();
     let editing = json!({"brackets":brackets,"autoClosingPairs":closing});
     let hard_tabs = meta.get("hard_tabs").and_then(|v| v.as_bool()) == Some(true);
@@ -114,6 +148,7 @@ pub fn load(root: &Path, id: &str) -> Result<Arc<Grammar>> {
     config.parser_constructor = Some(dotdir_wasm::grammar::parser);
     config.prepare_queries()?;
     Ok(Arc::new(Grammar {
+        revision,
         config,
         editing,
         hard_tabs,
@@ -190,14 +225,116 @@ impl Grammar {
 fn rejects_unreviewed_grammars_before_compilation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     for name in ["arbitrary", "../make", ""] {
-        assert!(load(dir.path(), name).is_err());
+        assert!(load(dir.path(), &Value::Null, &json!({"language":name})).is_err());
     }
     let path = dir.path().join("grammars/make");
     std::fs::create_dir_all(&path)?;
     std::fs::write(path.join("parser.wasm"), b"\0asm\x01\0\0\0")?;
-    let error = load(dir.path(), "make")
+    let error = load(dir.path(), &Value::Null, &json!({"language":"make"}))
         .err()
         .context("unexpectedly accepted parser")?;
     assert!(error.to_string().contains("Unreviewed make/parser.wasm"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::fs;
+    fn fixture(root: &Path, parser: &[u8], query: &str) -> Result<Value> {
+        let dir = root.join("grammars/example-json");
+        fs::create_dir_all(&dir)?;
+        let mut files = json!({});
+        for (name, data) in [
+            ("parser.wasm", parser),
+            ("config.toml", b"grammar='json'"),
+            ("highlights.scm", b"(string) @string"),
+            ("outline.scm", query.as_bytes()),
+        ] {
+            fs::write(dir.join(name), data)?;
+            files[name] = json!(format!("{:x}", Sha256::digest(data)));
+        }
+        let raw = serde_json::to_vec(
+            &json!({"format":1,"api_version":1,"id":"example.grammar","name":"Example","version":"1.0.0","runtime":"declarative","contributes":{"languages":[{"id":"example-json"}],"wasmGrammars":[{"language":"example-json","parser":"json","files":files}]}}),
+        )?;
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        crate::native_package::FIXTURE_KEY
+            .with(|k| k.replace(Some(key.public_key().as_ref().into())));
+        fs::write(root.join("extension.yaml"), &raw)?;
+        fs::write(
+            root.join("extension.sig"),
+            key.sign(&[b"dotdir.grammar.package.v1\0yaml\0".as_slice(), &raw].concat())
+                .as_ref(),
+        )?;
+        dotdir_extension_host::discovery::inventory_bytes(&raw)
+    }
+    fn read(root: &Path, m: &Value) -> Result<Arc<Grammar>> {
+        load(root, m, &m["contributes"]["wasmGrammars"][0])
+    }
+    #[test]
+    fn signed_files_and_identity_are_checked_before_compilation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let m = fixture(root, b"invalid", "")?;
+        assert!(
+            read(root, &m)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("Invalid grammar module")
+        );
+        let mut other = m.clone();
+        other["contributes"]["wasmGrammars"][0]["parser"] = json!("other");
+        assert!(
+            read(root, &other)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("changed")
+        );
+        fs::write(root.join("grammars/example-json/highlights.scm"), "changed")?;
+        assert!(
+            read(root, &m)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("Unreviewed")
+        );
+        fs::write(root.join("extension.sig"), [0; 64])?;
+        assert!(
+            read(root, &m)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("signature")
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tree-sitter-json v0.24.8 release wasm"]
+    fn signed_json_highlights_outline_refresh_and_removal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let bytes = fs::read(std::env::var("DOTDIR_TEST_JSON_WASM")?)?;
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&bytes)),
+            "d2119fb98d5912719b13f9458574f8608d2d29dfbe45f6be1f860ea1fe2a2405"
+        );
+        let m = fixture(root, &bytes, "(pair key: (string) @name)")?;
+        let g = read(root, &m)?;
+        let mut catalog = Catalog::new();
+        catalog.insert("example-json".into(), g.clone());
+        publish(&catalog);
+        assert!(Arc::ptr_eq(&g, &read(root, &m)?));
+        assert_eq!(g.symbols(r#"{"x":4}"#)?, vec![1..4]);
+        let new = fixture(root, &bytes, "(number) @name")?;
+        let changed = read(root, &new)?;
+        assert!(!Arc::ptr_eq(&g, &changed));
+        assert_eq!(changed.symbols(r#"{"x":4}"#)?, vec![5..6]);
+        publish(&Catalog::new());
+        assert!(find("example-json").is_none());
+        Ok(())
+    }
 }
