@@ -5964,8 +5964,8 @@ marketplace-zed-make = Highlight Makefiles, indent recipes and jump to targets u
 
 # F11 installed extension action that approves the signed language server for this release.
 component-server-install = Set up server
-# F11 text explaining what the setup action authorizes before the user clicks it.
-component-server-consent = Allow this version’s bundled language server to run in trusted workspaces. Setup may download Node.js if needed.
+# F11 server consent before setup. $tool is the signed package name and version or server command, $range is the required Node.js version range.
+component-server-consent = Allow { $tool } to run in trusted workspaces. Requires Node.js { $range }. Setup may download Node.js if needed.
 # F11 action that revokes permission for the bundled language server.
 component-server-disable = Disable bundled server
 # F11 status while verifying a language server and preparing its Node.js runtime.

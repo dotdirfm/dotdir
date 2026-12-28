@@ -86,8 +86,25 @@ pub enum Reply {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum HostRequest {
-    ReadText { path: String },
-    Artifact { url: String, path: String },
+    ReadText {
+        path: String,
+    },
+    Artifact {
+        url: String,
+        path: String,
+    },
+    Release {
+        repository: String,
+        tag: Option<String>,
+    },
+    Npm {
+        package: String,
+        version: Option<String>,
+    },
+    NodePath,
+    NodeVersion {
+        executable: String,
+    },
 }
 
 /// Only presentation fields cross the component boundary. No document text,

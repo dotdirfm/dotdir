@@ -66,7 +66,7 @@ pub(crate) struct Service {
     pub settings_from: BTreeSet<String>,
     settings_for: Vec<String>,
     pub peers: Vec<Service>,
-    pub has_server_tool: bool,
+    pub server_tool: Option<(String, String)>,
     pub server_approval: Option<crate::native_package::component::tools::Approval>,
     pub component_workspace: Option<PathBuf>,
     pub component_settings: Value,
@@ -229,7 +229,20 @@ impl Service {
             peers: vec![],
             guest_configuration: manifest["dotdirNative"]["component"]["server"]["workspaceConfiguration"]
                 == true,
-            has_server_tool: manifest["dotdirNative"]["component"]["server"]["tool"].is_object(),
+            server_tool: {
+                let server = &manifest["dotdirNative"]["component"]["server"];
+                let tool = &server["tool"];
+                tool["node"].as_str().map(|range| {
+                    let name = match (
+                        tool["npm"]["name"].as_str(),
+                        tool["npm"]["version"].as_str(),
+                    ) {
+                        (Some(name), Some(version)) => format!("{name}@{version}"),
+                        _ => server["binary"].as_str().unwrap_or_default().into(),
+                    };
+                    (name, range.to_owned())
+                })
+            },
             component_digest: manifest["dotdirNative"]
                 .get("component")
                 .map(|_| manifest["dotdirManifestSha256"].clone()),
@@ -1065,7 +1078,7 @@ impl Service {
             serve: "serve".into(),
             project_info: Some("custom/projectInfo".into()),
             guest_configuration: false,
-            has_server_tool: false,
+            server_tool: None,
             component_digest: None,
             labels: vec![],
             settings_from: Default::default(),

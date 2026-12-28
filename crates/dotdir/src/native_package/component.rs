@@ -259,6 +259,7 @@ impl Component {
             .server
             .as_ref()
             .context("No language server grant")?;
+        let approved_node = grants.node_plan();
         let reply = self.request(
             binary,
             Operation::LanguageServer {
@@ -278,10 +279,14 @@ impl Component {
             anyhow::bail!("Expected a language server plan")
         };
         ensure!(
-            server.binary == command && server.args == args,
+            (server.binary == command && server.args == args)
+                || approved_node.is_some_and(|(node, entry)| command == node
+                    && args.first() == Some(&entry)
+                    && args[1..] == server.args),
             "Unapproved language server command"
         );
-        Ok((args, options))
+        // The real script path is already present on the host-selected command.
+        Ok((server.args.clone(), options))
     }
 }
 
@@ -313,13 +318,14 @@ pub(crate) fn launch(
         Arc::ptr_eq(&policy, &crate::policy::current()),
         "Component retired"
     );
-    let grants = grants::Grants::new(
+    let mut grants = grants::Grants::new(
         service,
         server,
         &launch.permissions,
         context.stop,
         policy.clone(),
     );
+    grants.bind_node(service, server, &command);
     let (args, options) = component.plan(&launch.binary, settings, context.stop, grants)?;
     ensure!(
         !context.stop.cancelled() && Arc::ptr_eq(&policy, &crate::policy::current()),

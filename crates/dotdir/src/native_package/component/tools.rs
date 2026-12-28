@@ -15,9 +15,50 @@ pub(crate) struct Approval {
 pub(super) struct Tool {
     pub node: String,
     pub source: Option<String>,
+    pub npm: Option<Npm>,
     pub sha256: String,
     #[serde(default)]
     helpers: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Npm {
+    pub name: String,
+    pub version: String,
+    pub entry: String,
+}
+impl Npm {
+    pub fn validate(&self) -> Result<()> {
+        let part = |p: &str| {
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && p.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        };
+        let valid = if let Some(scoped) = self.name.strip_prefix('@') {
+            scoped
+                .split_once('/')
+                .is_some_and(|(scope, name)| part(scope) && part(name))
+        } else {
+            part(&self.name)
+        };
+        ensure!(
+            valid
+                && self.name.len() <= 214
+                && self.version.len() <= 128
+                && node_semver::Version::parse(&self.version)
+                    .is_ok_and(|v| v.to_string() == self.version)
+                && self.entry.len() <= 255
+                && self.entry.split('/').all(part),
+            "Invalid npm tool declaration"
+        );
+        Ok(())
+    }
+    pub fn script(&self) -> String {
+        format!("node_modules/{}/{}", self.name, self.entry)
+    }
 }
 
 impl Tool {
@@ -206,6 +247,7 @@ mod tests {
         let digest = format!("{:x}", Sha256::digest(b"ok"));
         let mut tool = Tool {
             source: None,
+            npm: None,
             node: ">=22".into(),
             sha256: digest.clone(),
             helpers: [("scanner-helper.js".into(), digest.clone())].into(),
@@ -228,6 +270,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let tool = Tool {
             source: None,
+            npm: None,
             helpers: Default::default(),
             node: ">=22".into(),
             sha256: format!("{:x}", Sha256::digest(b"ok")),

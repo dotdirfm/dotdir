@@ -2086,7 +2086,7 @@ editor-insert-snippet = 插入代码片段“{ $name }”（{ $prefix }）
 marketplace-zed-make = 高亮 Makefile、缩进命令并通过“转到符号”跳转至目标。使用已审核的 WebAssembly 解析器，无需语言服务器。
 
 component-server-install = 配置服务器
-component-server-consent = 允许在受信任的工作区运行此版本附带的语言服务器。配置时可能需要下载 Node.js。
+component-server-consent = 允许在受信任的工作区运行 { $tool }。需要 Node.js { $range }。配置时可能会下载 Node.js。
 component-server-disable = 禁用内置服务器
 component-server-preparing = 正在配置服务器…
 component-server-error = 无法配置语言服务器

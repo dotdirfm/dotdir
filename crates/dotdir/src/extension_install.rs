@@ -548,7 +548,7 @@ mod tests {
             .native_languages
             .get(id)
             .context("Component missing")?;
-        assert!(service.has_server_tool);
+        assert!(service.server_tool.is_some());
         assert!(service.launch(None).test_command().is_err());
         assert!(uninstall(&directory, runtime).is_err());
         // Remove the disposable installation without leaving test files in the OS Trash.

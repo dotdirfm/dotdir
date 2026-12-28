@@ -8,6 +8,50 @@ impl zed::Extension for Probe {
         Self
     }
 
+    fn language_server_command(
+        &mut self,
+        _: &zed::LanguageServerId,
+        _: &zed::Worktree,
+    ) -> zed::Result<zed::Command> {
+        let options = zed::GithubReleaseOptions {
+            require_assets: true,
+            pre_release: false,
+        };
+        let latest = zed::latest_github_release("example/server", options)?;
+        let pinned = zed::github_release_by_tag_name("example/server", &latest.version)?;
+        if pinned.version != "v1.2.3" || pinned.assets.len() != 1
+            || zed::github_release_by_tag_name("example/server", "other").is_ok()
+        {
+            return Err("invalid release".into());
+        }
+        let asset = &pinned.assets[0];
+        zed::download_file(&asset.download_url, &asset.name, zed::DownloadedFileType::Uncompressed)?;
+        let name = "@example/server";
+        let version = zed::npm_package_latest_version(name)?;
+        zed::npm_install_package(name, &version)?;
+        if zed::npm_package_installed_version(name)? != Some(version)
+            || zed::npm_install_package(name, "2.0.0").is_ok()
+            || zed::npm_package_latest_version("unrelated").is_ok()
+        {
+            return Err("invalid npm package".into());
+        }
+        let node = zed::node_binary_path()?;
+        use zed::process::Command;
+        let output = Command::new(&node).arg("--version").output()?;
+        if output.status != Some(0) || !output.stdout.starts_with(b"v")
+            || Command::new("other").arg("--version").output().is_ok()
+            || Command::new(&node).arg("--eval").output().is_ok()
+            || Command::new(&node).arg("--version").env("PATH", ".").output().is_ok()
+        {
+            return Err("invalid process permissions".into());
+        }
+        Ok(zed::Command {
+            command: node,
+            args: vec!["node_modules/@example/server/cli.js".into(),"--stdio".into()],
+            env: vec![],
+        })
+    }
+
     fn complete_slash_command_argument(&self, command: zed::SlashCommand, args: Vec<String>) -> zed::Result<Vec<zed::SlashCommandArgumentCompletion>> {
         if args.is_empty() { return Ok(vec![]); }
         Ok(vec![zed::SlashCommandArgumentCompletion {
@@ -18,7 +62,7 @@ impl zed::Extension for Probe {
     }
 
     fn run_slash_command(&self, command: zed::SlashCommand, args: Vec<String>, tree: Option<&zed::Worktree>) -> zed::Result<zed::SlashCommandOutput> {
-        if tree.is_some() || zed::download_file("https://example.org/server.cjs", "server.cjs", zed::DownloadedFileType::Uncompressed).is_ok() { return Err("unexpected grant".into()); }
+        if tree.is_some() || zed::download_file("https://github.com/example/server/releases/download/v1.2.3/server.cjs", "server.cjs", zed::DownloadedFileType::Uncompressed).is_ok() { return Err("unexpected grant".into()); }
         if command.name == "error" { return Err("guest rejected input".into()); }
         let text=args.join("|");
         let end=if command.name=="split" {1} else {text.len() as u32};
@@ -92,7 +136,7 @@ impl zed::Extension for Probe {
             return Err("Unexpected access".into());
         }
         zed::download_file(
-            "https://example.org/server.cjs",
+            "https://github.com/example/server/releases/download/v1.2.3/server.cjs",
             "server.cjs",
             zed::DownloadedFileType::Uncompressed,
         )?;

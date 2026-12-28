@@ -68,7 +68,7 @@ DotDir first checks `demo.html.path` in user settings for an absolute executable
 
 To offer an offline fallback, include a self-contained `server.cjs` and add `tool: {node: ">=22.15.0"}` under `component.server`. Signing records the script digest. In F11, use **Set up server** to approve this release and let DotDir find a compatible Node.js or download a verified runtime from the configured mirror if policy permits. Opening a document never downloads a tool. **Disable bundled server** revokes approval. A changed manifest requires fresh consent.
 
-Only trusted workspaces can start a component language service. Workspace overrides cannot choose the executable. The worker only receives the logical binary name. The desktop verifies the exact command and arguments, rejects guest environment variables and owns the LSP session. The installed server runs as a regular local process outside the guest sandbox.
+Only trusted workspaces can start a component language service. Workspace overrides cannot choose the executable. By default the worker receives only the logical binary name. The desktop verifies the exact command and arguments, rejects guest environment variables and owns the LSP session. The installed server runs as a regular local process outside the guest sandbox.
 
 Both interfaces require Workspace Trust and extension policy approval. The `context` permission supplies declared command settings or filtered language settings. The guest has no ambient filesystem, credentials, network or process APIs. It sees a synthetic `PWD=/` for initialization. Unsupported imports are rejected or trap when called.
 
@@ -115,7 +115,27 @@ Require `dotdirfm.wasm-runtime: ^1.1.0` for these additions to `native.component
 - With the `filesystemRead` permission, `worktreeFiles: [package.json]` lets the guest call `worktree.read-text-file` for that exact file in the trusted project root. Declare up to 16 simple filenames. Subpaths, symlinks, non-regular files, invalid UTF-8 and files larger than 64 KiB are rejected.
 - Set `workspaceConfiguration: true` to translate filtered settings through `language-server-workspace-configuration` when they change. Only the configured server ID and worktree can request settings. The executable override remains private to DotDir. Use `context` to receive settings.
 - An optional `tool.source` names an exact HTTPS artifact. A guest can call `download-file` only for that source, uncompressed, as `server.cjs`. DotDir confirms a cache hit on the approved, digest-checked bundled script. There is no network fetch, extraction or guest filesystem write.
-- Each invocation shares a limit of 16 file and artifact requests. Removing a grant or retiring the session cancels pending work.
+- Each invocation shares a limit of 16 file, artifact and tool requests. Removing a grant or retiring the session cancels pending work.
+
+### Approved tool requests
+
+DotDir 2.39 and WebAssembly Runtime 1.3 support Zed SDK tool requests from reviewed components. Require `dotdirfm.wasm-runtime: ^1.3.0` for guests using these imports. The package ships the reviewed tool as a self-contained server.cjs. **Set up server** authorizes the signed version in F11. The guest sees an offline view of the approved release.
+
+```yaml
+tool:
+  node: '>=22.15.0'
+  source: https://github.com/example/server/releases/download/v1.2.3/server.cjs
+  npm:
+    name: '@example/server'
+    version: '1.2.3'
+    entry: cli.js
+```
+
+- A GitHub release URL grants lookup by exact repository and stable tag. Latest means the approved release, with one asset. Download accepts only the verified uncompressed server.cjs.
+- The optional npm declaration grants version queries and installation checks for one exact installed version during server launch. There is no remote npm install, arbitrary package resolution or lifecycle script execution.
+- When the desktop selects that bundle, the guest may request the approved Node path and its version with `--version`. Other executable paths, arguments and environment changes are denied.
+- A guest may return that Node path with `node_modules/@example/server/cli.js` followed by the declared server arguments. DotDir checks the entire plan and uses the signed script from the package. It never searches the workspace for that path.
+
 
 ### Completion and symbol labels
 
@@ -303,6 +323,7 @@ python3 scripts/test-components.py --worker-only --report target/component-repor
 | --- | --- |
 | DotDir 1.0.0 | `setting`, `which`, `run`, `language-server` |
 | Zed 0.7.0 | `init-extension`, `language-server-command`, `language-server-initialization-options`, worktree ID and `which`, `get-settings` |
+| Zed 0.7.0 with runtime 1.3 | Approved GitHub release, Node, npm and process version requests |
 | Zed 0.7.0 with runtime 1.1 | `language-server-workspace-configuration`, `worktree.read-text-file`, `download-file` for preapproved cache hits |
 
 The matrix builds the DotDir sample, the upstream HTML and Dockerfile guests and DotDir's CSS and Tailwind adapters from locked sources. A separate probe exercises host grants. Each timing starts with a new engine and ends when the guest returns its launch plan. The cold run uses an empty cache. The second run must record an actual cache hit and return settings for a different project. The harness verifies engine release and removes the cache. Timing excludes launching the LSP and varies with the runner and Rust profile.

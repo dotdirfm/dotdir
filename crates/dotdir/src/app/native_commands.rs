@@ -820,7 +820,9 @@ fn component_desktop_broker() -> Result<()> {
     m["dotdirNative"]["component"]["sha256"] = json!(hash(&module)?);
     let server = &mut m["dotdirNative"]["component"]["server"];
     server["tool"]["node"] = json!(">=22.15.0");
-    server["tool"]["source"] = json!("https://example.org/server.cjs");
+    server["tool"]["source"] =
+        json!("https://github.com/example/server/releases/download/v1.2.3/server.cjs");
+    server["tool"]["npm"] = json!({"name":"@example/server","version":"1.2.3","entry":"cli.js"});
     server["workspaceConfiguration"] = json!(true);
     server["id"] = json!("probe");
     server["settingsFor"] = json!(["demo.receiver"]);
@@ -857,7 +859,20 @@ fn component_desktop_broker() -> Result<()> {
     probe.component_workspace = Some(profile.path().to_owned());
     fs::write(profile.path().join("package.json"), "A")?;
     assert!(configuration(&probe, &stop).is_err());
+    assert!(probe.launch(None).test_command().is_err());
     probe.server_approval = Some(setup(&probe)?);
+    let command = probe.launch(None).test_command()?;
+    assert_eq!(
+        command.get_program(),
+        probe.server_approval.as_ref().unwrap().node
+    );
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [script.as_os_str(), std::ffi::OsStr::new("--stdio")]
+    );
+    let mut revoked = probe.clone();
+    revoked.server_approval = None;
+    assert!(revoked.launch(None).test_command().is_err());
     for project in ["A", "B"] {
         let dir = tempfile::tempdir()?;
         probe.component_workspace = Some(dir.path().to_owned());
