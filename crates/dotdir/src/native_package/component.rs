@@ -85,6 +85,20 @@ pub(super) struct Declaration {
     world: World,
     sha256: String,
     server: Option<Server>,
+    #[serde(default, rename = "debugAdapters")]
+    adapters: Vec<Adapter>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Adapter {
+    pub command: String,
+    pub id: String,
+    pub binary: String,
+    pub args: Vec<String>,
+    pub setting: String,
+    #[serde(default)]
+    pub locators: Vec<String>,
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +142,44 @@ pub(super) fn declaration(m: &Value, providers: &Providers) -> Result<Option<Dec
             && declaration.server.is_some() == providers.contains(Capability::Language),
         "Invalid component roles"
     );
+    if !declaration.adapters.is_empty() {
+        let mut commands = std::collections::BTreeSet::new();
+        ensure!(
+            declaration.world == World::Zed
+                && providers.contains(Capability::Commands)
+                && declaration.adapters.len() <= 16
+                && m["dotdirPermissions"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|v| v == "debugging"))
+                && m["dotdirPermissions"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|v| v == "context")),
+            "Debug adapters require a Zed command and explicit debugging and context permissions"
+        );
+        for a in &declaration.adapters {
+            ensure!(
+                !a.id.is_empty()
+                    && !a.setting.is_empty()
+                    && !a.binary.is_empty()
+                    && a.binary.len() <= 128
+                    && !a.binary.starts_with('.')
+                    && a.binary
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    && a.args.len() <= 32
+                    && a.args
+                        .iter()
+                        .all(|v| v.len() <= 256 && !v.chars().any(char::is_control))
+                    && commands.insert(&a.command)
+                    && m["contributes"]["guestCommands"]
+                        .as_array()
+                        .is_some_and(|c| c
+                            .iter()
+                            .any(|v| v["id"] == a.command && v["arguments"].is_null())),
+                "Invalid debug adapter grant"
+            );
+        }
+    }
     if let Some(server) = &declaration.server {
         grants::validate(server, declaration.world)?;
         peers::validate(server, declaration.world)?;
@@ -204,6 +256,37 @@ impl Component {
                 stop,
             )?
             .map_err(anyhow::Error::msg)
+    }
+
+    pub(crate) fn adapter(&self, command: &str) -> Option<&Adapter> {
+        self.declaration
+            .adapters
+            .iter()
+            .find(|a| a.command == command)
+    }
+    pub(crate) fn debug(
+        &self,
+        runtime: &Path,
+        adapter: &Adapter,
+        config: Value,
+        stop: &Cancellation,
+    ) -> Result<Reply> {
+        if config["request"] == "locator" {
+            ensure!(
+                adapter.locators.iter().any(|v| config["locator"] == *v),
+                "Undeclared debug locator"
+            );
+        }
+        self.request(
+            runtime,
+            Operation::Debug {
+                adapter: adapter.id.clone(),
+                binary: adapter.binary.clone(),
+                config,
+            },
+            stop,
+            None,
+        )
     }
 
     pub(crate) fn arguments(

@@ -1,5 +1,7 @@
 //! Typed subset of the Zed extension API 0.7.0 (WIT since_v0.6.0).
 use super::*;
+#[path = "dap.rs"]
+mod dap;
 #[path = "labels.rs"]
 mod labels;
 #[path = "language_tools.rs"]
@@ -218,6 +220,17 @@ pub(super) fn call(instance: Instance, store: &mut Store<State>) -> Result<Reply
         .get_typed_func::<(), ()>(&mut *store, "init-extension")?
         .call(&mut *store, ())?;
     match &store.data().operation {
+        Operation::Debug {
+            adapter,
+            binary,
+            config,
+        } => dap::plan(
+            instance,
+            adapter.clone(),
+            binary.clone(),
+            config.clone(),
+            store,
+        ),
         Operation::Labels { id, target, items } => {
             labels::call(instance, id.clone(), *target, items.clone(), store)
         }

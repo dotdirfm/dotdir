@@ -24,6 +24,11 @@ pub struct Request {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum Operation {
+    Debug {
+        adapter: String,
+        binary: String,
+        config: Value,
+    },
     Labels {
         id: String,
         target: LabelTarget,
@@ -59,6 +64,12 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum Reply {
+    Debug {
+        command: String,
+        args: Vec<String>,
+        request: String,
+        configuration: Value,
+    },
     Labels {
         items: Vec<Option<CodeLabel>>,
     },

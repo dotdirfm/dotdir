@@ -65,6 +65,56 @@ impl DotDir {
             self.trusted_peer_root(&reply.peer)
         }
     }
+    pub(super) fn confirm_adapter(
+        &mut self,
+        reply: Reply,
+        owner: &str,
+        target: &str,
+        adapter: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.task_root(&reply, true).map(Path::to_owned) else {
+            return reply.send(Value::Null);
+        };
+        if self.modal.is_some() {
+            return reply.send(Value::Null);
+        }
+        let items = [
+            (tr_static!("debug-decline"), None),
+            (tr_static!("debug-allow-once"), Some(target.to_owned())),
+        ]
+        .into_iter()
+        .map(|(label, detail)| extension_adapter::QuickPickItem {
+            label: label.into(),
+            description: detail.as_ref().map(|_| adapter.to_owned()),
+            detail,
+            separator: false,
+        })
+        .collect();
+        self.show_modal(
+            Modal::QuickPick {
+                request: extension_adapter::QuickPick {
+                    title: Some(crate::tr!(
+                        "debug-confirm-title",
+                        extension = owner.to_string()
+                    )),
+                    place_holder: Some(tr_static!("debug-confirm-warning").into()),
+                    items,
+                    match_on_description: false,
+                    match_on_detail: false,
+                },
+                action: QuickPickAction::Task(Pending {
+                    reply: Some(reply),
+                    guest: true,
+                    root,
+                    ids: vec!["cancel".into(), "allow".into()],
+                }),
+            },
+            window,
+            cx,
+        )
+    }
     pub(super) fn pick_guest_task(
         &mut self,
         reply: Reply,

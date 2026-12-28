@@ -18,6 +18,10 @@ pub(crate) struct Choice {
 }
 
 impl Sessions {
+    pub(super) fn retire(&mut self, peer: &Peer) {
+        self.0.retain(|session| !session.owner.ptr_eq(peer));
+    }
+
     fn update(
         &mut self,
         owner: Peer,

@@ -6038,3 +6038,20 @@ zed-import-icons = Icon themes ({ $count })
 marketplace-zed-just = Highlight Justfiles, indent recipe bodies and jump to recipes with Go to Symbol.
 # Zed catalog description for Nginx highlighting and block navigation, limited to nginx.conf.
 marketplace-zed-nginx = Highlight nginx.conf, indent blocks and jump to directives with Go to Symbol.
+
+# Debug command error when no launch object is configured. $setting is the extension's configuration key.
+debug-config-required = Set { $setting } to a debug configuration before starting the debugger.
+# Debug confirmation title. $extension is the requesting extension identifier.
+debug-confirm-title = Allow { $extension } to start a debugger?
+# Search placeholder in the debug approval picker describing the consequences of allowing the operation.
+debug-confirm-warning = A debugger can run programs and inspect process memory.
+# Default choice in the debug approval picker. Dismiss without launching anything.
+debug-decline = Cancel
+# One-time approval in the debug picker. Launch only the displayed adapter and configuration.
+debug-allow-once = Allow once
+# Debug command error. $binary is the adapter executable name searched on the system PATH.
+debug-adapter-missing = Could not find { $binary } on PATH outside this workspace.
+# Debug approval choice. $program is the path of the program the debugger would launch.
+debug-confirm-launch = Launch { $program }
+# Debug approval choice. $pid is the system process identifier the debugger would attach to.
+debug-confirm-attach = Attach to process { $pid }
