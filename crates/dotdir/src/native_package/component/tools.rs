@@ -148,7 +148,7 @@ fn executable(path: &Path) -> bool {
     true
 }
 
-fn discover(binary: &str, path: &OsStr, workspace: &Path) -> Option<PathBuf> {
+pub(crate) fn discover(binary: &str, path: &OsStr, workspace: &Path) -> Option<PathBuf> {
     let root = workspace.canonicalize().ok()?;
     let name = if cfg!(windows) && !binary.to_ascii_lowercase().ends_with(".exe") {
         format!("{binary}.exe")

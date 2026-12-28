@@ -8,6 +8,91 @@ impl zed::Extension for Probe {
         Self
     }
 
+    fn dap_locator_create_scenario(
+        &mut self,
+        locator: String,
+        task: zed::TaskTemplate,
+        label: String,
+        adapter: String,
+    ) -> Option<zed::DebugScenario> {
+        let (build, config) = match locator.as_str() {
+            "direct" => (None, zed::serde_json::json!({"program":"direct.dll"})),
+            "built" => (
+                Some(zed::BuildTaskDefinition::Template(
+                    zed::BuildTaskDefinitionTemplatePayload {
+                        locator_name: Some(locator),
+                        template: task,
+                    },
+                )),
+                zed::serde_json::json!({"args":["custom"]}),
+            ),
+            _ => return None,
+        };
+        Some(zed::DebugScenario {
+            adapter,
+            label,
+            build,
+            config: config.to_string(),
+            tcp_connection: None,
+        })
+    }
+    fn run_dap_locator(
+        &mut self,
+        _: String,
+        task: zed::TaskTemplate,
+    ) -> zed::Result<zed::DebugRequest> {
+        Ok(zed::DebugRequest::Launch(zed::LaunchRequest {
+            program: task.command,
+            args: vec![],
+            envs: vec![],
+            cwd: None,
+        }))
+    }
+    fn dap_config_to_scenario(
+        &mut self,
+        config: zed::DebugConfig,
+    ) -> zed::Result<zed::DebugScenario> {
+        let zed::DebugRequest::Launch(launch) = config.request else {
+            return Err("expected launch".into());
+        };
+        Ok(zed::DebugScenario {
+            adapter: config.adapter,
+            label: config.label,
+            build: None,
+            config: zed::serde_json::json!({"program":launch.program}).to_string(),
+            tcp_connection: None,
+        })
+    }
+    fn dap_request_kind(
+        &mut self,
+        _: String,
+        _: zed::serde_json::Value,
+    ) -> zed::Result<zed::StartDebuggingRequestArgumentsRequest> {
+        Ok(zed::StartDebuggingRequestArgumentsRequest::Launch)
+    }
+    fn get_dap_binary(
+        &mut self,
+        _: String,
+        task: zed::DebugTaskDefinition,
+        path: Option<String>,
+        tree: &zed::Worktree,
+    ) -> zed::Result<zed::DebugAdapterBinary> {
+        if tree.which("probe") != path || tree.which("other").is_some() {
+            return Err("unexpected binaries".into());
+        }
+        Ok(zed::DebugAdapterBinary {
+            command: path,
+            arguments: vec![],
+            envs: vec![],
+            cwd: None,
+            connection: None,
+            request_args: zed::StartDebuggingRequestArguments {
+                configuration: task.config,
+                request: zed::StartDebuggingRequestArgumentsRequest::Launch,
+            },
+        })
+    }
+
     fn language_server_command(
         &mut self,
         _: &zed::LanguageServerId,

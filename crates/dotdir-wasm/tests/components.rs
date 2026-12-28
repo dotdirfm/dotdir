@@ -151,6 +151,31 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         assert_eq!(json!(args), case["args"]);
     }
     let guest = std::fs::read(std::env::var("DOTDIR_TEST_ZED_GRANTS")?)?;
+    for locator in ["direct", "built"] {
+        let config = json!({"request":"locator","locator":locator,"task":{"command":"built.dll","label":"test"}});
+        let Reply::Debug {
+            command,
+            configuration,
+            ..
+        } = request(
+            World::Zed,
+            &guest,
+            Operation::Debug {
+                adapter: "probe".into(),
+                binary: "probe".into(),
+                config,
+            },
+            &Cancellation::default(),
+        )?
+        else {
+            anyhow::bail!("missing debug plan")
+        };
+        assert_eq!(command, "probe");
+        assert_eq!(configuration["program"], format!("{locator}.dll"));
+        if locator == "built" {
+            assert_eq!(configuration["args"], json!(["custom"]));
+        }
+    }
     let slash = |id: &str, complete: bool, args: Vec<String>| {
         request(
             World::Zed,
@@ -288,5 +313,48 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         if value == json!({"project":"fixture","settings":{"scope":"local"}}))
     );
     assert!(probe(false, own())?.is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "set DOTDIR_TEST_ZED_DAP to the pinned zed_csharp component"]
+fn upstream_debug_adapter_plans_and_rejections() -> Result<()> {
+    let bytes = std::fs::read(std::env::var("DOTDIR_TEST_ZED_DAP")?)?;
+    let plan = |config, stop: &Cancellation| {
+        request(
+            World::Zed,
+            &bytes,
+            Operation::Debug {
+                adapter: "netcoredbg".into(),
+                binary: "netcoredbg".into(),
+                config,
+            },
+            stop,
+        )
+    };
+    let stop = Cancellation::default();
+    for config in [
+        json!({"request":"launch","program":"Demo.dll","args":["debug"],"stopOnEntry":true}),
+        json!({"request":"attach","processId":42}),
+    ] {
+        let Reply::Debug {
+            command,
+            args,
+            request,
+            configuration,
+        } = plan(config.clone(), &stop)?
+        else {
+            anyhow::bail!("expected plan")
+        };
+        assert_eq!(command, "netcoredbg");
+        assert_eq!(args, ["--interpreter=vscode"]);
+        assert_eq!(request, config["request"]);
+        assert_eq!(configuration["program"], config["program"]);
+        assert_eq!(configuration["processId"], config["processId"]);
+    }
+    assert!(plan(json!({"request":"attach","processId":0}), &stop).is_err());
+    assert!(plan(json!({"request":"locator","locator":"dotnet","task":{"label":"demo","command":"dotnet","args":["run"],"cwd":"/project"}}),&stop).is_err());
+    stop.cancel();
+    assert!(plan(json!({"request":"launch","program":"Demo.dll"}), &stop).is_err());
     Ok(())
 }

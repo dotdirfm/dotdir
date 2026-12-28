@@ -1,5 +1,6 @@
 //! Signed command workers share the guest endpoint with QuickJS. Each
 //! invocation owns one framed process and may make nested service requests.
+mod debug;
 use crate::native_package::{Capability, Service, Services};
 use anyhow::{Context, Result, ensure};
 use dotdir_extension_api::access::Permission;
@@ -195,7 +196,11 @@ impl Instance {
         );
         let (tx, rx) = mpsc::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let deadline = until.min(Instant::now() + Duration::from_secs(10));
+        let deadline = if request.get("__debugConsent").is_some() {
+            until
+        } else {
+            until.min(Instant::now() + Duration::from_secs(10))
+        };
         self.responses.lock().unwrap().insert(
             id,
             PendingCall {
@@ -321,6 +326,37 @@ impl Instance {
                         Arc::ptr_eq(&policy, &crate::policy::current()),
                         "Component retired"
                     );
+                    if let Some(adapter) = component.adapter(&command) {
+                        Permission::Debugging.authorize(&permissions, true, trusted)?;
+                        let root = context["__workspace"]
+                            .as_str()
+                            .context("Missing debug workspace")?;
+                        let config = settings[&adapter.setting].clone();
+                        ensure!(
+                            config.is_object(),
+                            "{}",
+                            crate::tr!("debug-config-required", setting = adapter.setting.clone())
+                        );
+                        let reply =
+                            component.debug(&binary, adapter, config.clone(), &this.stop)?;
+                        let launch = debug::Launch::validate(adapter, root, &config, reply)?;
+                        let current = || {
+                            !this.stop.cancelled()
+                                && Arc::ptr_eq(&policy, &crate::policy::current())
+                        };
+                        let service = |mut request: Value| {
+                            ensure!(current(), "Debug session retired");
+                            request["__debugWorkspace"] = json!(root);
+                            this.call(
+                                Some(root),
+                                request,
+                                &this.stop,
+                                Instant::now() + Duration::from_secs(120),
+                            )
+                        };
+                        launch.start(&this.manifest.id, service, current)?;
+                        return Ok(ExtensionReply::default());
+                    }
                     let message = component.command(&binary, command, settings, &this.stop)?;
                     ensure!(
                         !this.stop.cancelled() && Arc::ptr_eq(&policy, &crate::policy::current()),

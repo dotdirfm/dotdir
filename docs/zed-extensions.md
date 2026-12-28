@@ -112,3 +112,38 @@ For a local, read-only report, run `python3 scripts/component_review.py --out /t
 - For each review, inspect the source diff and any new host calls, permissions, server declarations and notices. GitHub archives include notice hashes. The HTML check reads the packaged source, manifest and license from the monorepo. The registry comparisons use declared licenses and integrity metadata, so review all dependency notices again when a package digest changes. An unchanged manifest cannot establish unchanged behavior.
 - Treat missing releases, moved tags, changed pinned bytes and failed tests as blockers. A rate limit means the check is incomplete. Retry it later. Untested rows mean the corresponding job did not run.
 - After human review, propose a pin change in a separate PR. Rebuild the guest and offline server, run the component matrix and server probes on the proposed pins, then review the resulting notices before approving distribution.
+
+## Debug adapters
+
+Signed Zed SDK 0.7.0 command components can register stdio adapters in DotDir 2.40 with WebAssembly Runtime 1.4. Enable the package, install its adapter on PATH outside the project, configure the target and run the contributed command in a trusted workspace. Each invocation asks for approval. Use **Debug Sessions** in F1 to see output and stack frames, step, resume or disconnect. A dismissed prompt never starts a process.
+
+Example manifest excerpt for a package containing the [C# guest 1.3.0](https://github.com/zed-extensions/csharp/tree/268591cef0faf367018b5a410333b72a43ccd665) (Apache-2.0). The integration test builds it from source. It is not part of the passive catalog.
+
+```yaml
+permissions: [context, debugging]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.4.0
+native:
+  protocol: 1
+  capabilities: [commands]
+  component:
+    world: zed@0.7.0
+    debugAdapters:
+      - command: start
+        id: netcoredbg
+        binary: netcoredbg
+        args: [--interpreter=vscode]
+        setting: demo.launch
+contributes:
+  guestCommands:
+    - { id: start, title: Debug with netcoredbg }
+  configuration:
+    properties:
+      demo.launch:
+        type: object
+        default: {}
+```
+
+Set `demo.launch` to an object such as `{"request":"launch","program":"/project/bin/Demo.dll","stopOnEntry":true}` or `{"request":"attach","processId":1234}`. A declared `locators: [example]` permits `{"request":"locator","locator":"example","task":{"label":"Demo","command":"demo"}}`. Locators can return a direct launch scenario or resolve a prebuilt target through a template. The host never executes the task. Locators that invoke external processes, such as the C# locator's MSBuild query, are denied. Use an explicit DLL path for C#. TCP, reverse requests, environment injection into the adapter, guest-selected adapter arguments and automatic installs are unsupported.
+
+For the upstream test, check out the pinned C# revision outside this tree. From DotDir run `cargo build --manifest-path /path/to/csharp/Cargo.toml --release --locked --target wasm32-wasip2`, then set `DOTDIR_TEST_ZED_DAP` to its built zed_csharp.wasm and run `cargo test --locked -p dotdir-wasm --features components --test components upstream_debug -- --ignored`. To test the actual adapter, set `DOTDIR_TEST_DEBUG_PROGRAM` to a local test DLL with debug symbols and run `cargo test --locked -p dotdir --lib real_dap_session -- --ignored --nocapture`. The latter test executes the DLL.

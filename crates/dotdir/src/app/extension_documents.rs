@@ -216,6 +216,30 @@ impl DotDir {
         } else {
             Mode::QuickJs
         };
+        if let Some(root) = request.get("__debugWorkspace") {
+            if !allowed
+                || !trusted
+                || self.native_commands.get(extension).is_none()
+                || self.vscode_host.workspace().and_then(|p| p.to_str()) != root.as_str()
+                || !guest
+                    .manifest
+                    .permissions
+                    .contains(&dotdir_extension_api::access::Permission::Debugging)
+            {
+                self.debug_sessions.retire(&peer);
+                return Reply { peer, id }.error(tr_static!("guest-debug-trust-required"));
+            }
+            if let Some(detail) = request["__debugConsent"].as_str() {
+                return self.confirm_adapter(
+                    Reply { peer, id },
+                    extension,
+                    detail,
+                    request["adapterPath"].as_str().unwrap_or_default(),
+                    window,
+                    cx,
+                );
+            }
+        }
         let (spec, call) =
             match guest::authorize(request, mode, &guest.manifest.permissions, allowed, trusted) {
                 Ok(pair) => pair,

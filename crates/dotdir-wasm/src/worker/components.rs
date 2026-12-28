@@ -20,7 +20,11 @@ struct State {
 impl State {
     fn which(&self, name: String) -> Option<String> {
         match &self.operation {
-            Operation::LanguageServer { binary, .. } if binary == &name => Some(name),
+            Operation::Debug { binary, .. } | Operation::LanguageServer { binary, .. }
+                if binary == &name =>
+            {
+                Some(name)
+            }
             _ => None,
         }
     }

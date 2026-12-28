@@ -167,6 +167,7 @@ def main():
             "components",
             "--",
             "--include-ignored",
+            "--skip", "upstream_debug_adapter_plans_and_rejections",
             env=env,
         )
         # Only the test process and its cache threads use this directory.
