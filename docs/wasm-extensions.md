@@ -265,7 +265,23 @@ contributes:
     - language: make
 ```
 
-Place `parser.wasm`, `config.toml`, `highlights.scm`, `indents.scm`, `brackets.scm` and `outline.scm` in `grammars/make/`. Include both upstream licenses in the package. The desktop currently approves the exact [Make bundle](zed-extensions.md#reviewed-inputs) only. A new grammar requires reviewing the source, compiler artifact, queries and license notices and adding independent digest pins to the host. A manifest cannot authorize its own parser.
+Place `parser.wasm`, `config.toml`, `highlights.scm`, `indents.scm`, `brackets.scm` and `outline.scm` in `grammars/make/`. Include both upstream licenses in the package. The [Make bundle](zed-extensions.md#reviewed-inputs) has independent catalog pins. Other grammars require product review of source, parser, queries and licenses. A signed package can add languages without a desktop release.
+
+For each declared language add an entry like this under `contributes.wasmGrammars`. Replace placeholders with lowercase SHA-256 values of the exact files in `grammars/example-json/`.
+
+```yaml
+- language: example-json
+  parser: json
+  files:
+    parser.wasm: '<digest>'
+    config.toml: '<digest>'
+    highlights.scm: '<digest>'
+    outline.scm: '<digest>'
+```
+
+The parser symbol must match the `grammar` field in config.toml. Indent, bracket and outline queries are optional. Omit their keys to leave them unloaded. Sign the byte prefix `dotdir.grammar.package.v1\0yaml\0` (each `\0` is one NUL) followed by the exact extension.yaml bytes with the product Ed25519 key. Store the raw signature in extension.sig. The host checks both signature and content on each refresh before reusing a compiled grammar.
+
+To exercise another parser locally, set `DOTDIR_TEST_JSON_WASM` to the [v0.24.8 JSON parser](https://github.com/tree-sitter/tree-sitter-json/releases/tag/v0.24.8) and run `cargo test --locked -p dotdir --lib signed_json_highlights -- --ignored`. This uses a disposable test identity.
 
 The grammar backend creates a Tree-sitter store per parser. Each module is limited to 4 MiB, each configuration or query file to 256 KiB and source text to 2 MiB. Highlighting uses a cooperative 250 ms ceiling. Outlines stop at 2,048 targets. Grammar code runs in-process, with no WASI capabilities. Cooperative parser timeouts cannot interrupt an infinite loop inside guest code. The host therefore refuses unreviewed modules.
 

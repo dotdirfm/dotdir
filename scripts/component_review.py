@@ -127,7 +127,7 @@ def parser(get=fetch):
     language = (DESKTOP / "open_vsx/zed/language.rs").read_text()
     tag = field(r'/download/([^/]+)/tree-sitter-make.wasm', language)
     revision = field(r'Some\("([a-f0-9]{40})"\)', language)
-    digest = field(r'MAKE: .*?= \[\s*"([a-f0-9]{64})"', (DESKTOP / "wasm_grammars.rs").read_text())
+    digest = field(r'MAKE: .*?= \[\s*"([a-f0-9]{64})"', (DESKTOP / "wasm_grammars/reviewed.rs").read_text())
     repo = "tree-sitter-grammars/tree-sitter-make"
     api = API + repo
     latest = json.loads(get(api + "/releases/latest"))["tag_name"]
