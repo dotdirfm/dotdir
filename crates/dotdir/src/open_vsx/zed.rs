@@ -21,7 +21,7 @@ enum Kind {
     Themes,
     Icons,
     RustSnippets,
-    Make,
+    Language,
 }
 
 pub(super) struct Item {
@@ -68,7 +68,25 @@ static CATALOG: &[Item] = &[
         repo: "caius/zed-make",
         revision: "f7c5052790c20b4ec2aad87f28fc85860d151443",
         digest: "87fbe5a7fcdcd6a1a509310885ae143cd7d60c57a576d99f8abf08f2182fad87",
-        kind: Kind::Make,
+        kind: Kind::Language,
+    },
+    Item {
+        id: "just",
+        upstream_name: "Justfile",
+        version: "0.2.0",
+        repo: "jackTabsCode/zed-just",
+        revision: "e14f689c9b7fe06bc3c25cda07b590f28482d5f1",
+        digest: "7c0b44e13944054ac3640707008599b600c75272a34b993f181d4b849337cb39",
+        kind: Kind::Language,
+    },
+    Item {
+        id: "nginx",
+        upstream_name: "Nginx",
+        version: "0.0.3",
+        repo: "d1y/nginx-zed",
+        revision: "f9f48469d5234768482e8282562b2f5fcbce2ef5",
+        digest: "a37af098beab9ae80dc7d046740b68edecd42376e08661520d8a6d0bf6656127",
+        kind: Kind::Language,
     },
 ];
 
@@ -101,7 +119,11 @@ impl Item {
         match self.kind {
             Kind::Themes => crate::tr!("marketplace-zed-colors"),
             Kind::Icons => crate::tr!("marketplace-zed-icons"),
-            Kind::Make => crate::tr!("marketplace-zed-make"),
+            Kind::Language => match self.id {
+                "just" => crate::tr!("marketplace-zed-just"),
+                "nginx" => crate::tr!("marketplace-zed-nginx"),
+                _ => crate::tr!("marketplace-zed-make"),
+            },
             Kind::RustSnippets => crate::tr!("marketplace-zed-snippets"),
         }
     }
@@ -125,7 +147,9 @@ impl Item {
     }
     pub(super) fn preview(&self) -> Value {
         let c = match self.kind {
-            Kind::Make => json!({"languages":[{"id":"make"}],"wasmGrammars":[{"language":"make"}]}),
+            Kind::Language => {
+                json!({"languages":[{"id":self.id}],"wasmGrammars":[{"language":self.id}]})
+            }
             Kind::Themes => json!({"themes":[{"label":self.upstream_name}]}),
             Kind::Icons => json!({"iconThemes":[{"label":self.upstream_name}]}),
             Kind::RustSnippets => {
@@ -137,13 +161,18 @@ impl Item {
     pub(super) fn detail(&self) -> Result<Detail> {
         let release = self.entry();
         let body = format!(
-            "## {}\n\n{}\n\n{}\n\n[{} @ {}]({}) · MIT",
+            "## {}\n\n{}\n\n{}\n\n[{} @ {}]({}) · {}",
             self.upstream_name,
             self.summary(),
             crate::tr!("marketplace-zed-notice"),
             self.repo,
             &self.revision[..10],
-            self.repository()
+            self.repository(),
+            match self.id {
+                "nginx" => "Apache-2.0 · tree-sitter-nginx GPL-3.0-or-later",
+                "just" => "MIT · tree-sitter-just Apache-2.0",
+                _ => "MIT",
+            }
         );
         let readme = Readme::new(
             body,
@@ -186,7 +215,7 @@ impl Item {
         out.put("LICENSE", &source.read("LICENSE")?)?;
         out.put("SOURCE", self.repository().as_bytes())?;
         let contributions = match self.kind {
-            Kind::Make => language::make(&mut source, &mut out, &manifest)?,
+            Kind::Language => language::import(self.id, &mut source, &mut out, &manifest)?,
             Kind::Themes => themes::colors(&mut source, &mut out)?,
             Kind::Icons => {
                 out.put("icons.LICENSE", include_bytes!("zed/icons.LICENSE"))?;
@@ -296,7 +325,7 @@ mod tests {
             assert!(crate::updates::managed(root, &entry));
             assert!(installed(tmp.path()).contains_key(&entry.id()));
             match item.kind {
-                Kind::Make => language::verify(tmp.path(), &package)?,
+                Kind::Language => language::verify(item.id, tmp.path(), &package)?,
                 Kind::Themes => {
                     let themes = ThemeSource::discover(root, None)?;
                     assert_eq!(themes.len(), 8);

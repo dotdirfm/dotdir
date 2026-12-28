@@ -4,7 +4,7 @@
 
 DotDir has no confirmed permission to use Zed's hosted marketplace as a third-party client. The [terms](https://zed.dev/terms) and [product terms](https://zed.dev/terms/zed) distinguish access to services from open-source licenses. A working endpoint establishes technical reachability only. Keep hosted search, download, polling and proxying off. Before changing this decision, obtain documented permission covering client distribution, authentication, rate limits, caching and attribution. Record the answer and review it against the then-current terms.
 
-The pilot uses a local list of reviewed revisions. Installations fetch individual sources directly from their upstream repositories. DotDir operates no mirror. An update requires a new review and digest. [Zed's license requirements](https://zed.dev/docs/extensions/publishing/license-requirements) cover multiple licenses and exclude external tools. A listing is insufficient evidence for reuse.
+The pilot uses a local list of reviewed revisions. Installations fetch the extension data from upstream repositories. Optional Just and Nginx parser downloads come from a pinned DotDir commit. An update requires a new review and digest. [Zed's license requirements](https://zed.dev/docs/extensions/publishing/license-requirements) cover multiple licenses and exclude external tools. A listing is insufficient evidence for reuse.
 
 ## Import a source folder or GitHub repository
 
@@ -20,7 +20,7 @@ The [signed component worker](wasm-extensions.md#signed-components) can run a li
 
 ## Reviewed inputs
 
-All rows below use the [MIT license](https://opensource.org/license/mit). Retain the full copyright and permission notices alongside the installed files, including converted data. Review each new version for additional asset licenses. No endorsement or trademark rights are assumed.
+The first five rows below use the [MIT license](https://opensource.org/license/mit). Retain the full copyright and permission notices alongside the installed files, including converted data. Review each new version for additional asset licenses. No endorsement or trademark rights are assumed.
 
 | Input | Upstream license at reviewed revision | Scope |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ All rows below use the [MIT license](https://opensource.org/license/mit). Retain
 | Icon source | [Catppuccin and thang-nm](https://github.com/catppuccin/vscode-icons/blob/b6915da9f6889b683a110aa747de96c2820a537d/LICENSE) | Additional notice for generated icons |
 | Rust Snippets | [2025 Bobby Mannino](https://github.com/bobbymannino/rust-snippets-for-zed/blob/e41a43f39f507930c10236237b349a22ac51afa0/LICENSE) | Rust snippets |
 | Make | [2024 Caius Durling](https://github.com/caius/zed-make/blob/f7c5052790c20b4ec2aad87f28fc85860d151443/LICENSE) | Config and queries |
+| Justfile | [MIT, Jack Taylor](https://github.com/jackTabsCode/zed-just/blob/e14f689c9b7fe06bc3c25cda07b590f28482d5f1/LICENSE) | Config, highlight, indentation and outline queries |
+| Nginx | [Apache-2.0](https://github.com/d1y/nginx-zed/blob/f9f48469d5234768482e8282562b2f5fcbce2ef5/LICENSE) | Config and highlighting |
 | tree-sitter-make | [2021 Alexandre A. Muller](https://github.com/tree-sitter-grammars/tree-sitter-make/blob/5e9e8f8ff3387b0edcaa90f46ddf3629f4cfeb1d/LICENSE) | Parser v1.1.1 and upstream highlights |
 
 Exclude screenshots, branding assets, build scripts, language servers and executable extension code. A future mirror would need its own provenance, licensing and notice checks for every artifact and dependency before distribution.
@@ -55,6 +57,14 @@ Open **F11 → Zed**. Select Catppuccin or Catppuccin Icons, install the package
 Install and enable Rust Snippets, open a Rust document for editing, then press F1 and search for a prefix such as `let-vec`. Select the snippet and use Tab to move through its placeholders.
 
 Update checks consult the reviewed versions included in DotDir. There is no background polling of upstream repositories. Remove an imported package from **F11 → Installed**. Managed marketplace configurations exclude the upstream catalog.
+
+## Justfile and Nginx
+
+Enable **Justfile** or **Nginx** under **F11 → Zed**. F3 and F4 share highlighting. In F4, use Go to Symbol to find recipes and Nginx blocks. Just registers Justfile names and .just files. Nginx matches nginx.conf and leaves other .conf files alone. DotDir adds bracket queries for both and indentation and outline queries for Nginx. Disable or remove a package to fall back to other available grammars.
+
+The [optional parser archives](../extensions/zed-parsers/README.md) include original sources, notices and rebuild instructions. Follow the parser repositories’ license files (Apache-2.0 for Just, GPL-3.0-or-later for Nginx) despite MIT package metadata. The catalog pins source revisions, download hashes and all six installed assets per grammar.
+
+The Just guest can download and install just-lsp. The Nginx guest expects nginx-language-server on PATH. Neither executable nor the associated guest runs through this passive importer.
 
 ## Makefiles
 
