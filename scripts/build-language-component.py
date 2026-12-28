@@ -67,7 +67,8 @@ def notices():
 
     # Some ESM directories have their own package.json with only a type field.
     packages = set()
-    for source in json.loads((SERVER / "meta.json").read_text())["inputs"]:
+    inputs = json.loads((SERVER / "meta.json").read_text())["inputs"] if SERVER.is_dir() else {}
+    for source in inputs:
         for directory in (SERVER / source).parents:
             if directory == SERVER:
                 raise ValueError(f"No package for {source}")
@@ -101,6 +102,18 @@ def build():
         cwd=GUEST,
         check=True,
     )
+    if SERVER.is_dir():
+        build_server()
+    elif ROOT.name != "biome":
+        raise ValueError(f"Missing server for {ROOT.name}")
+    guest = tomllib.loads((GUEST / "Cargo.toml").read_text())["package"]["name"]
+    shutil.copyfile(GUEST / f"target/wasm32-wasip2/release/{guest}.wasm", ROOT / "extension.wasm")
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    shutil.copyfile(sysroot / "share/doc/rust/COPYRIGHT-library.html", ROOT / "LICENSE-RUST.html")
+    (ROOT / "LICENSE-DEPENDENCIES.txt").write_text(notices(), encoding="utf-8")
+
+
+def build_server():
     subprocess.run(
         [
             "npm.cmd" if sys.platform == "win32" else "npm",
@@ -159,12 +172,7 @@ def build():
         if ROOT.name == "tailwindcss":
             for case in ("html", "css", "jsx", "tsx", "vue", "svelte", "astro"):
                 subprocess.run([*smoke, "--v4", case], cwd=ROOT.parent, check=True)
-    guest = tomllib.loads((GUEST / "Cargo.toml").read_text())["package"]["name"]
-    shutil.copyfile(GUEST / f"target/wasm32-wasip2/release/{guest}.wasm", ROOT / "extension.wasm")
     shutil.copyfile(SERVER / "server.cjs", ROOT / "server.cjs")
-    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
-    shutil.copyfile(sysroot / "share/doc/rust/COPYRIGHT-library.html", ROOT / "LICENSE-RUST.html")
-    (ROOT / "LICENSE-DEPENDENCIES.txt").write_text(notices(), encoding="utf-8")
 
 
 if __name__ == "__main__":

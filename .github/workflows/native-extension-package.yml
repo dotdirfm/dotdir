@@ -50,7 +50,7 @@ jobs:
           python3 scripts/build-language-component.py "$PROVIDER"
           mkdir stage
           shopt -s nullglob
-          cp "$src"/{extension.wasm,server.cjs,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} "$src"/*-helper.js stage/
+          cp "$src"/{extension.wasm,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} "$src"/server.[c]js "$src"/*-helper.js stage/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: component
@@ -211,7 +211,7 @@ jobs:
           unset SIGNING_KEY
           if [[ "${{ needs.component.result }}" == success ]]; then
             shopt -s nullglob
-            cp platforms/component/{extension.wasm,server.cjs,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} platforms/component/*-helper.js "extensions/marketplace/$PROVIDER/"
+            cp platforms/component/{extension.wasm,LICENSE-DEPENDENCIES.txt,LICENSE-RUST.html} platforms/component/server.[c]js platforms/component/*-helper.js "extensions/marketplace/$PROVIDER/"
             for target in universal darwin-arm64 linux-x64 win32-x64; do
               python3 scripts/package-native-extension.py --provider "$PROVIDER" --key "$key" --target "$target"
             done

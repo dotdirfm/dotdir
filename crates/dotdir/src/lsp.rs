@@ -2510,6 +2510,7 @@ struct Server {
     documents: HashMap<u64, TrackedDocument>,
     requests: client::Requests<Pending>,
     standard_providers: Option<EditorProviders>,
+    formatters: responses::Formatters,
     guest_input: Option<Value>,
     configuration: Value,
     prepare_rename: bool,
@@ -2618,6 +2619,7 @@ impl Server {
             dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
+            formatters: Default::default(),
             sync: DocumentSync::default(),
             guest_input: None,
             configuration: Value::Null,
@@ -2705,6 +2707,7 @@ impl Server {
                         self.commands.write().unwrap().listens_for_rename =
                             capabilities.file_rename;
                         let providers = EditorProviders::standard(&response["capabilities"]);
+                        self.formatters.initial = providers.formatting;
                         self.standard_providers = Some(providers);
                     }
                     break;

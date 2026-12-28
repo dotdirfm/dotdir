@@ -1,31 +1,63 @@
 use super::*;
 
-// StandardConfiguration already sends changes for every section. A session
-// has one immutable root. Changing workspace folders starts a new session.
-fn supported_workspace_events(registrations: &Value) -> bool {
-    registrations.as_array().is_some_and(|items| {
-        // Some servers send an empty batch when no dynamic features apply.
-        items.iter().all(|item| {
-            matches!(
-                item["method"].as_str(),
-                Some("workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders")
-            )
-        })
-    })
+#[derive(Default)]
+pub(super) struct Formatters {
+    pub(super) initial: bool,
+    ids: std::collections::BTreeSet<String>,
+}
+
+impl Formatters {
+    // Validate the entire batch before committing. Never widen a document
+    // selector into an unconditional formatter for all files in the session.
+    fn apply(&mut self, batch: &Value, register: bool) -> Option<bool> {
+        let mut ids = self.ids.clone();
+        for entry in batch.as_array()? {
+            match entry["method"].as_str()? {
+                "workspace/didChangeConfiguration" | "workspace/didChangeWorkspaceFolders" => {}
+                "textDocument/formatting" => {
+                    let id = entry["id"].as_str()?;
+                    if id.is_empty()
+                        || id.len() > 256
+                        || !entry["registerOptions"]["documentSelector"].is_null()
+                    {
+                        return None;
+                    }
+                    if register {
+                        ids.insert(id.to_owned());
+                        if ids.len() > 128 {
+                            return None;
+                        }
+                    } else {
+                        ids.remove(id);
+                    }
+                }
+                _ => return None,
+            }
+        }
+        self.ids = ids;
+        Some(self.initial || !self.ids.is_empty())
+    }
 }
 
 #[test]
-fn accepts_only_implemented_workspace_registrations() {
-    let folders = json!({"id":"html","method":"workspace/didChangeWorkspaceFolders"});
-    assert!(supported_workspace_events(
-        &json!([folders,{"method":"workspace/didChangeConfiguration"}])
-    ));
-    assert!(!supported_workspace_events(
-        &json!([folders,{"method":"textDocument/formatting"}])
-    ));
-    assert!(supported_workspace_events(&json!([])));
-    assert!(!supported_workspace_events(&Value::Null));
-    assert!(!supported_workspace_events(&json!([{}])));
+fn dynamic_formatters_are_atomic_scoped_and_preserve_static_support() {
+    let mut f = Formatters::default();
+    let a = json!({"method":"textDocument/formatting","id":"a"});
+    let b = json!({"method":"textDocument/formatting","id":"b"});
+    assert_eq!(f.apply(&json!([a, {}]), true), None);
+    assert_eq!(f.apply(&json!([]), true), Some(false));
+    assert_eq!(f.apply(&json!([{"id":"a","method":"textDocument/formatting","registerOptions":{"documentSelector":[{"language":"rust"}]}}]),true),None);
+    assert_eq!(
+        f.apply(
+            &json!([a,b,{"method":"workspace/didChangeConfiguration"}]),
+            true
+        ),
+        Some(true)
+    );
+    assert_eq!(f.apply(&json!([a]), false), Some(true));
+    assert_eq!(f.apply(&json!([b]), false), Some(false));
+    f.initial = true;
+    assert_eq!(f.apply(&json!([a]), false), Some(true));
 }
 
 impl Server {
@@ -332,15 +364,41 @@ impl Server {
                         .collect();
                     self.respond(&message, Value::Array(values))?;
                 }
-                "client/registerCapability"
-                    if supported_workspace_events(&message["params"]["registrations"]) =>
-                {
-                    self.respond(&message, Value::Null)?
-                }
-                "client/unregisterCapability"
-                    if supported_workspace_events(&message["params"]["unregisterations"]) =>
-                {
-                    self.respond(&message, Value::Null)?
+                "client/registerCapability" | "client/unregisterCapability" => {
+                    let register = method == "client/registerCapability";
+                    let params = &message["params"];
+                    let batch = if register {
+                        &params["registrations"]
+                    } else {
+                        // The misspelling is part of the LSP wire format.
+                        params
+                            .get("unregisterations")
+                            .unwrap_or(&params["unregistrations"])
+                    };
+                    let Some(enabled) = self.formatters.apply(batch, register) else {
+                        return self.respond_error(
+                            &message["id"],
+                            -32602,
+                            "Unsupported capability registration",
+                        );
+                    };
+                    if let Some(providers) = self.standard_providers.as_mut()
+                        && enabled != providers.formatting
+                    {
+                        providers.formatting = enabled;
+                        for (&document, tracked) in &self.documents {
+                            notify(Notice::EditorProviders {
+                                session: self.id,
+                                document,
+                                providers: if tracked.view.is_some() {
+                                    projection::capabilities(providers)
+                                } else {
+                                    providers.clone()
+                                },
+                            });
+                        }
+                    }
+                    self.respond(&message, Value::Null)?;
                 }
                 "workspace/workspaceFolders" => {
                     self.respond(&message, self.workspace_folders.clone())?

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("kind", choices=("emmet", "docker-compose", "css", "dockerfile", "tailwindcss"))
+parser.add_argument("kind", choices=("biome", "emmet", "docker-compose", "css", "dockerfile", "tailwindcss"))
 templates = {
     "html": ("index.html", "html", '<div class="bg-dot'),
     "css": ("page.css", "css", ".page { @apply bg-dot"),
@@ -26,6 +26,7 @@ args = parser.parse_args()
 kind, v4 = args.kind, args.v4
 folder = Path(kind).resolve() / "server"
 filename, lang, text, label = {
+    "biome": ("index.ts", "typescript", "const unused=1", "unused"),
     "emmet": ("index.html", "html", "ul>li*3", "ul>li*3"),
     "docker-compose": ("compose.yaml", "yaml", "services:\n  app:\n    im", "image:"),
     "css": ("style.css", "css", "p { col", "color"),
@@ -42,9 +43,14 @@ if v4:
     filename = "src/" + filename
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "server.cjs"
-    shutil.copyfile(folder / "server.cjs", path)
+    if kind != "biome":
+        shutil.copyfile(folder / "server.cjs", path)
     root = Path(tmp) / "project"
     root.mkdir()
+    if kind == "biome":
+        (root / "biome.json").write_text('{"linter":{"enabled":true,"rules":{"recommended":true}}}')
+    diagnostics = []
+    registrations = []
     if kind == "tailwindcss":
         shutil.copyfile(folder / "oxide-helper.js", path.with_name("oxide-helper.js"))
     if v4:
@@ -73,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (root / "tailwind.config.js").write_text("module.exports={content:['*.html']}")
     (root / filename).write_text(text)
     proc = subprocess.Popen(
-        ["node", str(path), "--stdio"],
+        ["biome", "lsp-proxy"] if kind == "biome" else ["node", str(path), "--stdio"],
         cwd=root,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -98,6 +104,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert header.startswith(b"Content-Length:"), header
             assert proc.stdout.readline() == b"\r\n"
             reply = json.loads(proc.stdout.read(int(header.split(b":")[1])))
+            if reply.get("method") == "client/registerCapability":
+                registrations.extend(r["method"] for r in reply["params"]["registrations"])
+            if reply.get("method") == "textDocument/publishDiagnostics":
+                diagnostics.extend(reply["params"]["diagnostics"])
             if reply.get("id") == ident and "method" not in reply:
                 assert "result" in reply, reply
                 return reply["result"]
@@ -120,32 +130,47 @@ with tempfile.TemporaryDirectory() as tmp:
                 "capabilities": {
                     "workspace": {"workspaceFolders": True, "configuration": True},
                     "textDocument": {
+                        "formatting": {"dynamicRegistration": True},
                         "completion": {"completionItem": {"snippetSupport": True}}
                     },
                 },
             },
             1,
         )["capabilities"]
-        assert cap["completionProvider"]
+        if kind != "biome":
+            assert cap["completionProvider"]
         send("initialized", {})
         doc = {"uri": (root / filename).as_uri()}
         send(
             "textDocument/didOpen",
             {"textDocument": dict(doc, version=1, languageId=lang, text=text)},
         )
-        for ident in range(2, 32):
-            result = send(
-                "textDocument/completion",
-                {"textDocument": doc, "position": {"line": text.count("\n"), "character": len(text.split("\n")[-1])}},
-                ident,
-            )
-            items = result.get("items") if isinstance(result, dict) else result
-            if any(item["label"] == label for item in (items or [])):
-                break
-            time.sleep(0.15)
+        if kind == "biome":
+            for ident in range(2, 32):
+                edits = send("textDocument/formatting", {
+                    "textDocument": doc, "options": {"tabSize": 2, "insertSpaces": True}
+                }, ident)
+                if edits and any("unused" in d["message"].lower() for d in diagnostics):
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError((edits, diagnostics))
+            assert "textDocument/formatting" in registrations or cap.get("documentFormattingProvider")
+            print("Biome formatting and unused variable diagnostics passed")
         else:
-            raise AssertionError(label)
-        print(f"{kind} {filename}: {label} completion passed")
+            for ident in range(2, 32):
+                result = send(
+                    "textDocument/completion",
+                    {"textDocument": doc, "position": {"line": text.count("\n"), "character": len(text.split("\n")[-1])}},
+                    ident,
+                )
+                items = result.get("items") if isinstance(result, dict) else result
+                if any(item["label"] == label for item in (items or [])):
+                    break
+                time.sleep(0.15)
+            else:
+                raise AssertionError(label)
+            print(f"{kind} {filename}: {label} completion passed")
         send("shutdown", None, 50)
         send("exit", None)
         assert proc.wait(timeout=5) == 0

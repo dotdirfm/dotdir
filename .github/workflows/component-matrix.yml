@@ -13,6 +13,7 @@ on:
       - 'extensions/marketplace/wasm-runtime/**'
       - 'extensions/marketplace/html/extension.yaml'
       - 'extensions/marketplace/css/extension.yaml'
+      - 'extensions/marketplace/biome/**'
       - 'extensions/marketplace/emmet/extension.yaml'
       - 'extensions/marketplace/docker-compose/extension.yaml'
       - 'extensions/marketplace/dockerfile/extension.yaml'
@@ -89,7 +90,7 @@ jobs:
       - name: Smoke test the reviewed offline servers
         run: |
           rustup target add wasm32-wasip2
-          for name in html css dockerfile tailwindcss emmet docker-compose; do
+          for name in html css dockerfile tailwindcss emmet docker-compose biome; do
             python3 scripts/build-language-component.py "$name"
           done
 
