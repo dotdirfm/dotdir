@@ -2095,7 +2095,7 @@ editor-insert-snippet = Вставить фрагмент «{ $name }» ({ $pref
 marketplace-zed-make = Подсветка Makefile, отступы для команд и переход к целям через «Перейти к символу». Используется проверенный анализатор WebAssembly без языкового сервера.
 
 component-server-install = Настроить сервер
-component-server-consent = Разрешить запуск языкового сервера из этой версии расширения в доверенных рабочих областях. При необходимости DotDir загрузит Node.js.
+component-server-consent = Разрешить запуск { $tool } в доверенных рабочих областях. Требуется Node.js { $range }. При необходимости DotDir загрузит Node.js.
 component-server-disable = Отключить встроенный сервер
 component-server-preparing = Настройка сервера…
 component-server-error = Не удалось настроить языковой сервер

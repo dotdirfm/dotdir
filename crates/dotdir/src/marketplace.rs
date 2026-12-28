@@ -2320,7 +2320,7 @@ impl DotDir {
             && !self.config_catalog.policy_blocks.contains_key(&id)
         {
             if let Some(service) = self.config_catalog.native_languages.get(&id)
-                && service.has_server_tool
+                && let Some((tool, range)) = &service.server_tool
                 && service.id == id
                 && !package.verification_failed
                 && self.settings.vscode.enabled(&id)
@@ -2349,12 +2349,12 @@ impl DotDir {
                         cx,
                     ));
                     if !approved {
-                        actions = actions.child(
-                            div()
-                                .w_full()
-                                .text_color(p.muted)
-                                .child(crate::tr!("component-server-consent")),
-                        );
+                        actions =
+                            actions.child(div().w_full().text_color(p.muted).child(crate::tr!(
+                                "component-server-consent",
+                                tool = tool.clone(),
+                                range = range.clone()
+                            )));
                     }
                 }
             }

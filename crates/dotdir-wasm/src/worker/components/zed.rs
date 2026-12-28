@@ -2,6 +2,8 @@
 use super::*;
 #[path = "labels.rs"]
 mod labels;
+#[path = "language_tools.rs"]
+mod language_tools;
 use wasmtime::component::{ComponentType, Lift, Lower, Resource, ResourceType};
 
 pub(super) fn check_version(bytes: &[u8]) -> Result<()> {
@@ -86,6 +88,7 @@ struct Location {
 }
 
 pub(super) fn link(linker: &mut Linker<State>) -> Result<()> {
+    language_tools::link(linker)?;
     let mut root = linker.root();
     root.resource("worktree", ResourceType::host::<Worktree>(), |_, _| Ok(()))?;
     root.func_wrap(

@@ -222,10 +222,14 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
         .with_callback(move |root, value| {
             ensure!(root.is_none(), "unexpected root");
             match serde_json::from_value(value)? {
+                HostRequest::Release {repository,tag} if approved && repository=="example/server" && tag.as_deref().is_none_or(|t|t=="v1.2.3")=>Ok(json!({"version":"v1.2.3","assets":[{"name":"server.cjs","download_url":"https://github.com/example/server/releases/download/v1.2.3/server.cjs"}]})),
+                HostRequest::Npm {package,version} if approved && package=="@example/server" && version.as_deref().is_none_or(|v|v=="1.2.3")=>Ok(json!("1.2.3")),
+                HostRequest::NodePath if approved=>Ok(json!("/approved/node")),
+                HostRequest::NodeVersion{executable} if approved && executable=="/approved/node"=>Ok(json!("22.15.0")),
                 HostRequest::ReadText { path } if path == "package.json" => Ok(json!("fixture")),
                 HostRequest::Artifact { url, path }
                     if approved
-                        && url == "https://example.org/server.cjs"
+                        && url == "https://github.com/example/server/releases/download/v1.2.3/server.cjs"
                         && path == "server.cjs" =>
                 {
                     Ok(json!(null))
@@ -263,6 +267,18 @@ fn marketplace_components_use_the_worker_protocol() -> Result<()> {
             assert_eq!(result["html"]["scope"]["root"], "a");
         }
     }
+    let plan = || Operation::LanguageServer {
+        id: "probe".into(),
+        binary: "fixture".into(),
+        settings: json!({}),
+    };
+    let Reply::Server { command, args, .. } = probe(true, plan())?.map_err(anyhow::Error::msg)?
+    else {
+        panic!("missing approved tool plan")
+    };
+    assert_eq!(command, "/approved/node");
+    assert_eq!(args, ["node_modules/@example/server/cli.js", "--stdio"]);
+    assert!(probe(false, plan())?.is_err());
     let own = || Operation::Configuration {
         id: "probe".into(),
         settings: json!({"scope":"local"}),

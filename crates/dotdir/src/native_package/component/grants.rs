@@ -19,6 +19,10 @@ pub(super) fn validate(server: &Server, world: World) -> Result<()> {
         server.files.len() <= 16 && server.files.iter().all(|name| leaf(name)),
         "Invalid worktree grants"
     );
+    if let Some(npm) = server.tool.as_ref().and_then(|t| t.npm.as_ref()) {
+        ensure!(world == World::Zed, "Expected Zed server");
+        npm.validate()?;
+    }
     let source = server.tool.as_ref().and_then(|t| t.source.as_ref());
     ensure!(
         world == World::Zed
@@ -48,6 +52,7 @@ pub(super) struct Grants {
     root: Option<PathBuf>,
     files: Vec<String>,
     artifact: Option<String>,
+    node: Option<(String, tools::Npm)>,
     stop: Cancellation,
     policy: Arc<crate::policy::Snapshot>,
     remaining: AtomicU8,
@@ -76,10 +81,38 @@ impl Grants {
                 .and_then(|p| p.canonicalize().ok()),
             files: server.files.clone(),
             artifact,
+            node: None,
             stop: stop.clone(),
             policy,
             remaining: AtomicU8::new(16),
         }
+    }
+
+    // Node is available only while planning a launch, after command() has
+    // selected and checked the approved node executable and signed script.
+    pub(super) fn bind_node(
+        &mut self,
+        service: &crate::native_language::Service,
+        server: &Server,
+        cmd: &Command,
+    ) {
+        if let Some(npm) = server.tool.as_ref().and_then(|t| t.npm.as_ref())
+            && let Some(a) = service
+                .server_approval
+                .as_ref()
+                .filter(|a| a.matches(service))
+            && cmd.get_program() == a.node.as_os_str()
+            && cmd.get_args().next() == Some(service.root.join("server.cjs").as_os_str())
+            && let Some(path) = a.node.to_str()
+        {
+            self.node = Some((path.to_owned(), npm.clone()));
+        }
+    }
+
+    pub(super) fn node_plan(&self) -> Option<(String, String)> {
+        self.node
+            .as_ref()
+            .map(|(path, npm)| (path.clone(), npm.script()))
     }
 
     fn live(&self) -> bool {
@@ -103,6 +136,31 @@ impl Grants {
                     read(root, &path).map_err(|_| anyhow::anyhow!("Worktree file unavailable"))?,
                 )
             }
+            HostRequest::Release { repository, tag } => {
+                let url = self.artifact.as_deref().context("No release approved")?;
+                release(url, &repository, tag.as_deref())?
+            }
+            HostRequest::NodePath => {
+                Value::String(self.node.as_ref().context("Node unavailable")?.0.clone())
+            }
+            HostRequest::NodeVersion { executable } => {
+                let (node, _) = self.node.as_ref().context("Node unavailable")?;
+                ensure!(node == &executable, "Process denied");
+                Value::String(
+                    crate::node_runtime::probe(Path::new(node))
+                        .context("Node unavailable")?
+                        .to_string(),
+                )
+            }
+            HostRequest::Npm { package, version } => {
+                let (_, npm) = self.node.as_ref().context("npm unavailable")?;
+                ensure!(
+                    package == npm.name && version.as_ref().is_none_or(|v| v == &npm.version),
+                    "Package unavailable"
+                );
+                // The verified server.cjs is already installed. No network or lifecycle hooks.
+                Value::String(npm.version.clone())
+            }
             HostRequest::Artifact { url, path } => {
                 ensure!(
                     path == "server.cjs" && self.artifact.as_ref() == Some(&url),
@@ -114,6 +172,27 @@ impl Grants {
         ensure!(self.live(), "Component retired");
         Ok(reply)
     }
+}
+
+// A signed release URL grants only that stable tag and the exact installed
+// asset. Never construct or fetch a URL from guest input.
+fn release(url: &str, repository: &str, tag: Option<&str>) -> Result<Value> {
+    let parts: Vec<_> = url
+        .strip_prefix("https://github.com/")
+        .context("Unapproved repository")?
+        .split('/')
+        .collect();
+    let [owner, repo, "releases", "download", version, "server.cjs"] = parts.as_slice() else {
+        anyhow::bail!("Not a pinned server release")
+    };
+    ensure!(
+        repository == format!("{owner}/{repo}")
+            && tag.is_none_or(|v| v == *version)
+            && node_semver::Version::parse(version.trim_start_matches('v'))
+                .is_ok_and(|v| v.pre_release.is_empty()),
+        "Release unavailable"
+    );
+    Ok(serde_json::json!({"version":version,"assets":[{"name":"server.cjs","download_url":url}]}))
 }
 
 fn read(root: &Path, name: &str) -> Result<String> {
@@ -178,6 +257,7 @@ fn worktree_grants_are_bounded_and_revocable() -> Result<()> {
     let grant = Grants {
         root: Some(root.clone()),
         files: vec!["package.json".into()],
+        node: None,
         artifact: Some("https://example.org/file".into()),
         policy: crate::policy::current(),
         stop: stop.clone(),
@@ -209,5 +289,40 @@ fn worktree_grants_are_bounded_and_revocable() -> Result<()> {
     assert!(get("https://example.org.evil/file").is_err());
     stop.cancel();
     assert!(get("https://example.org/file").is_err());
+    Ok(())
+}
+
+#[test]
+fn github_release_is_limited_to_the_exact_approved_stable_asset() -> Result<()> {
+    let url = "https://github.com/owner/tool/releases/download/v1.2.3/server.cjs";
+    let value = release(url, "owner/tool", None)?;
+    assert_eq!(value["assets"][0]["download_url"], url);
+    assert_eq!(value, release(url, "owner/tool", Some("v1.2.3"))?);
+    assert!(release(url, "owner/other", None).is_err());
+    assert!(release(url, "owner/tool", Some("v1.2.4")).is_err());
+    for bad in ["v2.0.0-rc.1", "../other", "latest"] {
+        assert!(release(&url.replace("v1.2.3", bad), "owner/tool", None).is_err());
+    }
+    Ok(())
+}
+#[test]
+fn npm_grants_require_specific_package_version_and_relative_script() -> Result<()> {
+    let mut npm = tools::Npm {
+        name: "@example/lang".into(),
+        version: "1.2.3".into(),
+        entry: "bin/lang.js".into(),
+    };
+    npm.validate()?;
+    assert_eq!(npm.script(), "node_modules/@example/lang/bin/lang.js");
+    for name in ["../bad", "other/path", "@a/b/c", "https://example.org"] {
+        npm.name = name.into();
+        assert!(npm.validate().is_err());
+    }
+    npm.name = "lang".into();
+    npm.entry = "../other".into();
+    assert!(npm.validate().is_err());
+    npm.entry = "cli.js".into();
+    npm.version = "^1.0".into();
+    assert!(npm.validate().is_err());
     Ok(())
 }
