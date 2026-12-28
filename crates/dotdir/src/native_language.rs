@@ -1202,6 +1202,54 @@ mod tests {
     }
 
     #[test]
+    fn biome_companion_obeys_project_boundaries_and_user_override() -> Result<()> {
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/biome/extension.yaml"
+        ))?;
+        validate_all(&manifest)?;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let package = root.join("web");
+        std::fs::create_dir(&package)?;
+        let file = package.join("index.ts");
+        let service = Service::from_manifest("dotdirfm.biome", root, &manifest).unwrap();
+        let registry = Registry::test(vec![service]);
+        assert!(registry.language(&file).is_none());
+        assert!(registry.companions("rust", &file).is_empty());
+        assert_eq!(registry.companions("vue", &file)[0].1, "vuejs");
+        let service = registry.companions("typescript", &file)[0].0;
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"devDependencies":{"@biomejs/biome":"2"}}"#,
+        )?;
+        std::fs::write(package.join("package.json"), "{}")?;
+        assert!(service.companion_root(&file, |_| true).is_none());
+        std::fs::write(root.join("biome.jsonc"), "{}")?;
+        assert_eq!(
+            service.companion_root(&file, |_| true).as_deref(),
+            Some(root)
+        );
+        std::fs::write(package.join("biome.json"), "{}")?;
+        assert_eq!(
+            service.companion_root(&file, |_| true),
+            Some(package.clone())
+        );
+        assert!(service.companion_root(&file, |_| false).is_none());
+        let mut settings = Settings::default();
+        settings
+            .configuration
+            .insert("biome.server.path".into(), json!(root.join("bin/biome")));
+        let prepared = service.for_project(&Catalog::builtin(), &settings, &package, "typescript");
+        assert_eq!(prepared.external_executable, Some(root.join("bin/biome")));
+        assert!(
+            Registry::default()
+                .companions("typescript", &file)
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn marketplace_companions_are_scoped_and_removed_with_their_registration() -> Result<()> {
         let mut services = vec![];
         for bytes in [

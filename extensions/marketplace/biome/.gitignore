@@ -1,0 +1,4 @@
+/guest/target/
+/extension.wasm
+/LICENSE-DEPENDENCIES.txt
+/LICENSE-RUST.html

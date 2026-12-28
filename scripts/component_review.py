@@ -190,6 +190,7 @@ def inputs():
     yield "Icon notice", github, ("Icon notice", "catppuccin/vscode-icons", icons)
     yield "Make parser", parser, ()
     for label, repo in (("Emmet reference", "zed-extensions/emmet"),
+                        ("Biome reference", "biomejs/biome-zed"),
                         ("Compose reference", "eth0net/zed-docker-compose")):
         revision = field(re.escape(repo) + r"/tree/([a-f0-9]{40})", guide)
         yield label, github, (label, repo, revision)

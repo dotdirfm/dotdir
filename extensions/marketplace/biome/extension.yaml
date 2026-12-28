@@ -1,0 +1,37 @@
+format: 1
+api_version: 1
+id: dotdirfm.biome
+version: '1.0.0'
+name: Biome (Zed)
+description: Lint and format code in Biome projects alongside your primary language server.
+runtime: native
+permissions: [context]
+dependencies:
+  dotdirfm.wasm-runtime: ^1.1.0
+native:
+  protocol: 1
+  capabilities: [language]
+  component:
+    world: zed@0.7.0
+    server:
+      id: biome
+      binary: biome
+      args: [lsp-proxy]
+      workspaceConfiguration: true
+contributes:
+  languageService:
+    protocol: lspV1
+    role: companion
+    projectMarkers: [biome.json, biome.jsonc]
+    projectNpmDependencies: ['@biomejs/biome']
+    languages: [javascript, javascriptreact, typescript, typescriptreact, json, jsonc, css, graphql, html, vue, astro, svelte]
+    languageIds: {vue: vuejs}
+    executableSetting: biome.server.path
+    settings:
+      prefixes: [biome.]
+  configuration:
+    properties:
+      biome.server.path:
+        type: string
+        default: ''
+        description: Absolute path to the Biome CLI. Leave empty to find biome on PATH.

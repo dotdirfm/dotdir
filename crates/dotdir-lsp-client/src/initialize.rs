@@ -150,6 +150,7 @@ pub fn client_capabilities() -> Value {
             },
             "definition": {"linkSupport": true},
             "hover": {"contentFormat": ["markdown", "plaintext"]},
+            "formatting": {"dynamicRegistration": true},
             "diagnostic": {"dynamicRegistration": false},
         }
     })
