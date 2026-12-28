@@ -6033,3 +6033,8 @@ zed-import-languages = Languages ({ $count })
 zed-import-themes = Color themes ({ $count })
 # Row in the Zed import preview. $count is the number of icon themes.
 zed-import-icons = Icon themes ({ $count })
+
+# Zed catalog description for Justfile highlighting, indentation and recipe navigation.
+marketplace-zed-just = Highlight Justfiles, indent recipe bodies and jump to recipes with Go to Symbol.
+# Zed catalog description for Nginx highlighting and block navigation, limited to nginx.conf.
+marketplace-zed-nginx = Highlight nginx.conf, indent blocks and jump to directives with Go to Symbol.

@@ -12,7 +12,7 @@ import component_review as review
 class ReviewTests(unittest.TestCase):
     def test_inventory(self):
         names = {name for name, _, _ in review.inputs()}
-        self.assertTrue({"catppuccin", "catppuccin-icons", "make", "Make parser", "html",
+        self.assertTrue({"catppuccin", "catppuccin-icons", "make", "just", "nginx", "Make parser", "html",
                          "zed_extension_api", "@microsoft/compose-language-service",
                          "@olrtg/emmet-language-server", "@tailwindcss/language-server"} <= names)
 
