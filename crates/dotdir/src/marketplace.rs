@@ -832,6 +832,59 @@ impl DotDir {
         self.install_with_options(runtime, request, None, cx);
     }
 
+    pub(crate) fn preview_zed(
+        &mut self,
+        source: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ticket) = self.market.operations.pick() else {
+            return;
+        };
+        self.market.vsix_result = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { open_vsx::zed::import::preview(&source) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.market.operations.finish_picker(ticket) {
+                    return;
+                }
+                cx.notify();
+                if !this.market_open()
+                    || this.modal.is_some()
+                    || this.market.provider != Provider::Zed
+                {
+                    return;
+                }
+                match result {
+                    Ok(p) => {
+                        let description = p.description.clone();
+                        this.prompt(
+                            crate::app::PromptKind::ZedPreview(std::sync::Arc::new(p)),
+                            tr_static!("zed-import-review"),
+                            description,
+                            String::new(),
+                            window,
+                            cx,
+                        )
+                    }
+                    Err(e) => this.report_error(tr_static!("zed-import-error"), &e, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn import_zed(
+        &mut self,
+        preview: std::sync::Arc<open_vsx::zed::import::Preview>,
+        cx: &mut Context<Self>,
+    ) {
+        self.install_with_options(false, InstallRequest::Import(preview), None, cx);
+    }
+
     pub(crate) fn choose_vsix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.market.operations.busy() {
             return;
@@ -1447,6 +1500,29 @@ impl DotDir {
                             cx,
                         )
                         .when(self.market.updates_only, |d| d.border_color(p.accent)),
+                    )
+                    .when(
+                        self.market.provider == Provider::Zed
+                            && !self.market.installed_only
+                            && !self.market.operations.busy()
+                            && crate::policy::current().check_local().is_ok(),
+                        |d| {
+                            d.child(self.button(
+                                "import-zed",
+                                tr_static!("zed-import-title"),
+                                |a, w, cx| {
+                                    a.prompt(
+                                        crate::app::PromptKind::ZedSource,
+                                        tr_static!("zed-import-title"),
+                                        crate::tr!("zed-import-source"),
+                                        String::new(),
+                                        w,
+                                        cx,
+                                    )
+                                },
+                                cx,
+                            ))
+                        },
                     )
                     .when(self.market.updates_only, |d| {
                         d.child(

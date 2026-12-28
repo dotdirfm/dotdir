@@ -223,6 +223,12 @@ impl DotDir {
                     )?;
                 }
                 PromptKind::SaveAlias(path) => self.save_alias(value.trim(), path, cx)?,
+                PromptKind::ZedSource => self.preview_zed(value.trim().to_owned(), window, cx),
+                PromptKind::ZedPreview(preview) => {
+                    if preview.supported {
+                        self.import_zed(preview, cx);
+                    }
+                }
                 PromptKind::Location => {
                     let location = self.resolve_directory(&value, true)?;
                     self.navigate(self.active, location, window, cx);

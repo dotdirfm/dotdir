@@ -3,6 +3,7 @@ use super::*;
 pub(crate) enum InstallRequest {
     Marketplace(Entry),
     Vsix(PathBuf),
+    Import(Arc<zed::import::Preview>),
 }
 
 #[cfg(test)]
@@ -58,6 +59,17 @@ pub(crate) fn install_with_runtime(
                 install_with_dependencies(&entry, stage.path(), &mut before_publish)
             }
         }
+        InstallRequest::Import(preview) => preview.open().and_then(|file| {
+            let temp = stage_install(stage.path())?;
+            install_package_with_dependencies(
+                file,
+                stage.path(),
+                temp.path(),
+                None,
+                crate::policy::current,
+                &mut before_publish,
+            )
+        }),
         InstallRequest::Vsix(path) => install_vsix(&path, stage.path(), &mut before_publish),
     };
     if let Ok(package) = &result {

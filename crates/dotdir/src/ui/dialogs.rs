@@ -1320,6 +1320,7 @@ impl DotDir {
                         PromptKind::IconTheme | PromptKind::ColorTheme => {
                             Some(tr_static!("dialogs-render-modal-theme-path"))
                         }
+                        PromptKind::ZedSource => Some(tr_static!("zed-import-location")),
                         PromptKind::Location => Some(tr_static!("dialogs-render-modal-location")),
                         PromptKind::SaveAlias(_) => {
                             Some(tr_static!("dialogs-render-modal-bookmark-name"))
@@ -1436,6 +1437,8 @@ impl DotDir {
                         tr_static!("dialogs-render-modal-restart-anyway")
                     }
                     PromptKind::CloseTerminal(_) => tr_static!("dialogs-render-modal-close-anyway"),
+                    PromptKind::ZedSource => tr_static!("zed-import-preview"),
+                    PromptKind::ZedPreview(p) if p.supported => tr_static!("zed-import-install"),
                     PromptKind::PanelAction(_) => tr_static!("dialogs-render-modal-confirm"),
                     PromptKind::OpenExternal { target, .. } => target.button(),
                     PromptKind::Transfer { .. }

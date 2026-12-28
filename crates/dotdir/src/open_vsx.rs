@@ -98,7 +98,7 @@ pub(super) use extension_install::{InstallRequest, dependents, install_with_runt
 
 mod operations;
 mod provider;
-mod zed;
+pub(crate) mod zed;
 pub(crate) use operations::InstallSource;
 pub(crate) use provider::Provider;
 

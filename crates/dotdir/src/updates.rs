@@ -233,6 +233,9 @@ pub fn snapshot(all: &BTreeMap<String, Installed>) -> BTreeMap<String, (PathBuf,
 // Old Open VSX installs predate the channel marker. Only consider packages in
 // the registry installer layout. Never replace unpacked development extensions.
 pub(crate) fn managed(root: &Path, entry: &Entry) -> bool {
+    if entry.namespace.eq_ignore_ascii_case("zed-import") {
+        return false;
+    }
     let Some(dir) = root.parent() else {
         return false;
     };

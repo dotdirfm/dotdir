@@ -4,6 +4,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
+pub(crate) mod import;
 mod language;
 mod themes;
 
@@ -227,7 +228,7 @@ impl<'a> Source<'a> {
         })
     }
     fn read(&mut self, path: &str) -> Result<Vec<u8>> {
-        ensure!(path.split('/').all(valid_file_name), "Invalid source path");
+        ensure!(import::safe_path(path), "Invalid source path");
         let f = self
             .archive
             .by_name(&format!("{}/{path}", self.prefix))

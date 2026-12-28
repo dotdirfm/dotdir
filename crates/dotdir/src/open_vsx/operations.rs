@@ -91,7 +91,7 @@ impl Operations {
     pub fn install(&mut self, request: &InstallRequest, reply: Option<Reply>) -> Option<Ticket> {
         let source = match request {
             InstallRequest::Marketplace(entry) => InstallSource::OpenVsx(entry.id()),
-            InstallRequest::Vsix(_) => InstallSource::Vsix,
+            InstallRequest::Vsix(_) | InstallRequest::Import(_) => InstallSource::Vsix,
         };
         self.begin(Pending::Install(source, reply))
     }

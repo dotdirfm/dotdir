@@ -185,6 +185,7 @@ impl DotDir {
                     Some(Modal::Prompt { kind, .. }) => !matches!(
                         kind,
                         PromptKind::CloseTerminal(_)
+                            | PromptKind::ZedPreview(_)
                             | PromptKind::PanelAction(_)
                             | PromptKind::RemoveLocal { .. }
                             | PromptKind::DeleteArchive(_)
