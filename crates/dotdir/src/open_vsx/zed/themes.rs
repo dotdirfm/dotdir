@@ -69,9 +69,20 @@ fn color_theme(theme: &Value) -> Value {
 }
 
 pub(super) fn colors(src: &mut Source, out: &mut Package) -> Result<Value> {
+    colors_from(
+        src,
+        out,
+        &[
+            "themes/catppuccin-mauve.json".into(),
+            "themes/catppuccin-no-italics-mauve.json".into(),
+        ],
+    )
+}
+
+pub(super) fn colors_from(src: &mut Source, out: &mut Package, paths: &[String]) -> Result<Value> {
     let mut themes = vec![];
-    for name in ["catppuccin-mauve", "catppuccin-no-italics-mauve"] {
-        let family: Value = serde_json::from_slice(&src.read(&format!("themes/{name}.json"))?)?;
+    for path in paths {
+        let family: Value = serde_json::from_slice(&src.read(path)?)?;
         for theme in family["themes"].as_array().context("Missing themes")? {
             let path = format!("theme-{}.json", themes.len());
             out.put(&path, &serde_json::to_vec(&color_theme(theme))?)?;
@@ -87,7 +98,11 @@ pub(super) fn colors(src: &mut Source, out: &mut Package) -> Result<Value> {
 }
 
 pub(super) fn icons(src: &mut Source, out: &mut Package) -> Result<Value> {
-    let family: Value = serde_json::from_slice(&src.read("icon_themes/catppuccin-icons.json")?)?;
+    icons_from(src, out, "icon_themes/catppuccin-icons.json")
+}
+
+pub(super) fn icons_from(src: &mut Source, out: &mut Package, path: &str) -> Result<Value> {
+    let family: Value = serde_json::from_slice(&src.read(path)?)?;
     let mut themes = vec![];
     let mut assets = BTreeMap::new();
     for theme in family["themes"].as_array().context("Missing icon themes")? {
@@ -127,7 +142,8 @@ pub(super) fn icons(src: &mut Source, out: &mut Package) -> Result<Value> {
             result[key] = json!(key);
             for (name, icons) in theme["named_directory_icons"]
                 .as_object()
-                .context("Missing directory icons")?
+                .into_iter()
+                .flatten()
             {
                 let id = format!("{key}:{name}");
                 add(&id, &icons[state])?;

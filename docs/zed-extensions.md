@@ -6,6 +6,14 @@ DotDir has no confirmed permission to use Zed's hosted marketplace as a third-pa
 
 The pilot uses a local list of reviewed revisions. Installations fetch individual sources directly from their upstream repositories. DotDir operates no mirror. An update requires a new review and digest. [Zed's license requirements](https://zed.dev/docs/extensions/publishing/license-requirements) cover multiple licenses and exclude external tools. A listing is insufficient evidence for reuse.
 
+## Import a source folder or GitHub repository
+
+In **F11 → Zed**, choose **Import Zed Extension…**. Enter the absolute path of a folder containing extension.toml or a public https://github.com/owner/repository URL. You can append `/tree/` and a full commit SHA. Otherwise DotDir resolves HEAD once. A local folder works offline.
+
+Review the source and contributions before choosing **Install**. Cancel discards the snapshot. DotDir installs the previewed bytes under `zed-import.<id>`. Look under **Installed** to enable snippets or uninstall the package. Imports receive no automatic registry updates. Import a newer version explicitly. Local installation and marketplace policies apply.
+
+The importer reads schema version 1, language filename associations in languages/*/config.toml, JSON snippets, JSON color themes and a single icon theme family with package-local SVG files. It retains source information and root license notices. It skips build scripts, executable components, unapproved parsers, queries and server registrations. Use the reviewed catalog for parser support. Importing for personal use does not authorize redistribution.
+
 ## Executable components
 
 The [signed component worker](wasm-extensions.md#signed-components) can run a limited set of Zed API 0.7.0 operations. Only separately reviewed, signed DotDir packages can register these commands and language servers. The interoperability test builds pinned HTML extension source locally. It adds no executable to the catalog and makes no requests to Zed's hosted registry.

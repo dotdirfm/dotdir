@@ -5995,3 +5995,41 @@ command-arguments-failed = Extension command failed
 command-output-copy = Copy all output
 # Output picker instructions for copying a single section of a command result.
 command-output-explanation = Choose a section to copy its contents.
+
+# Opens the source importer below the Zed tab in Extensions.
+zed-import-title = Import Zed Extension…
+# Instructions in the source prompt before creating a preview.
+zed-import-source = Enter an absolute folder path or a GitHub repository URL. DotDir will preview the extension before installing anything.
+# Label for the location field of the Zed import dialog.
+zed-import-location = Folder or GitHub URL
+# Builds the local snapshot and opens the Zed import preview.
+zed-import-preview = Preview
+# Heading in the confirmation dialog for a passive Zed package.
+zed-import-review = Review Zed Extension
+# Import summary. $name and $version identify the upstream manifest, $source is an absolute folder or pinned repository URL, $items lists contribution keys with counts, $skipped lists omitted features.
+zed-import-summary =
+    { $name } v{ $version }
+    { $source }
+
+    Importing: { $items }
+    Skipped: { $skipped }
+
+    No runtime permissions. DotDir will not run code or build scripts.
+# Shown when no features need to be skipped during Zed import.
+zed-import-none = None
+# The source contains no usable declarative contributions.
+zed-import-empty = No supported assets
+# Validation message for invalid Zed source input or manifest identity.
+zed-import-invalid = Choose a Zed extension folder or a https://github.com/owner/repository URL with a valid extension.toml.
+# Confirm importing the previewed Zed assets as a local package.
+zed-import-install = Install
+# Error heading when a Zed source could not be read or converted.
+zed-import-error = Could not preview Zed extension
+# Row in the Zed import preview. $count is the number of snippet shortcuts.
+zed-import-snippets = Snippets ({ $count })
+# Row in the Zed import preview. $count is the number of language associations.
+zed-import-languages = Languages ({ $count })
+# Row in the Zed import preview. $count is the number of color themes.
+zed-import-themes = Color themes ({ $count })
+# Row in the Zed import preview. $count is the number of icon themes.
+zed-import-icons = Icon themes ({ $count })

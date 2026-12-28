@@ -362,6 +362,8 @@ pub(crate) enum ExitAction {
 
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    ZedSource,
+    ZedPreview(std::sync::Arc<crate::open_vsx::zed::import::Preview>),
     EditCell(notebooks::Choice, Entity<TextareaState>),
     SaveAlias(Location),
     SaveCollection,

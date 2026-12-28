@@ -23,7 +23,7 @@ impl Provider {
             .to_ascii_lowercase()
             .as_str()
         {
-            "zed-catalog" => Self::Zed,
+            "zed-catalog" | "zed-import" => Self::Zed,
             "dotdirfm" => Self::DotDir,
             _ => Self::OpenVsx,
         }
