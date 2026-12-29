@@ -2562,12 +2562,6 @@ hex-view-render-loading-bytes = Loading bytes…
 # Hex view · render.
 hex-view-render-file-position = File position
 
-# Marketplace · open marketplace.
-marketplace-open-marketplace-filter-installed-extensions = Filter installed extensions
-
-# Marketplace · open marketplace.
-marketplace-open-marketplace-search-extensions = Search extensions
-
 # Marketplace · extension marketplace.
 marketplace-extension-marketplace-expected-a-publisher-name-extension-id = Expected a publisher.name extension ID
 
@@ -2588,12 +2582,6 @@ marketplace-extension-marketplace-extension-installation-cancelled = Extension i
 
 # Marketplace · extension marketplace.
 marketplace-extension-marketplace-another-extension-operation-is-in-progress = Another extension operation is in progress
-
-# Marketplace · set market filter.
-marketplace-set-market-filter-filter-installed-extensions = Filter installed extensions
-
-# Marketplace · set market filter.
-marketplace-set-market-filter-search-extensions = Search extensions
 
 # Marketplace · play market video.
 marketplace-play-market-video-the-video-codec-could-not-be = The video codec could not be loaded.
@@ -5157,14 +5145,11 @@ marketplace-handle-marketplace-extension-install = Extension install: { $message
 # Marketplace · handle marketplace. $message is the original message.
 marketplace-handle-marketplace-extension-package-install = Extension package install: { $message }
 
-# Marketplace · render marketplace. $installed is the installed version or count. $bundled is the number of bundled extensions.
-marketplace-render-marketplace-installed-bundled = { $installed } installed · { $bundled } bundled
-
 # Marketplace · render marketplace. $count is the number of entries.
 marketplace-render-marketplace-results = { $count } results
 
-# Marketplace · render marketplace. $count is the number of entries.
-marketplace-render-marketplace-updates-available = Updates Available ({ $count })
+# Extensions filter showing available updates. $count is the number of installed extensions with an update.
+marketplace-render-marketplace-updates-available = Updates ({ $count })
 
 # Marketplace · render market detail. $target is the target of this operation.
 marketplace-render-market-detail-platform = Platform  { $target }
@@ -6055,3 +6040,26 @@ debug-adapter-missing = Could not find { $binary } on PATH outside this workspac
 debug-confirm-launch = Launch { $program }
 # Debug approval choice. $pid is the system process identifier the debugger would attach to.
 debug-confirm-attach = Attach to process { $pid }
+
+# Extensions panel heading above the combined results when the search field is empty.
+marketplace-all-subtitle = All marketplaces
+# Badge on an installed extension added from a local package file.
+marketplace-local-source = Local
+# Accessible name of a search result. $name is the extension title and $source is its marketplace or installation source.
+marketplace-result-label = { $name } ({ $source })
+# Extensions search failure. $source names the marketplace that failed and $error is the original diagnostic.
+marketplace-source-error = { $source } — { $error }
+# Extensions panel notice when the organization's allowlist excludes every marketplace.
+marketplace-sources-blocked = Your organization has disabled all extension marketplaces.
+# Tooltip and accessible label for the funnel button inside the Extensions search box.
+marketplace-filter-menu = Filter extensions
+# Tooltip and accessible label for clearing the extension search and its filter.
+marketplace-clear-search = Clear search and filter
+# Placeholder for Extensions search. The literal @ character starts a filter.
+marketplace-filter-placeholder = Search or filter with @
+# Filter menu item showing enabled extensions in the installed list.
+marketplace-filter-enabled = Enabled
+# Filter menu item showing disabled extensions in the installed list.
+marketplace-filter-disabled = Disabled
+# Hint below the Extensions search field for a partial, unknown or restricted filter.
+marketplace-filter-unavailable = Choose a filter from the menu.

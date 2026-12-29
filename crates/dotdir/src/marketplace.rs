@@ -3,14 +3,18 @@ use crate::{
     archive::VirtualFile,
     markdown_view::markdown_view,
     media_native::NativeMedia,
-    open_vsx::{self, Detail, Entry, Event, InstallRequest, InstallSource, Installed, Provider},
+    open_vsx::{
+        self, Detail, Entry, Event, Filter, InstallRequest, InstallSource, Installed, Provider,
+    },
     open_vsx_features::Support,
     open_vsx_media::{IconSource, MarketIcon, Readme, ReadmeVideo, VIDEO_BLOCK},
     ui::text,
 };
 use gpui_kit::{
     component::{
+        button::{Button, ButtonVariants},
         input::Input,
+        menu::{DropdownMenu, PopupMenuItem},
         text::{MarkdownNode, TextView},
     },
     prelude::FluentBuilder,
@@ -54,12 +58,12 @@ impl DotDir {
     pub(crate) fn refresh_market_installed(&mut self) {
         self.market.installed = open_vsx::installed(&self.extensions_directory());
         let locale = crate::vscode_nls::Locale::detect(self.settings.vscode.locale.as_deref());
-        if !self
-            .market
-            .providers(|id| self.settings.vscode.enabled(id))
-            .contains(&self.market.provider)
+        let providers = self.market.providers(|id| self.settings.vscode.enabled(id));
+        if let Filter::Source(source) = &self.market.filter
+            && !providers.contains(source)
         {
-            self.market.select_provider(Provider::default());
+            self.market
+                .select_filter(Filter::Unavailable(self.market.filter.token()));
         }
         for package in self.market.installed.values_mut() {
             package.localize_labels(&locale);
@@ -77,29 +81,8 @@ impl DotDir {
         }
         let id = self.id();
         self.show_floating(crate::app::TabContent::Marketplace(id), window, cx);
-        let query = if self.market.installed_only {
-            String::new()
-        } else {
-            self.market.query.clone()
-        };
-        let installed = self.market.installed_only;
-        self.market_input.update(cx, |input, cx| {
-            input.set_placeholder(
-                if installed {
-                    tr_static!("marketplace-open-marketplace-filter-installed-extensions")
-                } else {
-                    tr_static!("marketplace-open-marketplace-search-extensions")
-                },
-                window,
-                cx,
-            );
-            input.set_value(query.clone(), window, cx);
-        });
-        if !installed && self.market.page.query.as_deref() != Some(query.as_str()) {
-            self.search_marketplace(&query, 0, cx);
-        } else {
-            self.sync_market_selection(cx);
-        }
+        let query = self.market.query.clone();
+        self.set_market_filter(&query, window, cx);
     }
 
     pub(crate) fn extension_marketplace(
@@ -206,11 +189,15 @@ impl DotDir {
         self.market_search_task = None;
         self.market.search_request = None;
         self.market.search_error = None;
-        self.market.updates_only = false;
-        self.market.select_provider(Provider::for_id(query));
-        self.market.installed_only = entry
+        let filter = if entry
             .as_ref()
-            .is_some_and(|e| self.market.installed.contains_key(&e.id()));
+            .is_some_and(|e| self.market.installed.contains_key(&e.id()))
+        {
+            Filter::Installed
+        } else {
+            Filter::Source(Provider::for_id(query))
+        };
+        self.market.select_filter(filter);
         self.market.query = query.to_owned();
         self.market.page = Default::default();
         self.clear_market_media(cx);
@@ -218,14 +205,14 @@ impl DotDir {
         self.market.detail = None;
         self.market.detail_request = None;
         self.market.detail_error = None;
-        if !self.market.installed_only
+        if !self.market.filter.local()
             && let Some(entry) = entry.clone()
         {
             self.market.page = open_vsx::SearchPage {
                 extensions: vec![entry],
                 total_size: 1,
                 query: Some(query.into()),
-                offset: 0,
+                ..Default::default()
             };
         }
         if !self.show_existing_market(window, cx) {
@@ -239,17 +226,40 @@ impl DotDir {
         }
     }
 
+    fn read_market_filter(&self, cx: &App) -> (Filter, String) {
+        let input = self.market_input.read(cx).value();
+        let providers = self.market.providers(|id| self.settings.vscode.enabled(id));
+        let (filter, query) = Filter::parse(&input, &providers);
+        (filter, query.to_owned())
+    }
+
     pub(crate) fn schedule_market_search(&mut self, cx: &mut Context<Self>) {
+        self.apply_market_input(false, cx);
+    }
+
+    pub(crate) fn submit_market_search(&mut self, cx: &mut Context<Self>) {
+        self.apply_market_input(true, cx);
+    }
+
+    fn apply_market_input(&mut self, immediate: bool, cx: &mut Context<Self>) {
         self.market_search_task = None;
-        if self.market.installed_only {
+        let (filter, query) = self.read_market_filter(cx);
+        if filter != self.market.filter {
+            self.clear_market_media(cx);
+            self.market.select_filter(filter);
+            self.market.results_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        if self.market.filter.local() || matches!(self.market.filter, Filter::Unavailable(_)) {
+            self.market.query = query;
             self.sync_market_selection(cx);
             return;
         }
-        let query = self.market_input.read(cx).value().to_string();
-        if query.trim() == self.market.query
+        if immediate {
+            return self.search_marketplace(&query, 0, cx);
+        }
+        if query == self.market.query
             && (self.market.search_request.is_some()
-                || (self.market.search_error.is_none()
-                    && self.market.page.query.as_deref() == Some(query.trim())))
+                || self.market.page.query.as_deref() == Some(query.as_str()))
         {
             return;
         }
@@ -259,8 +269,8 @@ impl DotDir {
                 .timer(Duration::from_millis(300))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.market_open() && !this.market.installed_only {
-                    this.search_marketplace(&query, 0, cx);
+                if this.market_open() {
+                    this.submit_market_search(cx);
                 }
             });
         }));
@@ -273,103 +283,93 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.market_search_task = None;
-        if self.market.installed_only {
-            if let Some(first) = self.market_entries(cx).first().cloned() {
-                self.select_market_entry(first, cx);
-            }
-            return;
-        }
         let request = self.id();
         let query = query.trim().to_owned();
-        self.market.query.clone_from(&query);
-        self.market.search_request = Some(request);
-        self.market.search_error = None;
-        let provider = self.market.provider.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(Message::Market(Event::Searched(
-                request,
-                provider.search(&query, offset),
-            )));
-        });
+        let sources = self.market.begin_search(request, query.clone(), offset);
+        if sources.is_empty() {
+            self.sync_market_selection(cx);
+        }
+        for source in sources {
+            let tx = self.tx.clone();
+            let query = query.clone();
+            std::thread::spawn(move || {
+                let page = source.search(&query, offset);
+                let _ = tx.send(Message::Market(Event::Searched(request, source, page)));
+            });
+        }
         cx.notify();
     }
 
     pub(crate) fn show_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.market.updates_only = true;
-        self.marketplace_tab(true, window, cx);
+        self.choose_market_filter(Filter::Updates, "", window, cx);
     }
-    fn marketplace_tab(&mut self, installed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.market.installed_only = installed;
-        self.market.selected = None;
-        if installed {
-            self.market.search_request = None;
+
+    fn choose_market_filter(
+        &mut self,
+        filter: Filter,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if filter.local() {
             self.refresh_market_installed();
         }
-        let query = if installed {
-            String::new()
-        } else {
-            self.market.query.clone()
-        };
-        self.set_market_filter(&query, window, cx);
+        if filter != self.market.filter {
+            self.clear_market_media(cx);
+            self.market.select_filter(filter);
+        }
+        self.set_market_filter(query, window, cx);
     }
 
     fn set_market_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let installed = self.market.installed_only;
+        self.market_search_task = None;
         self.market.results_scroll.set_offset(point(px(0.), px(0.)));
+        let value = self.market.filter.input(query);
         self.market_input.update(cx, |input, cx| {
-            input.set_placeholder(
-                if installed {
-                    tr_static!("marketplace-set-market-filter-filter-installed-extensions")
-                } else {
-                    tr_static!("marketplace-set-market-filter-search-extensions")
-                },
-                window,
-                cx,
-            );
-            input.set_value(query.to_owned(), window, cx);
+            let end = value.encode_utf16().count() as u32;
+            input.set_placeholder(tr_static!("marketplace-filter-placeholder"), window, cx);
+            input.set_value(value, window, cx);
+            input.set_cursor_position(lsp_types::Position::new(0, end), window, cx);
             input.focus(window, cx);
         });
-        if !installed && self.market.page.query.as_deref() != Some(query) {
-            self.search_marketplace(query, 0, cx);
+        if self.market.page.query.as_deref() != Some(query) {
+            self.submit_market_search(cx);
         } else {
             self.sync_market_selection(cx);
         }
         cx.notify();
     }
 
-    fn market_entries(&self, cx: &App) -> Vec<Entry> {
-        if !self.market.installed_only {
+    fn market_entries(&self, _cx: &App) -> Vec<Entry> {
+        let filter = &self.market.filter;
+        if !filter.local() {
             return self.market.page.extensions.clone();
         }
-        let query = self.market_input.read(cx).value().to_lowercase();
+        let query = self.market.query.to_lowercase();
+        let updates = self.workspace.updates();
+        let updates = updates.borrow();
         self.market
             .installed
             .values()
             .filter(|package| {
-                !self.market.updates_only
-                    || self
-                        .workspace
-                        .updates()
-                        .borrow()
-                        .cache
-                        .available
-                        .contains_key(&package.entry.id())
-            })
-            .filter(|package| {
-                package.entry.id().contains(&query)
-                    || package.entry.title().to_lowercase().contains(&query)
+                let id = package.entry.id();
+                let enabled = !package.verification_failed
+                    && !package.incompatible
+                    && !self.config_catalog.policy_blocks.contains_key(&id)
+                    && (!package.requires_enablement
+                        || package.projected
+                        || self.settings.vscode.enabled(&id));
+                filter.matches_local(false, enabled, updates.cache.available.contains_key(&id))
             })
             .map(|package| package.entry.clone())
             .chain(
                 crate::bundled::all()
-                    .filter(|m| {
-                        !self.market.updates_only
-                            && m.available
-                            && (m.id().contains(&query) || m.name().to_lowercase().contains(&query))
-                    })
+                    .filter(|m| m.available && filter.matches_local(true, true, false))
                     .map(Entry::bundled),
             )
+            .filter(|entry| {
+                entry.id().contains(&query) || entry.title().to_lowercase().contains(&query)
+            })
             .collect()
     }
 
@@ -399,7 +399,8 @@ impl DotDir {
         };
         let root = self
             .market
-            .installed_only
+            .filter
+            .local()
             .then(|| {
                 self.market
                     .installed
@@ -446,7 +447,11 @@ impl DotDir {
         {
             return;
         }
-        if let Some(first) = entries.into_iter().next() {
+        // The first reply can be from any source. Only auto-select once
+        // the ranking is final, preserving clicks and keyboard selection.
+        if self.market.search_request.is_none()
+            && let Some(first) = entries.into_iter().next()
+        {
             self.select_market_entry(first, cx);
         } else {
             self.clear_market_media(cx);
@@ -475,7 +480,7 @@ impl DotDir {
         self.market.detail = None;
         self.market.detail_error = None;
         self.market.details_scroll.set_offset(point(px(0.), px(0.)));
-        if self.market.installed_only
+        if self.market.filter.local()
             && let Some(m) = crate::bundled::find(&entry.id())
         {
             self.market.detail_request = None;
@@ -491,7 +496,7 @@ impl DotDir {
             cx.notify();
             return;
         }
-        if self.market.installed_only
+        if self.market.filter.local()
             && self
                 .market
                 .installed
@@ -854,7 +859,7 @@ impl DotDir {
                 cx.notify();
                 if !this.market_open()
                     || this.modal.is_some()
-                    || this.market.provider != Provider::Zed
+                    || this.market.filter != Filter::Source(Provider::Zed)
                 {
                     return;
                 }
@@ -965,17 +970,15 @@ impl DotDir {
 
     pub(crate) fn handle_marketplace(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Searched(id, result) if self.market.search_request == Some(id) => {
-                self.market.search_request = None;
-                match result {
-                    Ok(page) => {
-                        self.market.page = page;
+            Event::Searched(id, source, result) => {
+                if self.market.receive_page(id, source, result)
+                    && !self.market.filter.local()
+                    && self.market_open()
+                {
+                    if self.market.selected.is_none() {
                         self.market.results_scroll.set_offset(point(px(0.), px(0.)));
-                        if !self.market.installed_only && self.market_open() {
-                            self.sync_market_selection(cx);
-                        }
                     }
-                    Err(error) => self.market.search_error = Some(format!("{error:#}")),
+                    self.sync_market_selection(cx);
                 }
             }
             Event::Selected(id, result) if self.market.detail_request == Some(id) => {
@@ -1294,6 +1297,87 @@ impl DotDir {
 }
 
 impl DotDir {
+    fn market_filter_controls(&self, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        let owner = cx.weak_entity();
+        let current = self.market.filter.clone();
+        let updates = self.workspace.updates().borrow().cache.available.len();
+        let providers = self.market.providers(|id| self.settings.vscode.enabled(id));
+        let tooltip = tr_static!("marketplace-filter-menu");
+        let glyph = if current == Filter::All {
+            "filter"
+        } else {
+            "filter-filled"
+        };
+        let trigger = Button::new("market-filter")
+            .ghost()
+            .compact()
+            .size(px(23.))
+            .accessibility_label(tooltip)
+            .tooltip(tooltip)
+            .children(crate::app::prompt_ui::glyph(glyph).map(|d| {
+                d.text_size(px(16.)).text_color(if current == Filter::All {
+                    p.muted
+                } else {
+                    p.accent
+                })
+            }))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                menu = menu.min_w(px(246.));
+                let options = std::iter::once(Filter::All)
+                    .chain(providers.iter().cloned().map(Filter::Source))
+                    .chain(Filter::LOCAL);
+                for option in options {
+                    if option == Filter::Installed {
+                        menu = menu.separator();
+                    }
+                    let owner = owner.clone();
+                    let label = option.label(updates);
+                    let token = option.token();
+                    let selected = current == option;
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_3()
+                                .child(text(label.clone()).min_w_0().flex_1())
+                                .child(text(token.clone()).text_color(p.muted).text_size(px(11.)))
+                        })
+                        .checked(selected)
+                        .on_click(move |_, w, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                let (_, query) = this.read_market_filter(cx);
+                                this.choose_market_filter(option.clone(), &query, w, cx);
+                            });
+                        }),
+                    );
+                }
+                menu
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .mr(px(-6.))
+            .when(!self.market_input.read(cx).value().is_empty(), |d| {
+                d.child(
+                    self.compact_action(
+                        "market-clear",
+                        "clear-all",
+                        tr_static!("marketplace-clear-search"),
+                        |this, w, cx| this.choose_market_filter(Filter::All, "", w, cx),
+                        cx,
+                    )
+                    .text_color(p.muted)
+                    .size(px(23.)),
+                )
+            })
+            .child(trigger)
+    }
+
     pub(crate) fn render_marketplace(&self, cx: &Context<Self>) -> Div {
         let p = self.palette;
         for label in [
@@ -1313,6 +1397,11 @@ impl DotDir {
         }
         let entries = self.market_entries(cx);
         let is_empty = entries.is_empty();
+        let result_count = if self.market.filter.local() {
+            entries.len()
+        } else {
+            self.market.page.total_size
+        };
         let selected = self.market.selected.as_ref().map(Entry::id);
         let mut list = div()
             .id("open-vsx-results")
@@ -1327,9 +1416,8 @@ impl DotDir {
         for entry in entries {
             let id = entry.id();
             let is_selected = selected.as_ref() == Some(&id);
-            let row_status = if self.market.installed_only && crate::bundled::find(&id).is_some() {
-                Some(tr_static!("marketplace-render-marketplace-bundled"))
-            } else if self.market.operations.installing(&id) {
+            let source = self.market.source_label(&entry);
+            let row_status = if self.market.operations.installing(&id) {
                 Some(tr_static!("marketplace-render-marketplace-installing"))
             } else if self
                 .workspace
@@ -1351,7 +1439,11 @@ impl DotDir {
                 div()
                     .id(SharedString::from(id))
                     .role(Role::ListBoxOption)
-                    .aria_label(entry.title().to_owned())
+                    .aria_label(crate::tr!(
+                        "marketplace-result-label",
+                        name = entry.title().to_owned(),
+                        source = source.clone()
+                    ))
                     .aria_selected(is_selected)
                     .flex()
                     .items_center()
@@ -1374,7 +1466,31 @@ impl DotDir {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(text(entry.title().to_owned()).font_weight(FontWeight::SEMIBOLD))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        text(entry.title().to_owned())
+                                            .min_w_0()
+                                            .flex_1()
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(
+                                        text(source)
+                                            .flex_shrink_0()
+                                            .max_w(relative(0.46))
+                                            .text_size(px(10.))
+                                            .line_height(px(14.))
+                                            .px(px(5.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(p.inactive_outline())
+                                            .bg(p.dropdown_bg)
+                                            .text_color(p.dropdown_fg),
+                                    ),
+                            )
                             .child(
                                 text(entry.summary().map(str::to_owned).unwrap_or_default())
                                     .text_size(px(12.))
@@ -1403,21 +1519,19 @@ impl DotDir {
                     })),
             );
         }
-        let providers = self.market.providers(|id| self.settings.vscode.enabled(id));
-        let subtitle = if self.market.installed_only {
-            crate::tr!(
-                "marketplace-render-marketplace-installed-bundled",
-                installed = self.market.installed.len(),
-                bundled = crate::bundled::all().filter(|m| m.available).count()
-            )
+        let subtitle = if let Filter::Unavailable(_) = self.market.filter {
+            crate::tr!("marketplace-filter-unavailable")
         } else if self.market.search_request.is_some() {
             tr_static!("marketplace-render-marketplace-searching").into()
-        } else if self.market.query.is_empty() {
-            self.market.provider.subtitle()
+        } else if self.market.query.is_empty() && !self.market.filter.local() {
+            match &self.market.filter {
+                Filter::Source(provider) => provider.subtitle(),
+                _ => crate::tr!("marketplace-all-subtitle"),
+            }
         } else {
             crate::tr!(
                 "marketplace-render-marketplace-results",
-                count = self.market.page.total_size
+                count = result_count
             )
         };
         let mut sidebar = div()
@@ -1442,68 +1556,15 @@ impl DotDir {
                         &self.market_input,
                         cx,
                     ))
-                    .child(Input::new(&self.market_input).aria_label(tr_static!(
-                        "marketplace-render-marketplace-search-extensions"
-                    )))
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .children(
-                                providers
-                                    .into_iter()
-                                    .map(Some)
-                                    .chain([None])
-                                    .enumerate()
-                                    .map(|(index, provider)| {
-                                        let installed = provider.is_none();
-                                        let label = provider
-                                            .as_ref()
-                                            .map(Provider::label)
-                                            .unwrap_or_else(|| {
-                                                tr_static!(
-                                                    "marketplace-render-marketplace-installed"
-                                                )
-                                                .into()
-                                            });
-                                        let selected = !self.market.updates_only
-                                            && self.market.installed_only == installed
-                                            && provider
-                                                .as_ref()
-                                                .is_none_or(|p| p == &self.market.provider);
-                                        self.button(
-                                            ("market-source", index),
-                                            label,
-                                            move |this, window, cx| {
-                                                this.market.updates_only = false;
-                                                if let Some(provider) = &provider {
-                                                    this.market.select_provider(provider.clone());
-                                                }
-                                                this.marketplace_tab(installed, window, cx);
-                                            },
-                                            cx,
-                                        )
-                                        .when(selected, |s| s.bg(p.selected).border_color(p.accent))
-                                    }),
-                            ),
-                    )
-                    .child(
-                        self.button(
-                            "updates-only",
-                            crate::tr!(
-                                "marketplace-render-marketplace-updates-available",
-                                count = self.workspace.updates().borrow().cache.available.len()
-                            ),
-                            |a, w, cx| a.show_updates(w, cx),
-                            cx,
-                        )
-                        .when(self.market.updates_only, |d| d.border_color(p.accent)),
+                        Input::new(&self.market_input)
+                            .aria_label(tr_static!(
+                                "marketplace-render-marketplace-search-extensions"
+                            ))
+                            .suffix(self.market_filter_controls(cx)),
                     )
                     .when(
-                        self.market.provider == Provider::Zed
-                            && !self.market.installed_only
+                        self.market.filter == Filter::Source(Provider::Zed)
                             && !self.market.operations.busy()
                             && crate::policy::current().check_local().is_ok(),
                         |d| {
@@ -1524,7 +1585,7 @@ impl DotDir {
                             ))
                         },
                     )
-                    .when(self.market.updates_only, |d| {
+                    .when(self.market.filter == Filter::Updates, |d| {
                         d.child(
                             div()
                                 .flex()
@@ -1544,11 +1605,13 @@ impl DotDir {
                                 )),
                         )
                     })
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .child(self.workspace.updates().borrow().status.clone()),
-                    )
+                    .when(self.market.filter == Filter::Updates, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .child(self.workspace.updates().borrow().status.clone()),
+                        )
+                    })
                     .when(self.workspace.updates().borrow().ready.is_some(), |d| {
                         d.child(self.button(
                             "apply-updates",
@@ -1565,7 +1628,7 @@ impl DotDir {
                     .child(text(subtitle).text_size(px(11.)).text_color(p.muted)),
             );
         if let Some(error) = &self.market.search_error
-            && !self.market.installed_only
+            && !self.market.filter.local()
         {
             sidebar = sidebar.child(
                 div()
@@ -1586,16 +1649,16 @@ impl DotDir {
                         cx,
                     )),
             );
-        } else if is_empty && self.market.search_request.is_none() {
+        } else if is_empty
+            && self.market.search_request.is_none()
+            && !matches!(self.market.filter, Filter::Unavailable(_))
+        {
             sidebar = sidebar.child(div().p(px(10.)).text_color(p.muted).child(tr_static!(
                 "marketplace-render-marketplace-no-extensions-found"
             )));
         }
         sidebar = sidebar.child(list);
-        if !self.market.installed_only
-            && self.market.search_request.is_none()
-            && self.market.search_error.is_none()
-        {
+        if !self.market.filter.local() && self.market.search_request.is_none() {
             let previous = self.market.page.previous_offset();
             let next = self.market.page.next_offset();
             if previous.is_some() || next.is_some() {
@@ -1719,7 +1782,7 @@ impl DotDir {
         let page = release.page_url();
         let external = page.clone();
         let local_vsix =
-            self.market.installed_only && installed.is_some_and(|package| package.local_vsix);
+            self.market.filter.local() && installed.is_some_and(|package| package.local_vsix);
         let mut actions = self.market_install_controls(release, installed, cx).when(
             !local_vsix && crate::bundled::find(&id).is_none(),
             |actions| {
@@ -2282,13 +2345,12 @@ impl DotDir {
                         }
                     ),
                     move |a, w, cx| {
-                        a.market.updates_only = false;
-                        a.market.select_provider(Provider::for_id(&key));
-                        a.market.query = key
-                            .split_once('.')
-                            .map_or(key.as_str(), |(_, name)| name)
-                            .to_owned();
-                        a.marketplace_tab(installed, w, cx);
+                        let filter = if installed {
+                            Filter::Installed
+                        } else {
+                            Filter::Source(Provider::for_id(&key))
+                        };
+                        a.choose_market_filter(filter, &key, w, cx);
                         if let Some(m) = crate::bundled::find(&key).filter(|m| m.available) {
                             a.select_market_entry(Entry::bundled(m), cx);
                         } else if let Some(pkg) = a.market.installed.get(&key) {

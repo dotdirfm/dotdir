@@ -8,7 +8,7 @@ The pilot uses a local list of reviewed revisions. Installations fetch the exten
 
 ## Import a source folder or GitHub repository
 
-In **F11 → Zed**, choose **Import Zed Extension…**. Enter the absolute path of a folder containing extension.toml or a public https://github.com/owner/repository URL. You can append `/tree/` and a full commit SHA. Otherwise DotDir resolves HEAD once. A local folder works offline.
+In **F11 → Filter → Zed**, choose **Import Zed Extension…**. Enter the absolute path of a folder containing extension.toml or a public https://github.com/owner/repository URL. You can append `/tree/` and a full commit SHA. Otherwise DotDir resolves HEAD once. A local folder works offline.
 
 Review the source and contributions before choosing **Install**. Cancel discards the snapshot. DotDir installs the previewed bytes under `zed-import.<id>`. Look under **Installed** to enable snippets or uninstall the package. Imports receive no automatic registry updates. Import a newer version explicitly. Local installation and marketplace policies apply.
 
@@ -37,7 +37,7 @@ Exclude screenshots, branding assets, build scripts, language servers and execut
 
 ## Marketplace collections
 
-An enabled declarative DotDir extension can add a curated F11 tab using its own ID. List one to eight distinct package IDs. The host chooses each package's provider, resolves the release and enforces the usual installation policy. Collections cannot specify URLs, override another publisher or install packages silently. A private marketplace takes precedence over public providers and collections.
+An enabled declarative DotDir extension can add a curated F11 filter using its own ID. List one to eight distinct package IDs. The host chooses each package's provider, resolves the release and enforces the usual installation policy. Collections cannot specify URLs, override another publisher or install packages silently. A private marketplace takes precedence over public providers and collections.
 
 ```yaml
 format: 1
@@ -52,15 +52,15 @@ contributes:
 
 ## Using the reviewed catalog
 
-Open **F11 → Zed**. Select Catppuccin or Catppuccin Icons, install the package, then use the theme chooser on its details page. The importer maps editor and workbench colors, syntax scopes and file and folder icons to DotDir. Some Zed-specific styles have no matching DotDir setting.
+Open **F11 → Filter → Zed**. Select Catppuccin or Catppuccin Icons, install the package, then use the theme chooser on its details page. The importer maps editor and workbench colors, syntax scopes and file and folder icons to DotDir. Some Zed-specific styles have no matching DotDir setting.
 
 Install and enable Rust Snippets, open a Rust document for editing, then press F1 and search for a prefix such as `let-vec`. Select the snippet and use Tab to move through its placeholders.
 
-Update checks consult the reviewed versions included in DotDir. There is no background polling of upstream repositories. Remove an imported package from **F11 → Installed**. Managed marketplace configurations exclude the upstream catalog.
+Update checks consult the reviewed versions included in DotDir. There is no background polling of upstream repositories. Remove an imported package from **F11 → Filter → Installed**. Managed marketplace configurations exclude the upstream catalog.
 
 ## Justfile and Nginx
 
-Enable **Justfile** or **Nginx** under **F11 → Zed**. F3 and F4 share highlighting. In F4, use Go to Symbol to find recipes and Nginx blocks. Just registers Justfile names and .just files. Nginx matches nginx.conf and leaves other .conf files alone. DotDir adds bracket queries for both and indentation and outline queries for Nginx. Disable or remove a package to fall back to other available grammars.
+Enable **Justfile** or **Nginx** under **F11 → Filter → Zed**. F3 and F4 share highlighting. In F4, use Go to Symbol to find recipes and Nginx blocks. Just registers Justfile names and .just files. Nginx matches nginx.conf and leaves other .conf files alone. DotDir adds bracket queries for both and indentation and outline queries for Nginx. Disable or remove a package to fall back to other available grammars.
 
 The [optional parser archives](../extensions/zed-parsers/README.md) include original sources, notices and rebuild instructions. Follow the parser repositories’ license files (Apache-2.0 for Just, GPL-3.0-or-later for Nginx) despite MIT package metadata. The catalog pins source revisions, download hashes and all six installed assets per grammar.
 
@@ -68,13 +68,13 @@ The Just guest can download and install just-lsp. The Nginx guest expects nginx-
 
 ## Makefiles
 
-Install and enable **Make** under **F11 → Zed**. Open a Makefile or a file ending in `.mk` or `.mak`. F3 and F4 use the same highlighting engine. In the editor, press Enter after a target for recipe indentation. Use **Go to Symbol in File** to jump to targets. DotDir prefers an existing language server for symbols. This package runs no language server, build command or Zed extension component.
+Install and enable **Make** under **F11 → Filter → Zed**. Open a Makefile or a file ending in `.mk` or `.mak`. F3 and F4 use the same highlighting engine. In the editor, press Enter after a target for recipe indentation. Use **Go to Symbol in File** to jump to targets. DotDir prefers an existing language server for symbols. This package runs no language server, build command or Zed extension component.
 
 The importer downloads the pinned parser from the [tree-sitter-make v1.1.1 release](https://github.com/tree-sitter-grammars/tree-sitter-make/releases/tag/v1.1.1). The installed package uses the same [grammar contribution](wasm-extensions.md#tree-sitter-grammars) as a DotDir-authored package. Removing or disabling the extension removes its parser registration on the next inventory refresh.
 
 ## Language components in the .dir marketplace
 
-From DotDir 2.37, install these packages from **F11 → .dir** with the shared WebAssembly Runtime 1.1. In a trusted project, use an existing server executable or choose **Set up server** on the installed package to approve its signed offline script. The language server is a local process that can load project code. The [component broker](wasm-extensions.md#optional-zed-language-server-grants) applies to the Wasm guest.
+From DotDir 2.37, install these packages from **F11 → Filter → .dir** with the shared WebAssembly Runtime 1.1. In a trusted project, use an existing server executable or choose **Set up server** on the installed package to approve its signed offline script. The language server is a local process that can load project code. The [component broker](wasm-extensions.md#optional-zed-language-server-grants) applies to the Wasm guest.
 
 | Package | Guest source with Zed SDK 0.7.0 | Included server | Verified use |
 | --- | --- | --- | --- |

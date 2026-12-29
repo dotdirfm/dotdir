@@ -178,7 +178,7 @@ signed VS Code Compatibility adapter package for your platform and
 `DOTDIR_TEST_PUBLIC_DER` to the matching Ed25519 public key in DER format.
 The same adapter variables are required for the cancelled untitled save test.
 
-Install the native TypeScript extension from **F11 → DotDir**. To build the
+Install the native TypeScript extension from **F11 → Filter → .dir**. To build the
 standalone server for extension packaging, run `cargo dist extension typescript`.
 
 Debug packages use GPUI Fast. For the same backend with Cargo, run
@@ -829,7 +829,7 @@ does not upload paths or read file contents for recommendations. The two officia
 grammar packs also have offline matching rules. Explicit Plain Text suppresses
 editor suggestions. Installed packages and disallowed versions are skipped.
 
-Install the archive formats you use from **F11 → .dir**. For nested archives, enable a provider for each format.
+Install the archive formats you use from **F11 → Filter → .dir**. For nested archives, enable a provider for each format.
 
 Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
 languages. Individual grammar extensions take precedence. You can also select an installed
@@ -880,7 +880,7 @@ without mounting the image. **F3** opens the raw bytes in Dump view.
   temporary copy of the image, so allow space for it. Encrypted images,
   symbolic links and alternate streams are unsupported.
 
-Install **ZIP Archives**, **7-Zip Archives** or **TAR Archives** from **F11 → .dir**.
+Install **ZIP Archives**, **7-Zip Archives** or **TAR Archives** from **F11 → Filter → .dir**.
 ZIP and 7-Zip support editing. TAR supports browsing and creating plain TAR and
 gzip, bzip2, xz, and Zstandard tarballs.
 
@@ -1049,8 +1049,29 @@ editor and do nothing outside a comparison.
 
 ## Extensions
 
-Open **F11 → Open VSX** to browse or search the registry by name,
-extension ID, or Open VSX page URL. Select a result to read its README and
+Press **F11** and search by name, extension ID or Open VSX page URL.
+DotDir searches all available marketplaces together. The badge beside each
+name identifies its source. For example, **Biome (Zed)** uses the Zed
+extension API and comes from **.dir**.
+
+Choose the funnel in the search box or type one filter before the search
+words. Changing the filter keeps your words. Choose **All marketplaces** to
+remove the filter, or use **Clear search and filter** to start over.
+
+| Search | Results |
+| --- | --- |
+| `@source:dotdir biome` | Biome packages from .dir |
+| `@source:openvsx python` | Python extensions from Open VSX |
+| `@source:zed` | DotDir’s reviewed Zed catalog and the import action |
+| `@installed git` | Installed extensions matching Git |
+| `@updates` | Extensions with available updates |
+| `@builtin` | Extensions bundled with DotDir |
+| `@enabled` or `@disabled` | Installed extensions by enablement |
+
+An organization can limit the available sources. Installed filters run
+locally. A collection contributed by an extension appears in the same menu.
+
+Select a result to read its README and
 install a compatible release. Marketplace and VSIX installs also install missing
 required extensions and enable new executable extensions. Updates keep their
 current enabled state. Open **Features** to inspect its declared themes, commands,
@@ -1069,7 +1090,7 @@ Use **F9 → DotDir → Extension updates** to change the interval or turn off
 checks and automatic installation independently. For a custom interval, set
 `vscode.updates.interval_hours` to a positive integer in settings.json.
 
-Use **F1 → Extensions: Check for Updates** to open **Updates Available**.
+Use **F1 → Extensions: Check for Updates** to open the `@updates` filter.
 **Update All Extensions** explicitly requests all listed updates, including
 packages with automatic installation turned off. Each installed extension
 has an **Auto Update** checkbox. Local VSIX installations are excluded unless
@@ -1097,12 +1118,12 @@ keep it.
 Use **F11 → Install from File…** to select a `.dotdirext` or `.vsix` package
 manually. Choose the package for your platform.
 
-For **Go**, enable `golang.go` in **F11 → Installed**. With Go and `gopls`
+For **Go**, enable `golang.go` in **F11 → Filter → Installed**. With Go and `gopls`
 installed, the extension provides diagnostics for unsaved edits, hover,
 completion, and Go to Definition across files.
 
 For **JavaScript and TypeScript**, including JSX and TSX, install **TypeScript**
-(`dotdirfm.typescript`) from **F11 → DotDir**. The extension runs
+(`dotdirfm.typescript`) from **F11 → Filter → .dir**. The extension runs
 [tsrs](https://github.com/oxc-project/tsrs) for trusted files and provides diagnostics,
 completion, signature help, hover and navigation without Node.js. DotDir reuses
 the server per project for 30 seconds after the last editor closes.
@@ -1374,7 +1395,7 @@ An invalid file keeps the last valid settings active until corrected. Existing
 profile workspace overrides supply fallback values. Restricted Mode filters
 restricted settings from the workspace layer, including language overrides.
 
-For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → .dir**. Installing **JSON and JSON5** also brings it in. Settings in F9 work without it.
+For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → Filter → .dir**. Installing **JSON and JSON5** also brings it in. Settings in F9 work without it.
 
 In the editor, **Ctrl+Space** completes setting names and values from the same
 catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
@@ -1389,20 +1410,20 @@ schemas, so JSON, YAML and TOML language services share one download cache.
 Schema Store associations do not override `$schema` or extension-contributed
 associations.
 
-Install **JSON and JSON5** from **F11 → .dir** for native JSON5 diagnostics,
+Install **JSON and JSON5** from **F11 → Filter → .dir** for native JSON5 diagnostics,
 completion, hover, document symbols, semantic tokens and folding. Choose
 **JSON Provider** in **F9** to use the native server, an installed JSON5 VS
 Code extension, or no JSON5 services. **TextMate Grammars** supplies JSON5
 syntax highlighting and is installed as a dependency.
 
 DotDir provides highlighting for YAML (`.yaml`, `.yml`), TOML (`.toml`),
-and INI-style files (`.ini`, `.conf`). Install **YAML** from **F11 → .dir** for
+and INI-style files (`.ini`, `.conf`). Install **YAML** from **F11 → Filter → .dir** for
 native schema validation, completion, hover, formatting, navigation and Schema
 Store associations. Install **TOML** for the same features in TOML files,
 including `Cargo.toml` schema completion and formatting. Both servers run
 without Node.js. Use **YAML Provider** or **TOML Provider** in **F9** to choose
 the native server, an installed VS Code extension, or no language services.
-Red Hat YAML remains available from **F11 → Open VSX** for setups that prefer
+Red Hat YAML remains available from **F11 → Filter → Open VSX** for setups that prefer
 the VS Code extension host.
 
 YAML and TOML settings such as `yaml.schemas` and
@@ -1488,7 +1509,7 @@ previewing files in DotDir. [Filesystem extension API](architecture.md#filesyste
 
 ### Remote connections
 
-Install and enable **Remote Connections** from **F11 → .dir**. If you disable
+Install and enable **Remote Connections** from **F11 → Filter → .dir**. If you disable
 or uninstall the provider, saved profiles remain visible in F1. To reconnect
 or edit a profile, enable a provider for its protocol.
 
@@ -1612,7 +1633,7 @@ take precedence over compound extensions, language IDs, and defaults. Named
 folders and light-theme overrides use the same rules for images and glyphs.
 DotDir loads these declarative mappings in the background and caches rendered
 icons at the display resolution. **Use built-in icons** restores the default
-appearance. Enable Material Icon Theme in **F11 → Installed** to use its configuration
+appearance. Enable Material Icon Theme in **F11 → Filter → Installed** to use its configuration
 commands from F1 or change its saturation in F9. DotDir reloads the generated
 theme when the extension rewrites its icon manifest.
 

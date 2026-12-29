@@ -1230,10 +1230,7 @@ impl Render for DotDir {
                     match key {
                         "up" | "down" => this.move_market_selection(key == "down", cx),
                         "enter" => {
-                            let query = this.market_input.read(cx).value().to_string();
-                            if !this.market.installed_only {
-                                this.search_marketplace(&query, 0, cx);
-                            }
+                            this.submit_market_search(cx);
                         }
                         _ => return,
                     }

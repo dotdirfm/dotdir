@@ -41,7 +41,7 @@ impl DotDir {
         let id = entry.id();
         let package = self.market.installed.get(&id);
         let installed =
-            package.is_some_and(|p| self.market.installed_only || p.entry.version == entry.version);
+            package.is_some_and(|p| self.market.filter.local() || p.entry.version == entry.version);
         let mut block = self
             .config_catalog
             .policy_blocks

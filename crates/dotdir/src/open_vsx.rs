@@ -96,14 +96,16 @@ mod extension_install;
 pub(crate) mod publication;
 pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
 
+mod filter;
 mod operations;
 mod provider;
+pub(crate) use filter::Filter;
 pub(crate) mod zed;
 pub(crate) use operations::InstallSource;
 pub(crate) use provider::Provider;
 
 pub(crate) enum Event {
-    Searched(u64, Result<SearchPage>),
+    Searched(u64, Provider, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
     Features(u64, Result<ManifestDetails>),
     Installed(operations::Ticket, Result<Box<Installed>>, Vec<String>),
@@ -371,6 +373,9 @@ pub(crate) struct SearchPage {
     pub query: Option<String>,
     #[serde(skip)]
     pub offset: usize,
+    /// In All, one step advances every catalog by PAGE_SIZE.
+    #[serde(skip)]
+    pub largest_catalog: Option<usize>,
 }
 
 pub(crate) struct Detail {
@@ -396,13 +401,11 @@ pub(crate) struct Installed {
 #[derive(Default)]
 pub(crate) struct Market {
     pub dismissed_suggestions: HashSet<String>,
-    pub provider: Provider,
-    pub updates_only: bool,
+    pub filter: Filter,
     pub update_revision: u64,
     pub query: String,
     pub page: SearchPage,
     pub installed: BTreeMap<String, Installed>,
-    pub installed_only: bool,
     pub selected: Option<Entry>,
     pub detail: Option<Detail>,
     pub show_features: bool,
@@ -411,7 +414,7 @@ pub(crate) struct Market {
     pub feature_group: usize,
     pub icons: HashSet<IconSource>,
     pub video: Option<crate::marketplace::MarketVideo>,
-    pub search_request: Option<u64>,
+    pub search_request: Option<provider::SearchRequest>,
     pub detail_request: Option<u64>,
     pub operations: operations::Operations,
     pub search_error: Option<String>,
@@ -448,6 +451,7 @@ fn registry_search(query: &str, offset: usize, provider: &Provider) -> Result<Se
             total_size: 1,
             query: Some(query.into()),
             offset,
+            ..Default::default()
         });
     }
     let base = registry(if dotdir { "dotdirfm" } else { "" });
@@ -498,8 +502,8 @@ pub(crate) fn details(entry: &Entry) -> Result<Detail> {
 
 impl SearchPage {
     pub fn next_offset(&self) -> Option<usize> {
-        let next = self.offset + PAGE_SIZE;
-        (next < self.total_size).then_some(next)
+        let next = self.offset.checked_add(PAGE_SIZE)?;
+        (next < self.largest_catalog.unwrap_or(self.total_size)).then_some(next)
     }
 
     pub fn previous_offset(&self) -> Option<usize> {
